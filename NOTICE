@@ -1,3 +1,8 @@
 mods/tern-tabs is a modified copy of Herdr's `sheet-tabs` mod (version 0.1.21), licensed under the
 Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
 Changed: the Changes button is a Resource button, which opens Tern's Resource panel.
+
+mods/tern-pane/header.js and mods/tern-pane/menu.js are modified copies of Herdr's `sheet-pane` and
+`menu` mods (version 0.1.21), under the same license.
+Changed: a terminal's header has a chat button, and its right-click menu has Chatting, which open a
+Tern chat beside it. The menu keeps only its terminal part.

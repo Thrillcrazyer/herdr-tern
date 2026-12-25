@@ -469,7 +469,7 @@
                       "lone": true,
                       "header": {
                         "content": {
-                          "mod": "sheet-pane"
+                          "mod": "tern-pane"
                         },
                         "program_background": true,
                         "height": 32
@@ -601,6 +601,7 @@
     "light": "paper",
     "dark": "atom-one-dark"
   },
+  "terminal_menu": "tern-pane",
   "link_handlers": [
     "tern"
   ]

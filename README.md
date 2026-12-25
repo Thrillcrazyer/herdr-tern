@@ -22,7 +22,7 @@ The first launch offers a button that installs the Claude and Codex adapters fro
 
 You can also ask an agent in Herdr: *"Add the layout github.com/Thrillcrazyer/herdr-tern"*.
 
-**Remove it:** switch to another layout, then delete `mods/tern`, `mods/tern-tabs` and `layouts/tern.json` from the Herdr home (`~/.config/herdr-app`) and the folder `~/.local/share/herdr-tern`.
+**Remove it:** switch to another layout, then delete `mods/tern`, `mods/tern-tabs`, `mods/tern-pane` and `layouts/tern.json` from the Herdr home (`~/.config/herdr-app`) and the folder `~/.local/share/herdr-tern`.
 
 ## What is in it
 
@@ -55,4 +55,4 @@ Built and tried on Windows 11. The macOS and Linux paths are written but not tri
 
 ## License
 
-[MIT](LICENSE), except `mods/tern-tabs`: a modified copy of Herdr's `sheet-tabs` mod under the [Apache License 2.0](licenses/Apache-2.0.txt). See [NOTICE](NOTICE).
+[MIT](LICENSE), except `mods/tern-tabs` and `mods/tern-pane`: modified copies of Herdr's `sheet-tabs`, `sheet-pane` and `menu` mods under the [Apache License 2.0](licenses/Apache-2.0.txt). See [NOTICE](NOTICE).
