@@ -1,0 +1,455 @@
+// The chat: a transcript over a floating composer, after Tern's (app/tern-acpchat). The bridge
+// keeps the conversation; this copy follows it with a long poll and draws it.
+import { div } from "gpui-kit";
+import { h_flex, v_flex, TextareaState, Textarea, TextView, ScrollHandle } from "gpui-base";
+import { theme, settings, window as win, focused, panes, notify, run, exec, setShared, checking, home } from "herdr";
+import { agentOf, announce, api, join, leave, next, baseName, openPage, newKey, ownPane } from "./api.js";
+import { button, chip, compact, duration, glyph, icon, iconButton, mark, mono, spinner, tint } from "./ui.js";
+import { BTW_COMMAND, askAside, asideCard, btwColor, btwOf, dismissAside } from "./btw.js";
+
+const SHOWN = 50; // entries drawn at first; "earlier" shows more
+const TOOL_ICON = { read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", execute: "terminal", think: "think", fetch: "globe" };
+const isHtml = (p) => /\.(x?html?|pdf)$/i.test(p ?? "");
+
+export class ChatView {
+  constructor(p, cx) {
+    this.key = p.key ?? "chat";
+    this.agent = agentOf(p.agent ?? "claude");
+    this.cwd = p.cwd ?? home();
+    this.opened = Date.now();
+    this.entries = new Map();
+    this.head = null;
+    this.rev = 0;
+    this.epoch = null;
+    this.open = new Map(); // folds the person set, by entry
+    this.shown = SHOWN;
+    this.stick = true;
+    this.menu = null;
+    this.asides = []; // side questions (btw.js)
+    this.asideId = null;
+    this.asideFolded = false;
+    this.width = 700;
+    this.scroll = ScrollHandle.new();
+    this.input = TextareaState.new({ placeholder: `${this.agent.name}에게 보내기…  ( / 명령 )` });
+    this.input.set_auto_grow(1, 10);
+    this.input.on("change", (_e, cx) => { this.menu = null; cx.notify(); });
+    this.input.on("submit", (e, cx) => { if (!e?.shift) this.entered(cx); });
+    this.input.on("focus", (_e, cx) => {
+      this.typing = true;
+      this.menu = null;
+      cx.notify();
+      cx.timer.after(60, () => { if (this.typing) { this.claim(true); setShared("tern.last", this.key); } });
+    });
+    this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    if (checking()) return;
+    // A pane that comes back beside others must not take the keyboard from them.
+    cx.timer.after(120, () => { this.claim(); if (this.pane && focused()?.pane === this.pane) this.input.focus(); });
+    cx.spawn((cx) => this.follow(cx));
+    cx.timer.every(1000, (cx) => { if ((this.head?.state === "working" || this.asides.some((a) => a.state === "working")) && win()?.visible) cx.notify(); });
+  }
+
+  close() {
+    this.gone = true;
+    leave(this.key);
+    announce("tern.chats", this.key, null);
+  }
+
+  // ---- following the bridge
+
+  async follow(cx) {
+    let wait = 500;
+    while (!this.gone) {
+      try {
+        if (!this.epoch) {
+          const r = await api("open", { key: this.key, agent: this.agent.id, cwd: this.cwd });
+          if (this.gone) return;
+          this.apply(r);
+          await join(this.key, r);
+        } else this.apply(await next(this.key, cx));
+        this.offline = null;
+        wait = 500;
+      } catch (e) {
+        if (this.gone) return;
+        this.epoch = null; // a new bridge, or one that put this chat away: open it again
+        if (e.status !== 404) this.offline = e.message;
+        cx.notify();
+        await cx.sleep(wait);
+        wait = Math.min(15_000, wait * 2);
+        continue;
+      }
+      cx.notify();
+    }
+  }
+
+  apply(r) {
+    const before = this.head;
+    const end = this.scroll.offset().y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
+    if (r.full) this.entries.clear();
+    for (const e of r.entries) this.entries.set(e.id, e);
+    if (r.asides) this.asides = r.asides;
+    this.head = r.head;
+    this.rev = r.rev;
+    this.epoch = r.epoch;
+    this.skew = Date.now() - r.now;
+    if (end || r.full) this.stick = true;
+    if (r.head.agent !== this.agent.id) this.agent = agentOf(r.head.agent);
+    this.cwd = r.head.cwd;
+    this.tell(before, r.head);
+    this.present();
+  }
+
+  // Someone looking elsewhere hears when a turn ends or needs them.
+  tell(before, now) {
+    if (!before || (win()?.active && focused()?.pane === this.pane)) return;
+    const action = this.pane ? { name: "pane.focus", args: { pane: this.pane } } : undefined;
+    const say = (title, level) => notify({ title, body: now.title ?? baseName(now.cwd), level, icon: this.agent.icon ?? undefined, action });
+    if (now.permissions.length > before.permissions.length) say(`${this.agent.name}: 승인이 필요합니다`, "warning");
+    else if (before.state === "working" && now.state === "ready" && !now.queue.length) say(`${this.agent.name}: 완료`, "success");
+    else if (before.state !== "failed" && now.state === "failed") say(`${this.agent.name}: 중단됨`, "error");
+  }
+
+  claim(clicked = false) {
+    const pane = ownPane(clicked);
+    if (!pane) return;
+    if (this.pane !== pane) {
+      this.pane = pane;
+      if (!panes().find((p) => p.pane === pane)?.name) run("pane.rename", { pane, name: this.agent.name });
+    }
+    this.present();
+  }
+
+  present() {
+    if (!this.pane || !this.head) return;
+    const state = this.head.permissions.length ? "blocked" : this.head.state;
+    announce("tern.chats", this.key, { key: this.key, pane: this.pane, agent: this.agent.id, title: this.head.title, cwd: this.cwd, state, opened: this.opened, quota: this.head.quota?.slice(0, 4) ?? null });
+  }
+
+  ask(cx, op, body = {}) {
+    cx.spawn(async (cx) => {
+      try { await api(op, { key: this.key, ...body }); this.problem = null; } catch (e) { this.problem = e.message; }
+      cx.notify();
+    });
+  }
+
+  // ---- composing
+
+  // Enter sends. The field has already put its line break in: take that one out.
+  entered(cx) {
+    const at = this.input.selected_range().start, text = this.input.value();
+    this.submit(cx, text[at - 1] === "\n" ? text.slice(0, at - 1) + text.slice(at) : text);
+  }
+
+  submit(cx, text = this.input.value()) {
+    const aside = btwOf(text);
+    if (aside != null) { if (aside) askAside(this, cx, aside); else this.input.set_value("/btw "); return cx.notify(); }
+    const pick = this.commands(text.trimEnd());
+    if (pick.length && !pick.some((c) => `/${c.name}` === text.trim())) { this.input.set_value(`/${pick[0].name} `); return cx.notify(); }
+    text = text.trim();
+    if (!text && !this.head?.attachments.length) { this.input.set_value(""); return; }
+    this.input.set_value("");
+    this.stick = true;
+    this.menu = null;
+    cx.spawn(async (cx) => {
+      try { await api("prompt", { key: this.key, text }); this.problem = null; }
+      catch (e) { this.problem = e.message; if (!this.input.value()) this.input.set_value(text); }
+      cx.notify();
+    });
+  }
+
+  commands(text) {
+    if (!/^\/[\w:-]*$/.test(text)) return [];
+    const q = text.slice(1).toLowerCase(), own = this.head?.commands ?? [];
+    const all = this.head?.canBtw ? [BTW_COMMAND, ...own.filter((c) => c.name !== "btw")] : own;
+    return [...all.filter((c) => c.name.toLowerCase().startsWith(q)), ...all.filter((c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q))].slice(0, 7);
+  }
+
+  history(cx) {
+    if (this.menu === "history") { this.menu = null; return cx.notify(); }
+    this.menu = "history";
+    this.past = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { this.past = (await api("sessions", { key: this.key })).sessions; } catch (e) { this.past = []; this.problem = e.message; }
+      cx.notify();
+    });
+  }
+
+  link(url, cx) {
+    if (/^https?:/i.test(url)) return openPage(url, { from: this.key, cwd: this.cwd });
+    let path = url.replace(/^file:\/\/(localhost)?/i, "").replace(/^\/(?=[A-Za-z]:)/, "").replace(/#.*$/, "").replace(/:\d+(:\d+)?$/, "");
+    try { path = decodeURIComponent(path); } catch {}
+    this.file(path);
+  }
+
+  // A file an agent names is shown, never run: HTML in the reader, others where they are.
+  file(path) {
+    const full = /^([A-Za-z]:[\\/]|\/)/.test(path) ? path : `${this.cwd}/${path}`;
+    if (isHtml(full)) return openPage(full, { from: this.key, cwd: this.cwd });
+    if (win()?.platform === "windows") exec("explorer.exe", [`/select,${full.replaceAll("/", "\\")}`]).catch(() => {});
+    else exec(win()?.platform === "macos" ? "open" : "xdg-open", win()?.platform === "macos" ? ["-R", full] : [full.replace(/\/[^/]*$/, "")]).catch(() => {});
+  }
+
+  // ---- drawing
+
+  render(cx) {
+    const t = theme(), h = this.head;
+    const rows = this.rows(t);
+    if (this.stick) { this.stick = false; this.scroll.scroll_to_item(rows.length); }
+    return v_flex().id("tern-chat").size_full().bg(t.background).text_color(t.foreground).text_size(13.5)
+      .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); this.height = s.height / (settings()?.zoom ?? 1); cx.notify(); })
+      .on_key_down((e, cx) => { if (e.keystroke === "escape" && dismissAside(this, cx)) cx.stop_propagation(); })
+      .on_drop((e, cx) => { this.input.replace(e.paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(" ") + " "); this.input.focus(); cx.notify(); })
+      .child(this.top(t, h))
+      .child(v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).py(16).gap(12)
+        .children(rows).child(div().h(1).flex_none()))
+      .child(this.dock(t, h, cx));
+  }
+
+  column(...children) { return h_flex().w_full().flex_none().justify_center().px(18).child(v_flex().w_full().max_w(760).min_w(0).gap(6).children(children.filter(Boolean))); }
+
+  top(t, h) {
+    const busy = h?.state === "working" || h?.state === "starting";
+    return h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b_1().border_color(t.border)
+      .child(mark(t, this.agent, 15))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(h?.title ?? baseName(this.cwd)))
+      .when(Boolean(h?.canList), (e) => e.child(iconButton(t, "history", "history", "지난 대화", (cx) => this.history(cx), { on: this.menu === "history" })))
+      .child(iconButton(t, "new", "plus", "새 대화", (cx) => { this.menu = null; this.ask(cx, "switch", { session: null }); }, { disabled: busy }))
+      .child(iconButton(t, "page", "globe", "HTML · PDF 열기", () => openPage("", { from: newKey(), cwd: this.cwd })));
+  }
+
+  rows(t) {
+    const all = [...this.entries.values()], h = this.head;
+    if (!all.length) return [this.welcome(t, h)];
+    // Turns: a prompt, its work, its answer. Work of a finished turn folds under one head.
+    const turns = [];
+    for (const e of all) { if (e.kind === "user" || !turns.length) turns.push([]); turns.at(-1).push(e); }
+    const out = [];
+    turns.forEach((turn, i) => {
+      const live = i === turns.length - 1 && h?.state === "working";
+      const end = turn.find((e) => e.kind === "end");
+      let last = turn.findLastIndex((e) => e.kind === "tool" || e.kind === "thought");
+      const user = turn[0].kind === "user" ? 1 : 0;
+      if (user) out.push(this.user(t, turn[0]));
+      if (live || last < user) { for (const e of turn.slice(user)) if (e.kind !== "end") out.push(this.entry(t, e, live)); }
+      else {
+        const work = turn.slice(user, last + 1), id = `work-${turn[0].id}`, open = this.open.get(id) ?? false;
+        const tools = work.filter((e) => e.kind === "tool"), failed = tools.filter((e) => e.status === "failed").length;
+        const added = tools.reduce((n, e) => n + e.diffs.reduce((m, d) => m + d.added, 0), 0), removed = tools.reduce((n, e) => n + e.diffs.reduce((m, d) => m + d.removed, 0), 0);
+        out.push(this.column(h_flex().id(id).h(26).gap(7).items_center().cursor_pointer().text_size(12.5).text_color(t.muted).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => { this.open.set(id, !open); cx.notify(); })
+          .child(glyph(open ? "down" : "right", 11, t.dim))
+          .child(end ? `${duration(end.took)} 동안 작업` : "작업")
+          .child(div().text_color(t.dim).child(`도구 ${tools.length}개`))
+          .when(failed > 0, (e) => e.child(div().text_color(t.blocked).child(`실패 ${failed}`)))
+          .when(added + removed > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${added}`)).child(div().text_color(t.ansi1).child(`−${removed}`)))));
+        for (const e of work) if (open || e.kind === "plan" || e.kind === "note") out.push(this.entry(t, e, false));
+        const pages = open ? [] : [...new Set(tools.flatMap((e) => e.diffs.map((d) => d.path)).filter(isHtml))];
+        if (pages.length) out.push(this.column(h_flex().flex_wrap().gap(6).children(pages.slice(0, 6).map((p, n) => this.preview(t, `${id}-page-${n}`, p)))));
+        for (const e of turn.slice(last + 1)) if (e.kind !== "end") out.push(this.entry(t, e, false));
+      }
+      if (end) out.push(this.foot(t, turn, end));
+    });
+    const hidden = out.length - this.shown;
+    if (hidden <= 0) return out;
+    return [this.column(div().id("earlier").self_center().px(12).py(5).rounded(8).cursor_pointer().text_size(12).text_color(t.muted).bg(t.surface).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.shown += SHOWN * 2; cx.notify(); }).child(`이전 ${hidden}개 더 보기`)), ...out.slice(-this.shown)];
+  }
+
+  welcome(t, h) {
+    const failed = h?.state === "failed";
+    return this.column(v_flex().w_full().mt(40).p(24).gap(16).rounded(16).bg(t.surface).border_1().border_color(t.border)
+      .child(h_flex().gap(16).items_center().child(mark(t, this.agent, 44))
+        .child(v_flex().min_w(0).child(div().text_size(20).font_semibold().child(this.agent.name)).child(div().truncate().text_size(12).text_color(t.dim).child(this.cwd))))
+      .child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.muted)
+        .when(!failed && h?.state !== "ready", (e) => e.child(spinner(t.accent)))
+        .child(failed ? "연결하지 못했습니다" : h?.state === "ready" ? "Enter 전송 · Shift+Enter 줄바꿈 · / 명령 · 파일을 끌어다 놓으면 경로가 들어갑니다" : h?.loading ? "지난 대화를 불러오는 중…" : "ACP로 연결하는 중…")));
+  }
+
+  user(t, e) {
+    return this.column(h_flex().w_full().justify_end().child(v_flex().max_w("88%").min_w(0).px(14).py(9).gap(6).rounded(16).bg(t.raised)
+      .when(Boolean(e.text), (el) => el.child(TextView.markdown(`user-${e.id}`, e.text).raw_html(false).selectable(true).text_size(13.5).line_height(1.6).on_link_click((u, cx) => this.link(u, cx))))
+      .when(Boolean(e.attachments?.length), (el) => el.child(h_flex().flex_wrap().gap(6).children(e.attachments.map((a, i) => this.attachment(t, `att-${e.id}-${i}`, a)))))));
+  }
+
+  attachment(t, id, a, remove = null) {
+    return h_flex().id(id).h(24).px(8).gap(6).items_center().max_w(260).rounded(7).bg(t.surface).border_1().border_color(t.border).text_size(11.5).tooltip(a.uri)
+      .cursor_pointer().on_click((_e, cx) => this.link(a.uri, cx))
+      .child(glyph("globe", 11, t.accent)).child(div().min_w(0).truncate().child(a.name))
+      .when(Boolean(remove), (e) => e.child(div().id(`${id}-x`).on_click((_e, cx) => { cx.stop_propagation(); remove(cx); }).child(glyph("close", 10, t.dim))));
+  }
+
+  entry(t, e, live) {
+    if (e.kind === "assistant") return this.column(TextView.markdown(`md-${e.id}`, e.text).raw_html(false).selectable(true).text_size(13.5).line_height(1.6).on_link_click((u, cx) => this.link(u, cx)));
+    if (e.kind === "user") return this.user(t, e);
+    if (e.kind === "thought") return this.thought(t, e, live);
+    if (e.kind === "tool") return this.tool(t, e);
+    if (e.kind === "plan") return this.plan(t, e);
+    return this.column(div().px(12).py(8).rounded(10).bg(t.surface).text_size(12.5).whitespace_normal().text_color(e.tone === "error" ? t.blocked : t.muted).child(e.text ?? ""));
+  }
+
+  thought(t, e, live) {
+    const id = `thought-${e.id}`, open = this.open.get(id) ?? false;
+    const now = live && [...this.entries.keys()].at(-1) === e.id;
+    const line = e.text.trim().split("\n").filter(Boolean).at(-1)?.replace(/[*_`#]/g, "") ?? "";
+    return this.column(h_flex().id(id).h(24).gap(7).items_center().cursor_pointer().text_size(12.5).text_color(t.dim).hover((s) => s.text_color(t.muted))
+      .on_click((_e, cx) => { this.open.set(id, !open); cx.notify(); })
+      .child(now ? spinner(t.accent) : glyph("think", 12, t.dim)).child(div().flex_none().child(now ? "생각 중" : "생각")).child(div().flex_1().min_w(0).truncate().child(open ? "" : line)),
+    open && div().pl(19).text_color(t.muted).child(TextView.markdown(`think-${e.id}`, e.text).raw_html(false).selectable(true).text_size(12.5).line_height(1.6)));
+  }
+
+  preview(t, id, path) {
+    return h_flex().id(id).h(28).px(10).gap(7).items_center().rounded(8).cursor_pointer().text_size(12).bg(tint(t.accent, "1c")).text_color(t.accent).hover((s) => s.opacity(0.8))
+      .tooltip(path).on_click((_e, cx) => { cx.stop_propagation(); this.file(path); }).child(glyph("globe", 12, t.accent)).child(`${baseName(path)} 보기`);
+  }
+
+  tool(t, e) {
+    const id = `tool-${e.id}`, open = this.open.get(id) ?? false;
+    const running = e.status === "pending" || e.status === "in_progress", failed = e.status === "failed" || e.exit > 0;
+    const color = failed ? t.blocked : t.muted, body = e.diffs.length > 0 || Boolean(e.output) || e.title.includes("\n");
+    const page = [...e.diffs.map((d) => d.path), ...e.files.map((f) => f.path)].find(isHtml);
+    const added = e.diffs.reduce((n, d) => n + d.added, 0), removed = e.diffs.reduce((n, d) => n + d.removed, 0);
+    const title = e.title.split("\n")[0].replaceAll(this.cwd.replaceAll("\\", "/") + "/", "").replaceAll(this.cwd + "\\", "").replace(/^`|`$/g, "");
+    return this.column(v_flex().w_full().rounded(10).border_1().border_color(open ? t.border : "#00000000").bg(open ? t.surface : "#00000000")
+      .child(h_flex().id(id).h(28).px(open ? 10 : 0).gap(8).items_center().text_size(12.5).when(body, (el) => el.cursor_pointer().on_click((_e, cx) => { this.open.set(id, !open); cx.notify(); }))
+        .child(running ? spinner(t.working) : glyph(TOOL_ICON[e.tool] ?? "tool", 13, color))
+        .child(div().min_w(0).truncate().text_color(color).when(e.tool === "execute", (el) => el.font_family(mono()).text_size(12)).child(title))
+        .when(added + removed > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${added}`)).child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${removed}`)))
+        .when(failed, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.blocked).child(e.exit ? `종료 ${e.exit}` : "실패")))
+        .when(e.status === "cancelled", (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child("취소됨")))
+        .when(body, (el) => el.child(glyph(open ? "down" : "right", 10, t.dim)))
+        .child(div().flex_1())
+        .when(Boolean(page && !running), (el) => el.child(div().flex_none().id(`${id}-page`).px(8).py(2).rounded(6).cursor_pointer().text_size(11.5).text_color(t.accent).bg(tint(t.accent, "1c"))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.file(page); }).child("보기"))))
+      .when(open, (el) => el.child(v_flex().id(`${id}-body`).w_full().max_h(340).overflow_y_scrollbar().px(10).pb(10).gap(8).font_family(mono()).text_size(11.5).line_height(1.5)
+        .children(e.diffs.map((d) => this.diff(t, d)))
+        .when(e.title.includes("\n"), (b) => b.child(this.lines(t, e.title, t.muted)))
+        .when(Boolean(e.output), (b) => b.child(this.lines(t, e.output, t.muted))))));
+  }
+
+  lines(t, text, color) {
+    const all = text.split("\n");
+    return v_flex().w_full().text_color(color).children(all.slice(0, 200).map((s) => div().w_full().whitespace_normal().min_h(17).child(s || " ")))
+      .when(all.length > 200, (e) => e.child(div().text_color(t.dim).child(`… ${all.length - 200}줄 더`)));
+  }
+
+  diff(t, d) {
+    const paint = { "+": [t.ansi2, tint(t.ansi2, "1a")], "-": [t.ansi1, tint(t.ansi1, "1a")], " ": [t.muted, "#00000000"] };
+    return v_flex().w_full().gap(4).child(div().truncate().text_color(t.dim).child(d.path))
+      .child(v_flex().w_full().rounded(6).overflow_hidden().children(d.lines.map((l) => h_flex().w_full().px(6).gap(8).bg(paint[l.t][1]).text_color(paint[l.t][0])
+        .child(div().w(8).flex_none().child(l.t)).child(div().flex_1().min_w(0).whitespace_normal().child(l.s || " "))))
+        .when(d.more > 0, (e) => e.child(div().px(6).text_color(t.dim).child(`… ${d.more}줄 더`))));
+  }
+
+  plan(t, e) {
+    const done = e.items.filter((i) => i.status === "completed").length;
+    return this.column(v_flex().w_full().p(12).gap(6).rounded(12).bg(t.surface).border_1().border_color(t.border).text_size(12.5)
+      .child(div().text_size(12).text_color(t.dim).child(`계획 ${done}/${e.items.length}`))
+      .children(e.items.map((i) => h_flex().gap(8).items_start()
+        .child(div().h(19).flex().flex_none().items_center().child(i.status === "completed" ? glyph("check", 12, t.ansi2) : i.status === "in_progress" ? spinner(t.accent) : div().size(12).rounded(6).border_1().border_color(t.dim)))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_color(i.status === "in_progress" ? t.foreground : i.status === "completed" ? t.dim : t.muted).child(i.text)))));
+  }
+
+  foot(t, turn, end) {
+    const reply = turn.filter((e) => e.kind === "assistant").map((e) => e.text).join("\n\n");
+    const why = { cancelled: "중지됨", stopped: "에이전트 종료됨", error: "오류", max_tokens: "토큰 한도에 도달", refusal: "거절됨" }[end.reason];
+    return this.column(h_flex().h(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
+      .child(duration(end.took)).when(Boolean(why), (e) => e.child(div().text_color(t.blocked).child(why)))
+      .when(Boolean(reply), (e) => e.child(div().id(`copy-${end.id}`).p(3).rounded(5).cursor_pointer().tooltip("답변 복사").hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => cx.write_to_clipboard(reply)).child(glyph("copy", 12, t.dim)))));
+  }
+
+  // ---- the dock: what needs an answer, the queue, the working row, the composer
+
+  dock(t, h, cx) {
+    const value = this.input.value(), found = this.commands(value), working = h?.state === "working";
+    const ready = Boolean(value.trim() || h?.attachments.length);
+    const parts = [];
+    if (this.offline || this.problem) parts.push(this.card(t, t.blocked, div().whitespace_normal().child(this.offline ? `브리지 연결 끊김, 다시 연결하는 중: ${this.offline}` : this.problem)));
+    if (h?.state === "failed") parts.push(this.failed(t, h));
+    for (const p of (h?.permissions ?? []).slice(0, 1)) parts.push(this.permission(t, p, h.permissions.length));
+    (h?.queue ?? []).forEach((q, i) => parts.push(h_flex().px(14).h(28).gap(8).items_center().rounded(9).bg(t.surface).text_size(12).text_color(t.muted)
+      .child(div().flex_none().text_color(t.dim).child("대기")).child(div().flex_1().min_w(0).truncate().child(q))
+      .child(iconButton(t, `unqueue-${i}`, "edit", "다시 편집", (cx) => cx.spawn(async (cx) => {
+        try { const r = await api("unqueue", { key: this.key, index: i }); this.input.set_value([r.text, this.input.value()].filter(Boolean).join("\n")); this.input.focus(); } catch (e) { this.problem = e.message; }
+        cx.notify();
+      })))));
+    const aside = asideCard(this, t);
+    if (aside) parts.push(aside);
+    if (working) parts.push(h_flex().px(14).h(22).gap(8).items_center().text_size(12).text_color(t.muted).child(spinner(t.working))
+      .child(h.permissions.length ? "승인을 기다리는 중" : "작업 중").child(div().text_color(t.dim).child(duration(Date.now() - (this.skew ?? 0) - h.turnStarted))));
+    if (this.menu) parts.push(this.options(t, h));
+    else if (found.length) parts.push(this.list(t, found.map((c, i) => ({ id: c.name, name: `/${c.name}`, note: c.description, on: i === 0, pick: (cx) => { this.input.set_value(`/${c.name} `); this.input.focus(); cx.notify(); } }))));
+    parts.push(this.composer(t, h, working, ready));
+    return h_flex().w_full().flex_none().justify_center().px(12).pb(10).pt(4).child(v_flex().w_full().max_w(784).min_w(0).gap(6).children(parts));
+  }
+
+  card(t, color, ...children) {
+    return v_flex().w_full().p(12).gap(10).rounded(14).bg(t.popover).border_1().border_color(tint(color, "80")).text_size(12.5).children(children);
+  }
+
+  failed(t, h) {
+    return this.card(t, t.blocked, div().whitespace_normal().max_h(120).overflow_hidden().child(h.error ?? "에이전트가 멈췄습니다"),
+      h_flex().gap(8).when(Boolean(h.login), (e) => e.child(button(t, "login", "터미널에서 로그인", () => run("terminal.open", { argv: h.login, folder: this.cwd, place: "down" }), { primary: true, iconName: "terminal" })))
+        .child(button(t, "restart", "다시 시작", (cx) => this.ask(cx, "restart"), { iconName: "reload" })));
+  }
+
+  permission(t, p, count) {
+    return this.card(t, t.blocked,
+      h_flex().gap(8).items_center().child(div().font_medium().child("승인이 필요합니다")).when(count > 1, (e) => e.child(div().text_color(t.dim).child(`외 ${count - 1}건`))),
+      v_flex().id(`perm-${p.id}`).max_h(180).overflow_y_scrollbar().px(10).py(8).rounded(8).bg(t.background).font_family(mono()).text_size(11.5).line_height(1.5)
+        .child(this.lines(t, p.title, t.foreground)).when(Boolean(p.detail && p.detail !== p.title), (e) => e.child(this.lines(t, p.detail, t.dim))),
+      h_flex().flex_wrap().gap(8).children(p.options.map((o, i) => button(t, `opt-${p.id}-${i}`, o.name, (cx) => this.ask(cx, "answer", { id: p.id, option: o.id }),
+        { primary: o.kind === "allow_once", danger: /^reject/.test(o.kind) }))));
+  }
+
+  list(t, items, empty = "") {
+    return v_flex().id("menu").w_full().max_h(280).p(5).gap(1).overflow_y_scrollbar().rounded(12).bg(t.popover).border_1().border_color(t.border)
+      .children(items.map((o) => h_flex().id(`item-${o.id}`).min_h(28).px(9).py(4).gap(10).items_center().flex_none().rounded(8).cursor_pointer().bg(o.on ? t.selected : "#00000000").hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => o.pick(cx))
+        .child(div().flex_none().max_w(300).truncate().text_size(12.5).child(o.name)).child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(o.note ?? ""))
+        .when(Boolean(o.check), (e) => e.child(glyph("check", 12, t.accent)))))
+      .when(!items.length, (e) => e.child(div().px(9).py(6).text_size(12).text_color(t.dim).child(empty)));
+  }
+
+  options(t, h) {
+    if (this.menu === "history") {
+      return this.list(t, (this.past ?? []).map((s) => ({ id: s.id, name: s.title, note: s.at ? new Date(s.at).toLocaleString() : "", check: s.id === h?.sessionId,
+        pick: (cx) => { this.menu = null; this.shown = SHOWN; this.ask(cx, "switch", { session: s.id }); } })), this.past ? "이 폴더의 지난 대화가 없습니다" : "불러오는 중…");
+    }
+    const list = this.menu === "more" ? h.config.filter((o) => !["model", "thought_level", "mode"].includes(o.category)) : h.config.filter((o) => o.id === this.menu);
+    return this.list(t, list.flatMap((o) => o.options.map((v) => ({ id: `${o.id}-${v.value}`, name: list.length > 1 || this.menu === "more" ? `${o.name}: ${v.name}` : v.name, note: v.description, check: v.value === o.value,
+      pick: (cx) => { this.menu = null; if (v.value !== o.value) this.ask(cx, "config", { id: o.id, value: v.value }); cx.notify(); } }))), "설정이 없습니다");
+  }
+
+  composer(t, h, working, ready) {
+    const usage = h?.usage?.size ? h.usage : null, share = usage ? Math.min(1, usage.used / usage.size) : 0;
+    const flip = (id) => (cx) => { this.menu = this.menu === id ? null : id; cx.notify(); };
+    const now = (c) => h?.config.find((o) => o.category === c && o.options.length > 1);
+    const name = (o) => o.options.find((v) => v.value === o.value)?.name ?? o.value;
+    const more = (h?.config ?? []).some((o) => !["model", "thought_level", "mode"].includes(o.category));
+    const quota = h?.quota?.length ? h.quota.reduce((a, b) => (b.used > a.used ? b : a)) : null;
+    const wide = this.width > 520;
+    const side = btwOf(this.input.value()) != null, hue = side ? btwColor(t) : t.accent;
+    return v_flex().w_full().rounded(16).bg(t.surface).border_1().border_color(this.typing || side ? tint(hue, "99") : t.border).shadow_md().overflow_hidden()
+      // The context window, as a hairline along the top edge.
+      .child(div().mx(16).h(2).rounded(1).flex_none().bg(t.border).child(div().h(2).w(`${(share * 100).toFixed(1)}%`).bg(share > 0.85 ? t.blocked : t.accent)))
+      .when(Boolean(h?.attachments.length), (e) => e.child(h_flex().flex_wrap().gap(6).px(12).pt(10).children(h.attachments.map((a, i) => this.attachment(t, `draft-${i}`, a, (cx) => this.ask(cx, "detach", { index: i }))))))
+      .child(div().w_full().px(14).pt(10).pb(4).child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
+      .child(h_flex().w_full().h(38).px(8).gap(2).items_center()
+        .children(["model", "thought_level", "mode"].map(now).filter(Boolean).map((o) => chip(t, `chip-${o.id}`, name(o), flip(o.id), { on: this.menu === o.id, tip: o.name })))
+        .when(more && wide, (e) => e.child(chip(t, "chip-more", "설정", flip("more"), { on: this.menu === "more", tip: "에이전트 설정" })))
+        .when(Boolean(h?.canBtw), (e) => e.child(chip(t, "chip-btw", "BTW", (cx) => {
+          const text = this.input.value(), q = btwOf(text);
+          this.input.set_value(q == null ? `/btw ${text}` : q);
+          this.input.focus();
+          cx.notify();
+        }, { on: side, chevron: false, tip: "곁질문: 작업을 멈추지 않고 따로 묻기 (/btw)" })))
+        .child(div().flex_1())
+        .when(Boolean(wide && quota), (e) => e.child(div().px(6).text_size(11).text_color(quota.used > 85 ? t.blocked : t.dim).tooltip(h.quota.map((q) => `${q.label}: ${Math.round(q.used)}%`).join("\n")).id("quota").child(`한도 ${Math.round(quota.used)}%`)))
+        .when(Boolean(wide && usage), (e) => e.child(div().id("context").px(6).text_size(11).text_color(t.dim).tooltip(`컨텍스트 ${compact(usage.used)} / ${compact(usage.size)}${usage.cost ? `\n비용 $${usage.cost.amount.toFixed(2)}` : ""}`).child(`${compact(usage.used)} / ${compact(usage.size)}`)))
+        .when(working, (e) => e.child(iconButton(t, "stop", "stop", "중지", (cx) => this.ask(cx, "cancel"), { color: t.blocked })))
+        .child(div().id("send").size(28).ml(4).flex().flex_none().items_center().justify_center().rounded(14).tooltip(side ? "곁질문 보내기 (Enter)" : working ? "끝나면 보내기 (Enter)" : "보내기 (Enter)")
+          .bg(ready ? hue : t.raised).when(ready, (e) => e.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => this.submit(cx)))
+          .child(glyph("send", 15, ready ? t.accent_foreground : t.dim))));
+  }
+}

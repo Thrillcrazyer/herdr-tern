@@ -1,0 +1,188 @@
+// The bridge between Herdr's `tern` mod and the agents. One per user, on 127.0.0.1 only.
+//   node server.mjs ensure   prints {"port", "token"} of a running bridge, starting one if needed
+//   node server.mjs stop     ends it, with its agents
+// Conversations live here, not in the window: closing or reloading Herdr doesn't end a turn.
+// Whoever holds the token can run agents as you, so it stays in a file in your own folder.
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, openSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Chat, AGENTS, DATA, available } from "./acp.mjs";
+import { address, openPage, shotsIn, sweep } from "./page.mjs";
+import { isPdf, openPdf, paint } from "./pdf.mjs";
+import { stats, processes } from "./stats.mjs";
+import { install, needed } from "./setup.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+// A bridge from other source than this one is replaced: an updated mod gets its own.
+const VERSION = createHash("sha256").update(readdirSync(HERE).filter((f) => f.endsWith(".mjs")).sort().map((f) => readFileSync(join(HERE, f), "utf8")).join("\0")).digest("hex").slice(0, 16);
+const STATE = join(DATA, "bridge.json"), CHATS = join(DATA, "chats.json"), LOG = join(DATA, "bridge.log");
+const UNSEEN = 20 * 60_000;  // an idle agent nobody shows is stopped; its conversation reopens later
+const QUIET = 30 * 60_000;   // with no agent and nobody asking, the bridge ends too
+const json = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
+function save(path, value) { const next = `${path}.${process.pid}.tmp`; writeFileSync(next, JSON.stringify(value), { mode: 0o600 }); renameSync(next, path); }
+
+async function call(state, op, body = {}, ms = 3000) {
+  const r = await fetch(`http://127.0.0.1:${state.port}/${op}`, { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(ms),
+    headers: { "content-type": "application/json", "x-tern-token": state.token } });
+  return r.json();
+}
+
+async function alive() {
+  const state = json(STATE);
+  if (!state?.port) return null;
+  try { const r = await call(state, "hello"); return r.ok ? { ...state, version: r.version } : null; } catch { return null; }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function ensure() {
+  mkdirSync(DATA, { recursive: true });
+  const lock = join(DATA, "start.lock");
+  for (let i = 0; i < 100; i++) {
+    const state = await alive();
+    if (state?.version === VERSION) return print(state);
+    if (state) await call(state, "stop").catch(() => {});
+    let mine = false;
+    try { writeFileSync(lock, String(process.pid), { flag: "wx" }); mine = true; } catch {
+      try { if (Date.now() - statSync(lock).mtimeMs > 15_000) rmSync(lock, { force: true }); } catch {}
+    }
+    if (mine) {
+      try {
+        const log = openSync(LOG, "w");
+        spawn(process.execPath, [fileURLToPath(import.meta.url), "serve"], { detached: true, stdio: ["ignore", log, log], windowsHide: true, cwd: homedir() }).unref();
+        for (let n = 0; n < 60; n++) { await sleep(100); const now = await alive(); if (now?.version === VERSION) return print(now); }
+        throw new Error(`The bridge didn't start; see ${LOG}`);
+      } finally { rmSync(lock, { force: true }); }
+    }
+    await sleep(150);
+  }
+  throw new Error("The bridge is busy starting");
+}
+
+const print = ({ port, token }) => console.log(JSON.stringify({ port, token }));
+
+function serve() {
+  const token = randomBytes(32).toString("hex"), expected = Buffer.from(token);
+  const chats = new Map(), saved = json(CHATS) ?? {};
+  const watching = new Set();
+  let asked = Date.now(), swept = false;
+
+  const remember = (entry) => {
+    saved[entry.key] = entry;
+    const keys = Object.keys(saved);
+    if (keys.length > 200) for (const k of keys.sort((a, b) => saved[a].at - saved[b].at).slice(0, keys.length - 200)) delete saved[k];
+    save(CHATS, saved);
+  };
+  const get = (key) => { const c = chats.get(key); if (!c) throw Object.assign(new Error("No such chat"), { status: 404 }); return c; };
+  const isDir = (path) => { try { return statSync(path).isDirectory(); } catch { return false; } };
+
+  const ops = {
+    hello: () => ({ version: VERSION, agents: available(), needed: needed() }),
+    install: ({ part }) => install(part).then(() => {}),
+    stats, processes,
+    paint,
+    open({ key, agent, cwd }) {
+      if (typeof key !== "string" || !key || key.length > 100) throw new Error("A chat needs a key");
+      let chat = chats.get(key);
+      if (!chat || chat.state === "closed") {
+        const old = Object.hasOwn(saved, key) ? saved[key] : null;
+        const id = old?.agent ?? agent;
+        if (!Object.hasOwn(AGENTS, id)) throw new Error(`Unknown agent: ${id}`);
+        const folder = [old?.cwd, cwd].find((d) => d && isDir(d)) ?? homedir();
+        chat = new Chat({ key, agent: id, cwd: folder, sessionId: old?.sessionId ?? null, title: old?.title ?? null }, remember);
+        chats.set(key, chat);
+        chat.start();
+      }
+      return chat.since(0, null);
+    },
+    // One request waits for every chat a window shows: Herdr runs only a few requests at a time, and
+    // one per chat would leave none for the rest.
+    watch({ want = {}, wait = 25_000 }) {
+      const asked = Object.entries(want).slice(0, 200);
+      const news = () => {
+        const out = {};
+        for (const [key, { rev, epoch }] of asked) {
+          const c = chats.get(key);
+          if (!c) { out[key] = { missing: true }; continue; }
+          c.seen = Date.now();
+          if (epoch !== c.epoch || c.rev > rev) out[key] = c.since(rev, epoch);
+        }
+        return out;
+      };
+      const now = news();
+      if (Object.keys(now).length) return { chats: now };
+      return new Promise((resolve) => {
+        const seen = asked.map(([key]) => chats.get(key));
+        const done = () => { clearTimeout(timer); watching.delete(done); for (const c of seen) c.waiters.delete(done); resolve({ chats: news() }); };
+        const timer = setTimeout(done, Math.min(25_000, wait));
+        watching.add(done);
+        for (const c of seen) c.waiters.add(done);
+      });
+    },
+    rewatch: () => { for (const done of [...watching]) done(); },
+    prompt: ({ key, text }) => { get(key).prompt(text); },
+    btw: ({ key, text }) => ({ id: get(key).btw(text) }),
+    dismiss: ({ key, id }) => { get(key).dismiss(id); },
+    attach({ key, name, uri, text }) {
+      if (typeof uri !== "string" || typeof text !== "string") throw new Error("Nothing to attach");
+      get(key).attach({ name: String(name || uri).slice(0, 200), uri, text: text.slice(0, 80_000) });
+    },
+    detach: ({ key, index }) => { get(key).detach(Number(index) || 0); },
+    cancel: ({ key }) => { get(key).cancel(); },
+    unqueue: ({ key, index }) => ({ text: get(key).unqueue(Number(index) || 0) }),
+    answer: ({ key, id, option }) => { get(key).answer(id, option ?? null); },
+    config: ({ key, id, value }) => get(key).configure(id, value).then(() => {}),
+    sessions: ({ key, cursor }) => get(key).sessions(cursor),
+    switch: ({ key, session }) => { const c = get(key); return c.switchTo(session ?? null).then(() => {}); },
+    restart: ({ key }) => { const c = get(key); c.stop(); c.start(); },
+    close: ({ key }) => { const c = chats.get(key); c?.close(); chats.delete(key); },
+    page({ target, cwd, dark, home }) {
+      if (!swept) { swept = true; sweep(shotsIn(home)).catch(() => {}); }
+      const url = address(target, cwd);
+      return isPdf(url) ? openPdf(url) : openPage(url, { dark, home });
+    },
+    stop: () => { setTimeout(quit, 50); },
+  };
+
+  const quit = () => {
+    for (const c of chats.values()) c.close();
+    if (json(STATE)?.token === token) rmSync(STATE, { force: true });
+    setTimeout(() => process.exit(0), 400);
+  };
+
+  const server = createServer(async (req, res) => {
+    const reply = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    // A web page can reach 127.0.0.1 too: the token header, and the Host it can't fake, keep it out.
+    const given = Buffer.from(String(req.headers["x-tern-token"] ?? ""));
+    if (req.method !== "POST" || req.headers.host !== `127.0.0.1:${server.address().port}` || given.length !== expected.length || !timingSafeEqual(given, expected)) return reply(403, { error: "Forbidden" });
+    asked = Date.now();
+    try {
+      const parts = [];
+      let size = 0;
+      for await (const part of req) { size += part.length; if (size > 24 * 1024 * 1024) return reply(413, { error: "Too large" }); parts.push(part); }
+      const op = req.url.slice(1);
+      if (!Object.hasOwn(ops, op)) return reply(404, { error: "Unknown request" });
+      const result = await ops[op](JSON.parse(Buffer.concat(parts).toString("utf8") || "{}"));
+      reply(200, { ok: true, ...(result ?? {}) });
+    } catch (e) { reply(e.status ?? 400, { error: e.message ?? String(e), need: e.need }); }
+  });
+  server.requestTimeout = 0;
+  server.listen(0, "127.0.0.1", () => { save(STATE, { port: server.address().port, token, pid: process.pid }); console.log(`listening on ${server.address().port}`); });
+  process.on("unhandledRejection", (e) => console.error("unhandled", e));
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, quit);
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, c] of chats) if (!c.waiters.size && c.state !== "working" && c.state !== "starting" && now - c.seen > UNSEEN) { c.close(); chats.delete(key); }
+    if (!chats.size && now - asked > QUIET) quit();
+  }, 60_000);
+}
+
+const command = process.argv[2];
+if (command === "serve") serve();
+else if (command === "ensure") ensure().catch((e) => { console.error(e.message); process.exit(1); });
+else if (command === "stop") { const s = await alive(); if (s) await call(s, "stop"); console.log(s ? "stopped" : "not running"); }
+else { console.error("usage: server.mjs ensure | stop | serve"); process.exit(2); }

@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Tern Chat",
+  "overlay": { "kind": "dialog", "width": 460, "height": 470 },
+  "link_handlers": [{ "kind": "file", "pattern": "(?i)\\.(x?html?|pdf)$" }],
+  "palette": [
+    { "title": "Tern: New Agent Chat", "command": "mod.open", "args": { "name": "tern" }, "group": "Agents", "words": "acp claude codex agy antigravity chat launch html pdf page browser reader 에이전트 채팅" }
+  ]
+}

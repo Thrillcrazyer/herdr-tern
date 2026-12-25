@@ -1,0 +1,15 @@
+node_modules/
+*.d.ts
+jsconfig.json
+*.error
+*.log
+.DS_Store
+# A Herdr home's own state, should this folder ever be one
+/data/
+/shared.json*
+/settings.json
+/keys.json
+/view.json
+/seen.json
+/installed.json
+/window.json

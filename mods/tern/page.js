@@ -1,0 +1,187 @@
+// An HTML page or a PDF in a pane. Herdr has no web view: the bridge renders the page once in a headless
+// browser, and this draws it as an article (Reader) or as pictures with live links (Page). A PDF's
+// pages are painted by the bridge as they come into view.
+import { div, image } from "gpui-kit";
+import { h_flex, v_flex, InputState, Input, TextView, ScrollHandle } from "gpui-base";
+import { theme, settings, appHome, shared, focused, panes, checking, setShared, run, window as win } from "herdr";
+import { announce, api, openChats, agentOf, ownPane } from "./api.js";
+import { button, iconButton, needs, spinner } from "./ui.js";
+
+export class PageView {
+  constructor(p, cx) {
+    this.key = p.key ?? "page";
+    this.from = p.from ?? null;
+    this.cwd = p.cwd ?? null;
+    this.trail = [];
+    this.mode = "reader";
+    this.goto = shared("tern.goto")?.n ?? 0;
+    this.width = 0;
+    this.scroll = ScrollHandle.new();
+    this.input = InputState.new({ placeholder: "주소 또는 .html · .pdf 파일 경로", value: p.url ?? "" });
+    this.input.on("submit", (_e, cx) => this.open(this.input.value(), cx));
+    this.input.on("focus", (_e, cx) => cx.timer.after(60, () => this.claim(true)));
+    this.handle = cx.focus_handle();
+    if (checking()) return;
+    cx.timer.after(150, () => { this.claim(); if (this.pane && focused()?.pane === this.pane) this.handle.focus(); });
+    if (p.url) this.open(p.url, cx);
+    cx.timer.every(250, (cx) => this.turnPages(cx));
+  }
+
+  close() { announce("tern.pages", this.key, null); }
+
+  claim(clicked = false) {
+    const pane = ownPane(clicked);
+    if (!pane) return;
+    this.pane = pane;
+    if (!panes().find((p) => p.pane === pane)?.name) run("pane.rename", { pane, name: "Page" });
+    announce("tern.pages", this.key, { pane, from: this.from });
+  }
+
+  open(target, cx, { back = false, again = false } = {}) {
+    target = String(target ?? "").trim();
+    if (!target) return;
+    const turn = this.turn = (this.turn ?? 0) + 1;
+    this.loading = target;
+    this.error = this.need = null;
+    this.input.set_value(target);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const page = await api("page", { target, cwd: this.cwd, dark: settings()?.dark !== false, home: appHome() });
+        if (turn !== this.turn) return;
+        if (this.page && !back && this.page.url !== page.url) this.trail.push(this.page.url);
+        this.page = page;
+        this.mode = page.kind === "pdf" ? shared("tern.pdfMode") ?? "page" : shared("tern.pageMode") ?? "reader";
+        this.input.set_value(page.url);
+        if (!again) { this.scroll.release(); this.scroll = ScrollHandle.new(); }
+        this.error = page.warning ?? null;
+        this.shots = new Map();
+        this.at = 1;
+        this.zoom = 1;
+      } catch (e) { if (turn === this.turn) { this.need = e.need ?? null; this.error = e.need ? null : e.message; } }
+      if (turn === this.turn) this.loading = null;
+      cx.notify();
+    });
+  }
+
+  /** Links to a place in the same page have nowhere to go here. */
+  follow(url, cx) {
+    if (/^https?:|^file:.*\.(x?html?|pdf)([?#]|$)/i.test(url)) this.open(url, cx);
+    else if (/^mailto:/i.test(url)) cx.open_url(url);
+    else { this.error = `여기서 열 수 없는 링크입니다: ${url}`; cx.notify(); }
+  }
+
+  send(cx) {
+    const chats = openChats(), last = shared("tern.last");
+    const chat = chats.find((c) => c.key === this.from) ?? chats.find((c) => c.key === last) ?? chats[0];
+    if (!chat) { this.error = "열린 채팅이 없습니다. 먼저 에이전트 채팅을 여세요."; return cx.notify(); }
+    const { title, url } = this.page;
+    const markdown = this.page.kind === "pdf" ? this.page.text.map((s, i) => `[${i + 1}쪽]\n${s}`).join("\n\n") : this.page.markdown;
+    cx.spawn(async (cx) => {
+      try {
+        await api("attach", { key: chat.key, name: title || url, uri: url, text: `# ${title}\n${url}\n\n${markdown}` });
+        run("pane.focus", { pane: chat.pane });
+      } catch (e) { this.error = e.message; cx.notify(); }
+    });
+  }
+
+  // ---- PDF pages: only those near the view are painted
+
+  pdfWidth() { return Math.max(160, Math.min(900, (this.width || 700) - 32) * (this.zoom ?? 1)); }
+  spots() { // each page's top, in the scroll area
+    let y = 16;
+    const w = this.pdfWidth();
+    return this.page.pages.map((p) => { const h = (w * p.h) / p.w, spot = { y, h }; y += h + 14; return spot; });
+  }
+
+  turnPages(cx) {
+    const page = this.page;
+    if (page?.kind !== "pdf" || this.mode !== "page" || this.painting || !win()?.visible || !this.width) return;
+    const top = this.scroll.offset().y, view = this.scroll.viewport_size().height || 800, spots = this.spots();
+    const at = Math.max(1, spots.findIndex((s) => s.y + s.h > top + view / 3) + 1);
+    if (at !== this.at) { this.at = at; cx.notify(); }
+    const width = Math.min(2400, Math.round((this.pdfWidth() * (settings()?.zoom ?? 1)) / 100) * 100 || 200);
+    const want = spots.map((s, i) => ({ ...s, n: i + 1 })).filter((s) => s.y + s.h > top - view && s.y < top + view * 2 && this.shots.get(s.n)?.width !== width)
+      .sort((a, b) => Math.abs(a.n - at) - Math.abs(b.n - at)).slice(0, 3).map((s) => s.n);
+    if (!want.length) return;
+    this.painting = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await api("paint", { id: page.id, pages: want, width, home: appHome() });
+        if (this.page === page) for (const p of r.pages) this.shots.set(p.n, { path: p.path, width });
+      } catch (e) {
+        if (this.page === page && e.status === 404) this.open(page.url, cx, { back: true });
+        else if (this.page === page) { this.error = e.message; await cx.sleep(3000); }
+      }
+      this.painting = false;
+      cx.notify();
+    });
+  }
+
+  render(cx) {
+    const t = theme(), page = this.page;
+    const go = shared("tern.goto");
+    if (go?.key === this.key && go.n > this.goto) { this.goto = go.n; if (go.cwd) this.cwd = go.cwd; cx.timer.after(0, (cx) => this.open(go.url, cx)); }
+    const target = openChats().find((c) => c.key === this.from) ?? openChats().find((c) => c.key === shared("tern.last")) ?? openChats()[0];
+    // An agent has just finished: a page of this computer may be what it changed.
+    const busy = target?.state === "working" || target?.state === "blocked";
+    if (this.busy && !busy && !this.loading && page?.kind !== "pdf" && /^(file:|https?:\/\/(localhost|127\.0\.0\.1)[:/])/.test(page?.url ?? "")) cx.timer.after(0, (cx) => this.open(page.url, cx, { again: true }));
+    this.busy = busy;
+    const seg = (id, label) => div().id(`mode-${id}`).px(9).py(3).rounded(6).cursor_pointer().text_size(11.5)
+      .bg(this.mode === id ? t.selected : "#00000000").text_color(this.mode === id ? t.foreground : t.muted)
+      .on_click((_e, cx) => { this.mode = id; setShared(page?.kind === "pdf" ? "tern.pdfMode" : "tern.pageMode", id); cx.notify(); }).child(label);
+    return v_flex().id("tern-page").size_full().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.handle)
+      .on_mouse_down("left", (_e, cx) => cx.timer.after(60, () => this.claim(true)))
+      .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); })
+      .child(h_flex().h(44).flex_none().px(8).gap(4).items_center().border_b_1().border_color(t.border)
+        .child(iconButton(t, "back", "back", "뒤로", (cx) => this.open(this.trail.pop(), cx, { back: true }), { disabled: !this.trail.length }))
+        .child(iconButton(t, "reload", "reload", "새로 고침", (cx) => this.open(page?.url ?? this.input.value(), cx, { again: Boolean(page) })))
+        .child(h_flex().flex_1().min_w(60).h(30).px(10).gap(8).items_center().rounded(9).bg(t.surface).border_1().border_color(t.border)
+          .when(Boolean(this.loading), (e) => e.child(spinner(t.accent)))
+          .child(Input.new(this.input).flex_1().min_w(0).text_size(12).text_color(t.foreground)))
+        .child(h_flex().p(2).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border).child(seg("reader", "읽기")).child(seg("page", "화면")))
+        .child(iconButton(t, "external", "external", "기본 브라우저로 열기", (cx) => cx.open_url(page.url), { disabled: !page }))
+        .when(Boolean(page && target), (e) => e.child(iconButton(t, "send-page", "clip", `${agentOf(target.agent).short} 채팅에 첨부`, (cx) => this.send(cx), { color: t.accent }))))
+      .when(Boolean(this.need), (e) => e.child(div().flex_none().p(12).child(needs(t, this, this.need, "HTML · PDF", (cx) => this.open(this.input.value(), cx)))))
+      .when(page?.kind === "pdf", (e) => e.child(h_flex().h(30).flex_none().px(12).gap(6).items_center().text_size(11.5).text_color(t.muted).border_b_1().border_color(t.border)
+        .child(div().flex_1().min_w(0).truncate().child(page.title))
+        .when(this.mode === "page", (x) => x.child(iconButton(t, "zoom-out", "minus", "축소", (cx) => { this.zoom = Math.max(0.4, this.zoom - 0.2); cx.notify(); }))
+          .child(div().w(38).flex().justify_center().child(`${Math.round(this.zoom * 100)}%`))
+          .child(iconButton(t, "zoom-in", "plus", "확대", (cx) => { this.zoom = Math.min(3, this.zoom + 0.2); cx.notify(); })))
+        .child(div().flex_none().child(this.mode === "page" ? `${this.at} / ${page.pages.length}쪽` : `${page.pages.length}쪽`))))
+      .when(Boolean(this.error), (e) => e.child(h_flex().flex_none().px(14).py(8).bg(t.surface).text_size(12).text_color(t.blocked).child(div().flex_1().min_w(0).whitespace_normal().child(this.error))))
+      .child(page ? this.body(t, page) : v_flex().flex_1().items_center().justify_center().gap(10).text_color(t.dim)
+        .child(this.loading ? "페이지를 읽는 중…" : "주소를 입력하면 페이지를 읽어 옵니다")
+        .when(Boolean(this.error && !this.loading), (e) => e.child(button(t, "retry", "다시 시도", (cx) => this.open(this.input.value(), cx)))));
+  }
+
+  body(t, page) {
+    const area = v_flex().id("page-scroll").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll);
+    if (page.kind === "pdf") {
+      if (this.mode === "page") {
+        const w = this.pdfWidth(), spots = this.spots();
+        return area.overflow_x_scroll().child(v_flex().min_w("100%").items_center().pt(16).pb(2).gap(14).children(spots.map((s, i) => {
+          const shot = this.shots.get(i + 1), near = Math.abs(i + 1 - this.at) < 12;
+          return div().id(`pdf-${i + 1}`).flex_none().w(w).h(s.h).rounded(4).overflow_hidden().bg(shot ? "#ffffff" : t.surface).when(Boolean(shot && near), (e) => e.child(image(shot.path).w(w).h(s.h)));
+        })));
+      }
+      return area.child(v_flex().w_full().items_center().px(24).py(20).child(v_flex().w_full().max_w(720).gap(18)
+        .when(page.empty, (e) => e.child(div().text_color(t.dim).child("이 PDF에는 텍스트가 없습니다(스캔본). '화면'으로 보세요.")))
+        .children(page.text.slice(0, this.more ?? 30).map((s, i) => v_flex().gap(6).child(div().text_size(11).text_color(t.dim).child(`${i + 1}쪽`)).child(TextView.markdown(`pdf-${this.turn}-${i}`, s.replace(/([\\`*_{}[\]<>#|~$])/g, "\\$1").replace(/^(\s*)(\d+)\. /gm, "$1$2\\. ").replace(/^(\s*)([-+]) /gm, "$1\\$2 ")).raw_html(false).selectable(true).text_size(13.5).line_height(1.6))))
+        .when(page.text.length > (this.more ?? 30), (e) => e.child(button(t, "more-text", "더 보기", (cx) => { this.more = (this.more ?? 30) + 50; cx.notify(); })))));
+    }
+    if (this.mode === "page" && page.shots.length) {
+      const scale = Math.max(0.2, (this.width || page.width) / page.width);
+      return area.child(div().relative().w(page.width * scale).h(page.height * scale)
+        .children(page.shots.map((s) => image(s.path).absolute().left(0).top(s.y * scale).w(s.w * scale).h(s.h * scale)))
+        .children(page.links.filter((l) => l.y < page.height).map((l, i) => div().id(`link-${i}`).absolute().left(l.x * scale).top(l.y * scale).w(l.w * scale).h(l.h * scale)
+          .rounded(3).cursor_pointer().tooltip(l.url).hover((s) => s.bg(t.selection).opacity(0.35)).on_click((_e, cx) => this.follow(l.url, cx)))));
+    }
+    return area.child(v_flex().w_full().items_center().px(24).py(24).child(v_flex().w_full().max_w(720).gap(10)
+      .when(!/^\s*#\s/.test(page.markdown), (e) => e.child(div().text_size(24).font_semibold().whitespace_normal().child(page.title || page.url)))
+      .when(Boolean(page.byline), (e) => e.child(div().text_size(12).text_color(t.dim).child(page.byline)))
+      .when(this.mode === "page", (e) => e.child(div().text_size(12).text_color(t.dim).child("화면을 렌더링할 브라우저(Edge/Chrome)가 없어 읽기 모드로 보여 줍니다.")))
+      .child(TextView.markdown(`md-${this.turn}`, page.markdown || "_읽을 내용이 없습니다._").raw_html(false).selectable(true)
+        .text_size(14).line_height(1.6).on_link_click((url, cx) => this.follow(url, cx)))));
+  }
+}

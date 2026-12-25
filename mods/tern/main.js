@@ -1,0 +1,23 @@
+// Tern's agent chat, for Herdr. One mod, a few faces (props.view):
+//   chat   an agent (Claude Code, Codex, Antigravity) over the Agent Client Protocol, drawn natively
+//   page   an HTML page or a PDF read without a web view: as text, or as it looks
+//   strip  the skin's sidebar row: start a chat, see the open ones
+//   widgets, meter   the skin's widget bar (CPU, memory, GPU, usage…) and the card a widget opens
+//   (none) the launcher dialog
+import { View } from "gpui-kit";
+import { props } from "herdr";
+import { ChatView } from "./chat.js";
+import { PageView } from "./page.js";
+import { StripView, LaunchView } from "./launch.js";
+import { WidgetsView, MeterView } from "./widgets.js";
+
+export default class Tern extends View {
+  init(_props, cx) {
+    const p = props() ?? {};
+    const Face = p.view === "chat" ? ChatView : p.view === "page" ? PageView : p.view === "strip" ? StripView
+      : p.view === "widgets" ? WidgetsView : p.view === "meter" ? MeterView : LaunchView;
+    this.face = new Face(p, cx);
+  }
+  render(cx) { return this.face.render(cx); }
+  async close(cx) { await this.face.close?.(cx); }
+}
