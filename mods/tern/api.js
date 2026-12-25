@@ -193,8 +193,8 @@ export function more() {
 export function unstick() { if (making && Date.now() - making.at > 3000) more(); }
 export function arrived(key) { if (making?.key === key) more(); }
 
-export function openChat(agent, where = placeNow(), cwd = folderHere()) {
-  place(where, { view: "chat", agent, cwd, key: newKey() }, agentOf(agent).short);
+export function openChat(agent, where = placeNow(), cwd = folderHere(), past = {}) {
+  place(where, { view: "chat", agent, cwd, key: newKey(), ...past }, agentOf(agent).short);
 }
 
 // Closing a chat's panel ends the chat, as closing a terminal pane ends its terminal. The window looks for

@@ -116,6 +116,7 @@ export class StripView {
           .child(mark(t, agentOf(c.agent), 13))
           .child(div().flex_1().min_w(0).truncate().child(c.title || agentOf(c.agent).name))
           .child(div().flex_none().max_w(90).truncate().text_size(11).text_color(t.dim).child(baseName(c.cwd)))
+          .when(c.agents > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center().text_size(11).text_color(t.working).tooltip(`에이전트 ${c.agents}개 실행 중`).id(`agents-${c.key}`).child(glyph("agents", 11, t.working)).child(String(c.agents))))
           .child(c.state === "working" ? spinner(color, 11) : div().size(7).flex_none().rounded(4).bg(color));
       })).when(!chats.length, (e) => e.child(div().px(8).py(4).text_size(11.5).text_color(t.dim).child("열린 채팅이 없습니다"))));
   }

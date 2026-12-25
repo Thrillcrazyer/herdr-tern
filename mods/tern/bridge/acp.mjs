@@ -6,7 +6,8 @@ import { spawn, execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, delimiter } from "node:path";
+import { join, delimiter, resolve } from "node:path";
+import { Subagents } from "./subagents.mjs";
 
 export const DATA = process.env.HERDR_TERN_HOME || join(homedir(), ".local", "share", "herdr-tern");
 const ADAPTERS = join(DATA, "agents", "node_modules", "@agentclientprotocol");
@@ -170,7 +171,7 @@ export class Agent {
     });
     const init = await this.request("initialize", {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, subagents: {} },
       clientInfo: { name: "herdr-tern", title: "Herdr", version: "0.2.0" },
     }, 60_000).catch((e) => { this.stop(); throw e; });
     const caps = init.agentCapabilities ?? {};
@@ -292,6 +293,7 @@ export class Chat {
     this.fixedRev = 1;          // when the settings and commands last changed
     this.link = null;           // the agent process this chat is in
     this.permissions = [];
+    this.agents = new Subagents(this, () => new Chat({ key, agent, cwd })); // the ones it starts
     this.asides = []; // side questions, newest last
     this.asideRev = 0;
     this.nextAside = 1;
@@ -316,7 +318,8 @@ export class Chat {
       key: this.key, agent: this.agent, name: AGENTS[this.agent]?.name ?? this.agent, cwd: this.cwd,
       sessionId: this.sessionId, title: this.title, state: this.state, error: this.error, login: this.login,
       usage: this.usage, quota: this.quota, account: this.account,
-      permissions: this.permissions.map(({ id, title, detail, options }) => ({ id, title, detail, options })),
+      permissions: this.permissions.map(({ id, title, detail, options, by }) => ({ id, title, detail, options, by })),
+      agentsRunning: this.agents.running, unopened: this.state === "failed" && this.unopened === true,
       queue: this.queue.map((q) => q.text), attachments: this.attachments.map((a) => ({ name: a.name, uri: a.uri })), turnStarted: this.turnStarted, loading: this.loading,
       canList: this.link?.canList === true, canBtw: this.link?.canFork === true, stopping: this.stopping ?? null, held: this.queue.filter((q) => q.held).length,
       ...(all ? { config: this.config, commands: this.commands } : {}),
@@ -396,6 +399,7 @@ export class Chat {
       this.clear();
       this.loading = true;
       this.sessionId = sessionId;
+      this.used = true;
       link.early.delete(sessionId); // late words from before it was put away: the history has them
       link.bind(sessionId, this);
       this.touch();
@@ -407,10 +411,10 @@ export class Chat {
         this.loading = false;
         if (this.link !== link || link.dead || this.isAuth(e)) throw e;
         link.release(sessionId, this);
-        this.clear();
-        this.add({ kind: "note", tone: "warning", text: `Couldn't reopen the last conversation (${e.message}). This is a new one.` });
-        sessionId = null;
+        // Its id stays: "다시 시작" tries again, and a new conversation is the person's choice.
+        throw Object.assign(new Error(`지난 대화를 열지 못했습니다: ${e.message}`), { unopened: true });
       }
+      this.agents.settle("done");
       this.loading = false;
     }
     if (!sessionId || !link.canLoad) {
@@ -451,6 +455,7 @@ export class Chat {
 
   fail(e) {
     this.state = "failed";
+    this.unopened = e.unopened === true;
     this.loading = false;
     this.error = e.message ?? String(e);
     this.login = this.isAuth(e) ? AGENTS[this.agent]?.login ?? null : null;
@@ -460,12 +465,13 @@ export class Chat {
     this.touch();
   }
 
-  unlink() { const link = this.link; this.link = null; this.permissions = []; link?.leave(this); }
+  unlink() { const link = this.link; this.agents.settle("cancelled"); this.link = null; this.permissions = []; link?.leave(this); }
 
   /** The process ended by itself. A chat at rest comes back in a new one, unless that just happened. */
   lost(link, message) {
     if (link !== this.link) return;
     this.link = null;
+    this.agents.settle("cancelled");
     this.permissions = [];
     for (const q of this.queue) q.held = true; // what a crash interrupted isn't followed by the next order
     if (this.state === "closed" || this.state === "failed" || this.state === "starting") return;
@@ -508,7 +514,9 @@ export class Chat {
       case "user_message_chunk": return this.loading ? this.stream("user", textOf(u.content), u.messageId) : undefined;
       case "agent_message_chunk": return this.stream("assistant", textOf(u.content), u.messageId);
       case "agent_thought_chunk": return this.stream("thought", textOf(u.content), u.messageId);
-      case "tool_call": case "tool_call_update": return this.tool(u);
+      case "tool_call": case "tool_call_update": return this.agent === "agy" && this.agents.invoked(u) ? undefined : this.tool(u);
+      case "subagent_update": return this.agents.update(u, this.sessionId);
+      case "session_message": return this.agents.message(u);
       case "plan": {
         const items = (u.entries ?? []).map((p) => ({ text: p.content, status: p.status }));
         const last = this.entries.findLast((e) => e.kind === "plan" || e.kind === "user");
@@ -576,10 +584,14 @@ export class Chat {
 
   ask(msg) {
     const p = msg.params ?? {}, call = p.toolCall ?? {};
-    if (call.toolCallId) this.tool({ ...call, status: call.status ?? "pending" });
-    const e = this.entries.findLast((x) => x.kind === "tool" && x.call === call.toolCallId);
+    // An agent of the agent can ask too. Antigravity asks for it in the main session's name, with an
+    // id of its own: the command tells whose it is.
+    const owned = this.agents.asking(call);
+    const by = this.agents.all.get(p.sessionId) ?? owned?.agent, log = by?.log ?? this;
+    if (call.toolCallId && !owned) log.tool({ ...call, status: call.status ?? "pending" });
+    const e = owned?.entry ?? log.entries.findLast((x) => x.kind === "tool" && x.call === call.toolCallId);
     this.permissions.push({
-      id: `p${msg.id}`, rpc: msg.id, call: call.toolCallId ?? null, title: call.title ?? e?.title ?? "Permission needed",
+      id: `p${msg.id}`, rpc: msg.id, by: by?.entry.name ?? null, tool: owned?.entry ?? null, call: call.toolCallId ?? null, title: call.title ?? e?.title ?? "Permission needed",
       detail: (e?.tool === "execute" ? e.command : null) ?? e?.files?.map((f) => f.path).join("\n") ?? "",
       options: (p.options ?? []).map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })),
     });
@@ -755,6 +767,12 @@ export class Chat {
     this.touch();
   }
 
+  /** Stops one agent the main one started; the turn goes on. */
+  stopAgent(id) {
+    if (!this.agents.all.get(id)?.entry.canStop) throw new Error("이 에이전트는 따로 중지할 수 없습니다");
+    this.link?.write({ method: "session/cancel", params: { sessionId: id } });
+  }
+
   force() { this.restart("cancelled"); }
   hold() { for (const q of this.queue) q.held = true; this.touch(); }
   /** Sends what a stop held back; `drop` throws it away. */
@@ -778,20 +796,23 @@ export class Chat {
     this.touchFixed();
   }
 
-  async sessions(cursor) {
+  /** Past conversations of this folder, or (`all`) of every folder. */
+  async sessions(cursor, all = false) {
     if (!this.link?.canList) return { sessions: [], next: null };
-    const r = await this.link.request("session/list", { cwd: this.cwd, ...(cursor ? { cursor } : {}) }, 60_000);
+    const r = await this.link.request("session/list", { ...(all ? {} : { cwd: resolve(this.cwd) }), ...(cursor ? { cursor } : {}) }, 60_000);
     const hidden = new Set(forks());
-    return { sessions: (r.sessions ?? []).filter((s) => !hidden.has(s.sessionId)).map((s) => ({ id: s.sessionId, title: s.title ?? "Untitled", at: s.updatedAt ?? null })), next: r.nextCursor ?? null };
+    return { sessions: (r.sessions ?? []).filter((s) => !hidden.has(s.sessionId)).map((s) => ({ id: s.sessionId, title: s.title || "제목 없음", at: s.updatedAt ?? null, cwd: s.cwd ?? null })), next: r.nextCursor ?? null };
   }
 
-  clear() { for (const a of [...this.asides]) this.dismiss(a.id); this.entries = []; this.usage = null; this.rev++; this.cleared = this.rev; }
+  clear() { for (const a of [...this.asides]) this.dismiss(a.id); this.agents.reset(); this.entries = []; this.usage = null; this.rev++; this.cleared = this.rev; }
 
   /** Another conversation in this chat: a past one, or (null) a new one. */
-  async switchTo(sessionId) {
-    if (this.state === "starting") throw new Error("Still starting");
-    if (this.state === "working") throw new Error("Stop the current turn first");
+  async switchTo(sessionId, { cwd = null, title = null } = {}) {
+    if (this.state === "starting") throw new Error("아직 연결 중입니다");
+    if (this.state === "working") throw new Error("진행 중인 작업을 먼저 중지하세요");
     this.queue = [];
+    if (cwd) this.cwd = cwd;
+    this.title = title;
     if (!this.link) { this.sessionId = sessionId; this.clear(); return this.start(); }
     this.state = "starting";
     this.clear();

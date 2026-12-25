@@ -89,7 +89,7 @@ function serve() {
     stats, processes,
     paint,
     math,
-    open({ key, agent, cwd }) {
+    open({ key, agent, cwd, session = null, title = null }) {
       if (typeof key !== "string" || !key || key.length > 100) throw new Error("A chat needs a key");
       let chat = chats.get(key);
       if (!chat || chat.state === "closed") {
@@ -97,7 +97,7 @@ function serve() {
         const id = old?.agent ?? agent;
         if (!Object.hasOwn(AGENTS, id)) throw new Error(`Unknown agent: ${id}`);
         const folder = [old?.cwd, cwd].find((d) => d && isDir(d)) ?? homedir();
-        chat = new Chat({ key, agent: id, cwd: folder, sessionId: old?.sessionId ?? null, title: old?.title ?? null }, remember);
+        chat = new Chat({ key, agent: id, cwd: folder, sessionId: old ? old.sessionId ?? null : session, title: old ? old.title ?? null : title }, remember);
         chats.set(key, chat);
         chat.start();
       }
@@ -146,11 +146,18 @@ function serve() {
     unqueue: ({ key, index }) => ({ text: get(key).unqueue(Number(index) || 0) }),
     answer: ({ key, id, option }) => { get(key).answer(id, option ?? null); },
     config: ({ key, id, value }) => get(key).configure(id, value).then(() => {}),
-    sessions: ({ key, cursor }) => get(key).sessions(cursor),
-    switch({ key, session }) {
+    async sessions({ key, cursor, all }) {
+      const c = get(key), r = await c.sessions(cursor, all === true);
+      const open = new Map([...chats.values()].filter((o) => o !== c && o.sessionId && o.state !== "closed").map((o) => [o.sessionId, o.key]));
+      return { ...r, sessions: r.sessions.map((s) => (open.has(s.id) ? { ...s, chat: open.get(s.id) } : s)) };
+    },
+    agent: ({ key, id }) => get(key).agents.detail(id),
+    stopagent: ({ key, id }) => { get(key).stopAgent(id); },
+    switch({ key, session, cwd, title }) {
+      if (cwd && !isDir(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
       const c = get(key), other = session && [...chats.values()].find((o) => o !== c && o.agent === c.agent && o.sessionId === session && o.state !== "closed");
       if (other) throw Object.assign(new Error("이 대화는 다른 채팅 패널에 이미 열려 있습니다"), { status: 409 });
-      return c.switchTo(session ?? null).then(() => {});
+      return c.switchTo(session ?? null, { cwd, title }).then(() => {});
     },
     restart: ({ key }) => { get(key).restart(); },
     close: ({ key }) => { const c = chats.get(key); c?.close(); chats.delete(key); },
@@ -191,7 +198,7 @@ function serve() {
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, quit);
   setInterval(() => {
     const now = Date.now();
-    for (const [key, c] of chats) if (!c.waiters.size && c.state !== "working" && c.state !== "starting" && now - c.seen > UNSEEN) { c.close(); chats.delete(key); }
+    for (const [key, c] of chats) if (!c.waiters.size && c.state !== "working" && c.state !== "starting" && !c.agents.running && now - c.seen > UNSEEN) { c.close(); chats.delete(key); }
     if (!chats.size && now - asked > QUIET) quit();
   }, 60_000);
 }
