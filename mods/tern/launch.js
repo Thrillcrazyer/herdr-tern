@@ -1,12 +1,12 @@
 // The launcher dialog and the skin's sidebar strip.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { theme, run, openOverlay, closeOverlay, focused, settings, setShared, checking, nextCommand } from "herdr";
-import { AGENTS, MOD, PLACES, agentOf, api, baseName, elsewhere, folderHere, gather, openChat, otherMode, reap, openChats, openPage, placeNow, unstick } from "./api.js";
+import { theme, run, openOverlay, closeOverlay, settings, setShared, checking, nextCommand, notify } from "herdr";
+import { AGENTS, MOD, PLACES, agentOf, api, elsewhere, folderHere, gather, openChat, otherMode, reap, openChats, openPage, openTerminal, pickPages, placeNow, unstick } from "./api.js";
 import { gather as readMeters } from "./meters.js";
 import { helpers, refocus } from "./helpers.js";
-import { follow as followBots, stripBots, stripTab, stripTabs } from "./bots.js";
-import { button, glyph, iconButton, mark, needs, spinner, tint } from "./ui.js";
+import { follow as followBots, botsHead, stripBots } from "./bots.js";
+import { button, glyph, iconButton, mark, needs, tint } from "./ui.js";
 
 export class LaunchView {
   constructor(p, cx) {
@@ -16,7 +16,7 @@ export class LaunchView {
     this.at = 0;
     this.counts = {};
     this.missing = {};
-    this.url = InputState.new({ placeholder: "주소 또는 .html · .pdf 파일 경로" });
+    this.url = InputState.new({ placeholder: "Address, or path to an .html or .pdf file" });
     this.url.on("submit", () => this.page());
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -55,7 +55,7 @@ export class LaunchView {
         cx.notify();
       })
       .child(h_flex().items_center().gap(8)
-        .child(div().text_size(15).font_semibold().child("새 에이전트 채팅"))
+        .child(div().text_size(15).font_semibold().child("New agent chat"))
         .child(div().flex_1())
         .child(h_flex().p(2).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border).children(PLACES.map(([id, label]) =>
           div().id(`place-${id}`).px(9).py(3).rounded(6).cursor_pointer().text_size(11.5).bg(this.where === id ? t.selected : "#00000000")
@@ -67,25 +67,20 @@ export class LaunchView {
         .on_click(() => this.start(a))
         .child(mark(t, a, 22))
         .child(v_flex().flex_1().min_w(0).child(div().font_medium().child(a.name))
-          .child(div().text_size(11.5).truncate().text_color(this.missing[a.id] ? t.blocked : t.dim).child(this.missing[a.id] ?? "ACP로 직접 연결 · 이 컴퓨터")))
+          .child(div().text_size(11.5).truncate().text_color(this.missing[a.id] ? t.blocked : t.dim).child(this.missing[a.id] ?? "Direct over ACP · this computer")))
         .child(h_flex().flex_none().gap(2).items_center().text_size(12.5)
-          .child(iconButton(t, `less-${a.id}`, "minus", "하나 빼기", (cx) => this.count(a.id, -1, cx), { disabled: !this.counts[a.id] }))
+          .child(iconButton(t, `less-${a.id}`, "minus", "One fewer", (cx) => this.count(a.id, -1, cx), { disabled: !this.counts[a.id] }))
           .child(div().w(16).text_center().text_color(this.counts[a.id] ? t.foreground : t.dim).child(String(this.counts[a.id] ?? 0)))
-          .child(iconButton(t, `plus-${a.id}`, "plus", "여러 개 열기: 하나 더", (cx) => this.count(a.id, 1, cx)))))))
-      .when(total > 0, (e) => e.child(h_flex().items_center().gap(10).child(div().flex_1().text_size(12).text_color(t.dim).child("한 탭에 나란히 배치합니다")).child(button(t, "start-all", `${total}개 열기`, () => this.startAll(), { primary: true, iconName: "columns" }))))
+          .child(iconButton(t, `plus-${a.id}`, "plus", "Open several: one more", (cx) => this.count(a.id, 1, cx)))))))
+      .when(total > 0, (e) => e.child(h_flex().items_center().gap(10).child(div().flex_1().text_size(12).text_color(t.dim).child("Side by side in one tab")).child(button(t, "start-all", `Open ${total}`, () => this.startAll(), { primary: true, iconName: "columns" }))))
       .when(Boolean(this.error), (e) => e.child(div().text_size(12).text_color(t.blocked).child(this.error)))
       .children((this.needed ?? []).slice(0, 1).map((n) => needs(t, this, n.id, n.label, (cx) => this.look(cx))))
       .child(div().flex_1())
       .child(h_flex().gap(8).items_center().h(36).px(10).rounded(10).bg(t.background).border_1().border_color(t.border)
         .child(glyph("globe", 14, t.muted)).child(Input.new(this.url).flex_1().min_w(0).text_size(12.5).text_color(t.foreground))
-        .child(iconButton(t, "open-page", "right", "페이지 열기", () => this.page())));
+        .child(iconButton(t, "open-page", "right", "Open page", () => this.page())));
   }
 }
-
-const STATE = { working: "working", blocked: "blocked", failed: "blocked", ready: "idle", starting: "unknown" };
-
-// The list is short: a chat that waits for an answer comes first, then the working ones.
-const urgent = (c) => (c.state === "blocked" ? 0 : c.state === "failed" ? 1 : c.state === "working" ? 2 : 3);
 
 export class StripView {
   constructor(_p, cx) {
@@ -99,32 +94,27 @@ export class StripView {
   }
 
   render() {
-    const t = theme(), chats = openChats().sort((a, b) => urgent(a) - urgent(b) || a.opened - b.opened), here = focused()?.pane;
+    const t = theme(), chats = openChats();
     const narrow = this.width < 130, apart = elsewhere().length;
     const root = v_flex().id("tern-strip").size_full().px(8).py(6).gap(4).text_size(12.5).text_color(t.foreground)
       .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); });
     const starters = AGENTS.map((a) => h_flex().id(`new-${a.id}`).h(30).flex_1().min_w(0).gap(6).items_center().justify_center().rounded(9).cursor_pointer()
-      .bg(t.raised).border_1().border_color(t.border).hover((s) => s.bg(t.hover)).tooltip(`${a.name} 채팅 열기 (우클릭: 새 탭)`)
+      .bg(t.raised).border_1().border_color(t.border).hover((s) => s.bg(t.hover)).tooltip(`New ${a.name} chat (right-click: new tab)`)
       .on_click(() => openChat(a.id, placeNow())).on_mouse_down("right", () => openChat(a.id, "tab"))
-      .child(mark(t, a, 14)).when(this.width >= 235, (e) => e.child(div().truncate().text_size(12).child(a.short))));
-    if (narrow) return root.items_center().children(starters.map((e) => e.w(30).flex_none()));
+      .child(mark(t, a, 16)));
+    const other = (id, icon, label, tip, go) => h_flex().id(`new-${id}`).h(28).flex_1().min_w(0).gap(6).items_center().justify_center().rounded(9).cursor_pointer().text_size(12).text_color(t.muted)
+      .border_1().border_color(t.border).hover((s) => s.bg(t.hover)).tooltip(`${tip} (right-click: new tab)`).on_click(() => go(placeNow())).on_mouse_down("right", () => go("tab"))
+      .child(glyph(icon, 13, t.muted)).when(this.width >= 130, (e) => e.child(div().truncate().child(label)));
+    const others = [other("terminal", "terminal", "Terminal", "Open a terminal beside this", (where) => openTerminal(where)),
+      other("page", "read", "PDF · HTML", "Choose a PDF or HTML file to open beside this", (where) => pickPages(where).catch((e) => notify({ title: "Couldn't open the file", body: e.message, level: "error" })))];
+    if (narrow) return root.items_center().children([...starters, ...others].map((e) => e.w(30).flex_none()));
     return root
       .child(h_flex().gap(5).children(starters)
-        .child(iconButton(t, "launcher", "plus", "채팅 / HTML · PDF 열기…", () => openOverlay({ mod: MOD, kind: "dialog", width: 460, height: 470, props: { cwd: folderHere() } }))))
-      .child(stripTabs(t, chats.length))
-      .when(stripTab() === "bots", (e) => e.child(v_flex().id("tern-bots").flex_1().min_h(0).gap(1).overflow_y_scrollbar().children(stripBots(t))))
-      .when(stripTab() !== "bots", (e) => e.child(v_flex().id("tern-chats").flex_1().min_h(0).gap(1).overflow_y_scrollbar()
-        .when(chats.length > 1 && apart > 0, (e) => e.child(h_flex().id("gather").h(26).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer().text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover))
-        .tooltip("다른 탭의 채팅을 지금 탭으로 옮깁니다").on_click(() => gather()).child(glyph("columns", 13, t.muted)).child("한 화면에 모아 보기")))
-        .children(chats.map((c) => {
-        const color = t[STATE[c.state] ?? "unknown"];
-        return h_flex().id(`chat-${c.key}`).h(28).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer()
-          .bg(c.pane === here ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_click(() => run("pane.focus", { pane: c.pane }))
-          .child(mark(t, agentOf(c.agent), 13))
-          .child(div().flex_1().min_w(0).truncate().child(c.title || agentOf(c.agent).name))
-          .child(div().flex_none().max_w(90).truncate().text_size(11).text_color(t.dim).child(baseName(c.cwd)))
-          .when(c.agents > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center().text_size(11).text_color(t.working).tooltip(`에이전트 ${c.agents}개 실행 중`).id(`agents-${c.key}`).child(glyph("agents", 11, t.working)).child(String(c.agents))))
-          .child(c.state === "working" ? spinner(color, 11) : div().size(7).flex_none().rounded(4).bg(color));
-      })).when(!chats.length, (e) => e.child(div().px(8).py(4).text_size(11.5).text_color(t.dim).child("열린 채팅이 없습니다")))));
+        .child(iconButton(t, "launcher", "plus", "Open a chat, HTML or PDF…", () => openOverlay({ mod: MOD, kind: "dialog", width: 460, height: 470, props: { cwd: folderHere() } }))))
+      .child(h_flex().gap(5).children(others))
+      .when(chats.length > 1 && apart > 0, (e) => e.child(h_flex().id("gather").h(26).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer().text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover))
+        .tooltip("Moves the chats in other tabs to this tab").on_click(() => gather()).child(glyph("columns", 13, t.muted)).child("Gather on one screen")))
+      .child(botsHead(t))
+      .child(v_flex().id("tern-bots").flex_1().min_h(0).gap(1).overflow_y_scrollbar().children(stripBots(t)));
   }
 }

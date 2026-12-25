@@ -32,7 +32,7 @@
       "title": "Tern: Bots",
       "command": "tab.new",
       "args": {
-        "name": "봇",
+        "name": "Bots",
         "mod": "tern",
         "props": {
           "view": "bot",

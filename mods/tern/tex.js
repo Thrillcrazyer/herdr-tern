@@ -65,7 +65,7 @@ function runs(s, style, out) {
   flush();
 }
 
-/** A line as words: each word is a list of parts that stay together ("값은 $x$이고" is [값은] [x, 이고]). */
+/** A line as words: each word is a list of parts that stay together ("so ($x$), then" is [so] [(, x, ),] [then]). */
 export function words(s) {
   const parts = [], out = [];
   runs(s.replace(/\s*\n\s*/g, " "), {}, parts);

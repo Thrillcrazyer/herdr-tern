@@ -47,10 +47,10 @@ export class GitView {
     this.count = PAGE;
     this.commits = [];
     this.selected = null;
-    this.message = TextareaState.new({ placeholder: "커밋 메시지" });
+    this.message = TextareaState.new({ placeholder: "Commit message" });
     this.message.set_auto_grow(2, 8);
     this.message.on("change", (_e, cx) => cx.notify());
-    this.filter = InputState.new({ placeholder: "브랜치 찾기 또는 새 이름" });
+    this.filter = InputState.new({ placeholder: "Find a branch, or name a new one" });
     this.filter.on("change", (_e, cx) => cx.notify());
     this.filter.on("submit", (_e, cx) => { const hit = this.branches()[0]; if (hit) this.checkout(hit, cx); else this.create(cx); });
     if (checking()) return;
@@ -119,7 +119,7 @@ export class GitView {
 
   arrange() {
     const st = this.status, dirty = st.staged.length + st.unstaged.length;
-    this.rows = [...(dirty ? [{ sha: g.WORK, parents: st.oid ? [st.oid] : [], author: "", time: 0, subject: "작업 트리" }] : []), ...this.commits];
+    this.rows = [...(dirty ? [{ sha: g.WORK, parents: st.oid ? [st.oid] : [], author: "", time: 0, subject: "Working tree" }] : []), ...this.commits];
     const { rows, width } = g.lanes(this.rows);
     this.graph = rows;
     this.lanes = Math.min(MOST, width);
@@ -206,7 +206,7 @@ export class GitView {
   }
   push(cx) {
     const b = this.status?.branch;
-    if (!b) { this.problem = "브랜치에 있지 않아 푸시할 수 없습니다"; return cx.notify(); }
+    if (!b) { this.problem = "Not on a branch, so there is nothing to push"; return cx.notify(); }
     if (this.status.upstream) return this.act("push", [["push"]], cx);
     this.act("push", [["push", "-u", this.refs.remotes[0]?.name.split("/")[0] ?? "origin", b]], cx);
   }
@@ -234,11 +234,11 @@ export class GitView {
     const root = v_flex().id("tern-git").size_full().bg(t.background).text_color(t.foreground).text_size(12.5)
       .on_size_change((s, cx) => { const z = settings()?.zoom ?? 1; this.width = s.width / z; this.height = s.height / z; cx.notify(); });
     if (!this.root) return root.items_center().justify_center().gap(8).text_color(t.dim).child(glyph("branch", 22, t.dim))
-      .child(div().px(16).text_center().whitespace_normal().child(this.failed ?? (this.at ? "이 폴더는 Git 저장소가 아닙니다" : "저장소를 읽는 중…")));
+      .child(div().px(16).text_center().whitespace_normal().child(this.failed ?? (this.at ? "This folder isn't a Git repository" : "Reading the repository…")));
     const wide = this.width >= 760, open = Boolean(this.selected);
     root.child(this.top(t));
     if (this.problem || this.failed) root.child(h_flex().id("git-problem").flex_none().mx(8).mt(8).px(10).py(7).gap(8).items_start().rounded(9).bg(tint(t.blocked, "18")).border_1().border_color(tint(t.blocked, "55")).text_size(12)
-      .child(div().flex_1().min_w(0).max_h(110).overflow_hidden().whitespace_normal().child(this.problem ?? this.failed)).child(iconButton(t, "git-problem-x", "close", "닫기", (cx) => { this.problem = this.failed = null; cx.notify(); })));
+      .child(div().flex_1().min_w(0).max_h(110).overflow_hidden().whitespace_normal().child(this.problem ?? this.failed)).child(iconButton(t, "git-problem-x", "close", "Close", (cx) => { this.problem = this.failed = null; cx.notify(); })));
     if (this.menu) root.child(this.branchMenu(t));
     if (this.diff && !wide) return root.child(this.diffView(t));
     const graph = this.diff ? this.diffView(t) : this.graphView(t, wide);
@@ -253,14 +253,14 @@ export class GitView {
       .when(!this.busy, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover)).on_click((_e, cx) => run(cx)));
     return h_flex().h(40).flex_none().px(10).gap(4).items_center().border_b_1().border_color(t.border)
       .child(h_flex().id("git-branch").min_w(0).h(26).px(8).gap(6).items_center().rounded(8).cursor_pointer().bg(this.menu ? t.selected : tint(lane(0), "1a")).border_1().border_color(tint(lane(0), "42")).hover((x) => x.bg(tint(lane(0), "2c")))
-        .tooltip(`${baseName(this.root)}${this.on ? ` · ${this.on}` : ""}\n브랜치 전환`).on_click((_e, cx) => { this.menu = !this.menu; if (this.menu) this.filter.focus(); cx.notify(); })
+        .tooltip(`${baseName(this.root)}${this.on ? ` · ${this.on}` : ""}\nSwitch branch`).on_click((_e, cx) => { this.menu = !this.menu; if (this.menu) this.filter.focus(); cx.notify(); })
         .child(busy("switch") ? spinner(lane(0), 13) : glyph("branch", 13, lane(0))).child(div().min_w(0).truncate().font_medium().child(s?.branch ?? (s?.oid ? s.oid.slice(0, 8) : "…"))).child(glyph("down", 10, t.dim)))
       .when(this.width >= 420, (e) => e.child(div().min_w(0).truncate().px(4).text_size(12).text_color(t.dim).child(baseName(this.root))))
       .child(div().flex_1())
-      .child(act("fetch", "fetch", "가져오기 (fetch)", 0, (cx) => this.act("fetch", [["fetch", "--all", "--prune"]], cx)))
-      .child(act("pull", "pull", "당겨오기 (pull, 빨리 감기만)", s?.behind, (cx) => this.act("pull", [["pull", "--ff-only"]], cx)))
-      .child(act("push", "push", s?.upstream ? "푸시 (push)" : "푸시하고 원격 브랜치 만들기", s?.ahead, (cx) => this.push(cx)))
-      .when(!this.pin, (e) => e.child(iconButton(t, "git-pane", "columns", "큰 패널로 열기", () => place("right", { view: "git", key: newKey(), cwd: this.root, on: this.on }, "Git"))));
+      .child(act("fetch", "fetch", "Fetch", 0, (cx) => this.act("fetch", [["fetch", "--all", "--prune"]], cx)))
+      .child(act("pull", "pull", "Pull (fast-forward only)", s?.behind, (cx) => this.act("pull", [["pull", "--ff-only"]], cx)))
+      .child(act("push", "push", s?.upstream ? "Push" : "Push and create the remote branch", s?.ahead, (cx) => this.push(cx)))
+      .when(!this.pin, (e) => e.child(iconButton(t, "git-pane", "columns", "Open in a larger panel", () => place("right", { view: "git", key: newKey(), cwd: this.root, on: this.on }, "Git"))));
   }
 
   branchMenu(t) {
@@ -270,11 +270,11 @@ export class GitView {
       .child(v_flex().id("git-branches").flex_1().min_h(0).overflow_y_scrollbar().children(list.map((b) => h_flex().id(`b-${b.name}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.checkout(b, cx))
         .child(glyph(b.local ? "branch" : "cloud", 12, b.name === this.status?.branch ? lane(0) : t.dim)).child(div().flex_1().min_w(0).truncate().child(b.name))
         .when(b.name === this.status?.branch, (e) => e.child(glyph("check", 12, lane(0)))).when(b.ahead > 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(`↑${b.ahead}`))).when(b.behind > 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(`↓${b.behind}`))))))
-      .when(Boolean(q && !list.some((b) => b.name === q)), (e) => e.child(button(t, "git-new-branch", `새 브랜치 "${q.slice(0, 40)}"`, (cx) => this.create(cx), { iconName: "plus" })));
+      .when(Boolean(q && !list.some((b) => b.name === q)), (e) => e.child(button(t, "git-new-branch", `New branch "${q.slice(0, 40)}"`, (cx) => this.create(cx), { iconName: "plus" })));
   }
 
   chip(t, c, color, n) {
-    const base = h_flex().id(`ref-${c.kind}-${c.name}-${n}`).h(18).px(6).gap(4).items_center().flex_none().max_w(150).rounded(5).text_size(11).tooltip(c.kind === "tag" ? `태그 ${c.name}` : c.synced ? `${c.name} · 원격과 같음` : c.name);
+    const base = h_flex().id(`ref-${c.kind}-${c.name}-${n}`).h(18).px(6).gap(4).items_center().flex_none().max_w(150).rounded(5).text_size(11).tooltip(c.kind === "tag" ? `Tag ${c.name}` : c.synced ? `${c.name} · same as the remote` : c.name);
     const label = div().min_w(0).truncate().child(c.name);
     if (c.kind === "head") return base.bg(color).text_color(settings()?.dark === false ? "#ffffff" : "#10131a").font_semibold().child(label).when(Boolean(c.synced), (e) => e.child(glyph("cloud", 10, settings()?.dark === false ? "#ffffff" : "#10131a")));
     const ink = c.kind === "tag" ? lane(5) : c.kind === "remote" ? t.muted : color;
@@ -302,7 +302,7 @@ export class GitView {
 
   graphView(t, wide) {
     if (!this.rows) return h_flex().flex_1().items_center().justify_center().child(spinner(t.accent, 16));
-    if (!this.rows.length) return h_flex().flex_1().items_center().justify_center().text_color(t.dim).child("아직 커밋이 없습니다");
+    if (!this.rows.length) return h_flex().flex_1().items_center().justify_center().text_color(t.dim).child("No commits yet");
     const room = this.width - (wide && this.selected ? Math.min(380, this.width * 0.42) : 0);
     const refs = room >= 620 ? 150 : 0, author = room >= 760, date = room >= 300, sha = room >= 900;
     const head = (w, label) => div().w(w).flex_none().px(8).child(label);
@@ -318,7 +318,7 @@ export class GitView {
         .child(h_flex().relative().flex_1().min_w(0).px(6).gap(6).items_center()
           .when(!refs, (e) => e.children(marks))
           .child(div().min_w(0).truncate().text_color(work ? t.muted : t.foreground).when(work, (x) => x.italic()).child(c.subject))
-          .when(work, (e) => e.when(s.staged.length > 0, (x) => x.child(this.pill(t.ansi2, s.staged.length, "스테이지됨", "wip-s"))).when(s.unstaged.length - bad > 0, (x) => x.child(this.pill(t.ansi3, s.unstaged.length - bad, "변경됨", "wip-u"))).when(bad > 0, (x) => x.child(this.pill(t.ansi1, bad, "충돌", "wip-c")))))
+          .when(work, (e) => e.when(s.staged.length > 0, (x) => x.child(this.pill(t.ansi2, s.staged.length, "Staged", "wip-s"))).when(s.unstaged.length - bad > 0, (x) => x.child(this.pill(t.ansi3, s.unstaged.length - bad, "Changed", "wip-u"))).when(bad > 0, (x) => x.child(this.pill(t.ansi1, bad, "Conflicts", "wip-c")))))
         .when(author, (e) => e.child(div().relative().w(110).flex_none().px(8).truncate().text_size(12).text_color(t.muted).child(c.author)))
         .when(date, (e) => e.child(div().relative().w(refs ? 70 : 52).flex_none().pr(12).truncate().text_right().text_size(11.5).text_color(t.dim).child(work ? "" : g.ago(c.time))))
         .when(sha, (e) => e.child(div().relative().w(78).flex_none().pr(12).text_size(11).font_family(mono()).text_color(t.dim).child(work ? "" : c.sha.slice(0, 7))));
@@ -326,12 +326,12 @@ export class GitView {
     const n = this.rows.length + (this.full ? 0 : 1);
     return v_flex().flex_1().min_h(0)
       .when(refs > 0, (e) => e.child(h_flex().h(28).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).border_b_1().border_color(t.border)
-        .child(head(refs, "브랜치 / 태그").pl(14)).child(head(PAD * 2 + (this.lanes - 1) * STEP, "그래프").px(6).truncate()).child(div().flex_1().px(6).child("커밋"))
-        .when(author, (x) => x.child(head(110, "작성자"))).child(head(70, "날짜").text_right().pr(12)).when(sha, (x) => x.child(head(78, "SHA")))))
+        .child(head(refs, "Branch / tag").pl(14)).child(head(PAD * 2 + (this.lanes - 1) * STEP, "Graph").px(6).truncate()).child(div().flex_1().px(6).child("Commit"))
+        .when(author, (x) => x.child(head(110, "Author"))).child(head(70, "Date").text_right().pr(12)).when(sha, (x) => x.child(head(78, "SHA")))))
       .child(div().flex_1().min_h(0).w_full().py(4).child(uniform_list("git-rows", n, (i) => this.rows[i]?.sha ?? "more", (r) => {
         const out = [];
         for (let i = r.start; i < Math.min(r.end, n); i++) out.push(i < this.rows.length ? line(i) : h_flex().id("git-more").h(ROW).w_full().items_center().justify_center().cursor_pointer().text_size(12).text_color(t.muted).hover((x) => x.text_color(t.foreground))
-          .child("더 보기"));
+          .child("Show more"));
         return out;
       }).size_full().on_item_click((key, cx) => {
         if (key !== "more") return this.select(key, cx);
@@ -346,10 +346,10 @@ export class GitView {
     const work = this.selected === g.WORK, d = this.detail;
     return v_flex().id("git-inspector").min_h(0).bg(t.surface)
       .child(h_flex().h(36).flex_none().pl(12).pr(6).gap(8).items_center().border_b_1().border_color(t.border)
-        .child(div().flex_1().min_w(0).truncate().font_semibold().child(work ? "작업 트리" : "커밋"))
-        .when(!work && Boolean(this.selected), (e) => e.child(h_flex().id("git-sha").h(20).px(7).gap(5).items_center().rounded(6).bg(t.raised).cursor_pointer().font_family(mono()).text_size(11).text_color(t.muted).tooltip("SHA 복사").hover((s) => s.text_color(t.foreground))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(work ? "Working tree" : "Commit"))
+        .when(!work && Boolean(this.selected), (e) => e.child(h_flex().id("git-sha").h(20).px(7).gap(5).items_center().rounded(6).bg(t.raised).cursor_pointer().font_family(mono()).text_size(11).text_color(t.muted).tooltip("Copy SHA").hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => cx.write_to_clipboard(this.selected)).child(this.selected.slice(0, 7)).child(glyph("copy", 10, t.dim))))
-        .child(iconButton(t, "git-close", "close", "닫기", (cx) => this.select(this.selected, cx))))
+        .child(iconButton(t, "git-close", "close", "Close", (cx) => this.select(this.selected, cx))))
       .child(work ? this.working(t) : d ? this.commitView(t, d) : h_flex().flex_1().items_center().justify_center().child(spinner(t.accent)));
   }
 
@@ -360,8 +360,8 @@ export class GitView {
       .child(div().text_size(14).font_semibold().whitespace_normal().line_height(1.4).child(subject))
       .when(Boolean(body), (e) => e.child(div().text_size(12.5).whitespace_normal().line_height(1.55).text_color(t.muted).child(body)))
       .child(h_flex().gap(9).items_center().child(this.avatar(t, d.name, null, 26)).child(v_flex().min_w(0).flex_1().child(div().truncate().child(d.name)).child(div().truncate().text_size(11.5).text_color(t.dim).child(`${at.toLocaleString()} · ${g.ago(d.time)}`))))
-      .child(h_flex().gap(8).text_size(12).text_color(t.dim).child(`파일 ${d.files.length}개`).child(div().text_color(t.ansi2).child(`+${added}`)).child(div().text_color(t.ansi1).child(`−${removed}`)))
-      .child(v_flex().mx(-6).children(d.files.slice(0, 400).map((f) => this.fileRow(t, f, "commit"))).when(d.files.length > 400, (e) => e.child(div().px(8).text_color(t.dim).child(`… ${d.files.length - 400}개 더`))));
+      .child(h_flex().gap(8).text_size(12).text_color(t.dim).child(`${d.files.length} file${d.files.length === 1 ? "" : "s"}`).child(div().text_color(t.ansi2).child(`+${added}`)).child(div().text_color(t.ansi1).child(`−${removed}`)))
+      .child(v_flex().mx(-6).children(d.files.slice(0, 400).map((f) => this.fileRow(t, f, "commit"))).when(d.files.length > 400, (e) => e.child(div().px(8).text_color(t.dim).child(`… ${d.files.length - 400} more`))));
   }
 
   fileRow(t, f, side, action = null) {
@@ -378,17 +378,17 @@ export class GitView {
     const s = this.status, ready = Boolean(this.message.value().trim() && s.staged.length && !this.busy);
     const group = (title, files, side, all, tip, icon, one) => (files.length ? v_flex().flex_none()
       .child(h_flex().h(28).pl(6).pr(6).items_center().text_size(12).text_color(t.dim).child(div().flex_1().child(`${title} ${files.length}`)).child(iconButton(t, `all-${side}`, icon, tip, (cx) => all(files.map((f) => f.path).slice(0, 500), cx), { disabled: Boolean(this.busy) })))
-      .children(files.slice(0, 300).map((f) => this.fileRow(t, f, side, { icon, tip: one, run: (cx) => all([f.path], cx) }))).when(files.length > 300, (e) => e.child(div().px(8).text_color(t.dim).child(`… ${files.length - 300}개 더`))) : null);
+      .children(files.slice(0, 300).map((f) => this.fileRow(t, f, side, { icon, tip: one, run: (cx) => all([f.path], cx) }))).when(files.length > 300, (e) => e.child(div().px(8).text_color(t.dim).child(`… ${files.length - 300} more`))) : null);
     return v_flex().flex_1().min_h(0)
       .child(v_flex().id("git-work").flex_1().min_h(0).overflow_y_scrollbar().px(6).py(4).gap(4).children([
-        group("스테이지됨", s.staged, "staged", (p, cx) => this.unstage(p, cx), "모두 내리기", "minus", "스테이지에서 내리기"),
-        group("변경됨", s.unstaged, "unstaged", (p, cx) => this.stage(p, cx), "모두 스테이지", "plus", "스테이지"),
+        group("Staged", s.staged, "staged", (p, cx) => this.unstage(p, cx), "Unstage all", "minus", "Unstage"),
+        group("Changed", s.unstaged, "unstaged", (p, cx) => this.stage(p, cx), "Stage all", "plus", "Stage"),
       ].filter(Boolean)))
       .child(v_flex().flex_none().p(8).gap(8).border_t_1().border_color(t.border)
         .child(div().w_full().px(10).py(7).rounded(9).bg(t.background).border_1().border_color(t.border).child(Textarea.new(this.message).w_full().text_size(12.5).text_color(t.foreground)))
-        .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(s.staged.length ? `${s.branch ?? "HEAD"}에 파일 ${s.staged.length}개` : "먼저 파일을 스테이지하세요"))
+        .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(s.staged.length ? `${s.staged.length} file${s.staged.length === 1 ? "" : "s"} to ${s.branch ?? "HEAD"}` : "Stage files first"))
           .child(h_flex().id("git-commit-go").h(28).px(12).gap(6).items_center().rounded(8).text_size(12).font_medium().bg(ready ? t.accent : t.raised).text_color(ready ? t.accent_foreground : t.dim)
-            .when(ready, (e) => e.cursor_pointer().hover((x) => x.opacity(0.88)).on_click((_e, cx) => this.commit(cx))).child(this.busy === "commit" ? spinner(t.accent, 13) : glyph("commit", 13, ready ? t.accent_foreground : t.dim)).child("커밋"))));
+            .when(ready, (e) => e.cursor_pointer().hover((x) => x.opacity(0.88)).on_click((_e, cx) => this.commit(cx))).child(this.busy === "commit" ? spinner(t.accent, 13) : glyph("commit", 13, ready ? t.accent_foreground : t.dim)).child("Commit"))));
   }
 
   diffView(t) {
@@ -398,15 +398,15 @@ export class GitView {
     const n = (v) => div().w(num).flex_none().pr(6).text_right().text_color(t.dim).opacity(0.7).child(v == null ? " " : String(v));
     const narrow = this.width < 520;
     return v_flex().flex_1().min_h(0)
-      .child(h_flex().h(34).flex_none().px(6).gap(6).items_center().border_b_1().border_color(t.border).child(iconButton(t, "diff-back", "back", "그래프로", (cx) => { this.diff = null; cx.notify(); }))
+      .child(h_flex().h(34).flex_none().px(6).gap(6).items_center().border_b_1().border_color(t.border).child(iconButton(t, "diff-back", "back", "Back to the graph", (cx) => { this.diff = null; cx.notify(); }))
         .child(div().flex_none().max_w("60%").truncate().font_medium().child(d.file.path.slice(cut + 1))).child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(cut > 0 ? d.file.path.slice(0, cut) : ""))
-        .child(div().flex_none().pr(6).text_size(11.5).text_color(t.dim).child({ staged: "스테이지됨", unstaged: "변경됨", commit: this.selected?.slice(0, 7) }[d.side])))
+        .child(div().flex_none().pr(6).text_size(11.5).text_color(t.dim).child({ staged: "Staged", unstaged: "Changed", commit: this.selected?.slice(0, 7) }[d.side])))
       .child(d.error ? div().p(12).whitespace_normal().text_color(t.blocked).child(d.error) : !d.rows ? h_flex().flex_1().items_center().justify_center().child(spinner(t.accent))
-        : !d.rows.length ? h_flex().flex_1().items_center().justify_center().text_color(t.dim).child(d.binary ? "바이너리 파일입니다" : "내용 차이가 없습니다")
+        : !d.rows.length ? h_flex().flex_1().items_center().justify_center().text_color(t.dim).child(d.binary ? "Binary file" : "No difference in content")
           : v_flex().id("git-diff").flex_1().min_h(0).overflow_y_scrollbar().pb(12).font_family(mono()).text_size(12).line_height(1.55)
             .children(d.rows.slice(0, d.all ? 3000 : 600).map((r) => (r.t === "@" ? h_flex().w_full().px(10).py(3).my(2).bg(tint(lane(0), "14")).text_color(tint(lane(0), "d0")).text_size(11).child(div().truncate().child(r.s || "···"))
               : h_flex().w_full().items_start().bg(paint[r.t][1]).when(!narrow, (e) => e.child(n(r.a))).child(n(narrow ? r.b ?? r.a : r.b)).child(div().w(14).flex_none().text_center().text_color(paint[r.t][0]).child(r.t)).child(div().flex_1().min_w(0).pr(8).whitespace_normal().text_color(r.t === " " ? t.muted : t.foreground).child(r.s.slice(0, 2000) || " ")))))
-            .when(!d.all && d.rows.length > 600, (e) => e.child(h_flex().justify_center().p(8).child(button(t, "diff-all", `${d.rows.length - 600}줄 더 보기`, (cx) => { d.all = true; cx.notify(); }))))
-            .when(d.more > 0 && Boolean(d.all || d.rows.length <= 600), (e) => e.child(div().p(8).text_center().text_color(t.dim).child(`… ${d.more}줄은 생략했습니다`))));
+            .when(!d.all && d.rows.length > 600, (e) => e.child(h_flex().justify_center().p(8).child(button(t, "diff-all", `Show ${d.rows.length - 600} more lines`, (cx) => { d.all = true; cx.notify(); }))))
+            .when(d.more > 0 && Boolean(d.all || d.rows.length <= 600), (e) => e.child(div().p(8).text_center().text_color(t.dim).child(`… ${d.more} lines left out`))));
   }
 }

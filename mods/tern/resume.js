@@ -7,8 +7,8 @@ import { button, glyph, iconButton, spinner, tint } from "./ui.js";
 
 const PAGE = 30;
 export const RESUME_COMMANDS = [
-  { name: "resume", description: "지난 대화 이어가기. 뒤에 검색어를 쓸 수 있습니다" },
-  { name: "new", description: "새 대화 시작" },
+  { name: "resume", description: "Resume a past chat. Add words to search" },
+  { name: "new", description: "Start a new chat" },
 ];
 
 /** Runs `/resume [words]`, `/new` and `/clear`, which the agents only know in a terminal. True when it was one. */
@@ -32,12 +32,12 @@ export function startNew(view, cx) {
 export function ago(at) {
   const m = Math.floor((Date.now() - new Date(at)) / 60_000);
   if (!at || Number.isNaN(m)) return "";
-  return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : m < 43_200 ? `${Math.floor(m / 1440)}일 전` : new Date(at).toLocaleDateString();
+  return m < 1 ? "now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : m < 43_200 ? `${Math.floor(m / 1440)}d ago` : new Date(at).toLocaleDateString();
 }
 
 export function openPicker(view, cx, words = "") {
   if (!view.find) {
-    view.find = InputState.new({ placeholder: "제목이나 폴더로 찾기" });
+    view.find = InputState.new({ placeholder: "Search by title or folder" });
     view.find.on("change", (_e, cx) => { view.past.at = 0; view.past.shown = PAGE; cx.notify(); });
     view.find.on("submit", (_e, cx) => { const s = found(view)[view.past.at]; if (s) pick(view, cx, s); });
   }
@@ -100,14 +100,14 @@ export function picker(view, t) {
     })
     .child(h_flex().h(44).flex_none().px(12).gap(8).items_center().border_b_1().border_color(t.border)
       .child(glyph("search", 13, t.dim)).child(Input.new(view.find).flex_1().min_w(0).text_size(12.5).text_color(t.foreground))
-      .child(h_flex().flex_none().p(2).gap(2).rounded(8).bg(t.background).child(scope(false, "이 폴더")).child(scope(true, "모든 폴더")))
-      .child(iconButton(t, "resume-close", "close", "닫기", (cx) => { view.menu = null; cx.notify(); })))
+      .child(h_flex().flex_none().p(2).gap(2).rounded(8).bg(t.background).child(scope(false, "This folder")).child(scope(true, "All folders")))
+      .child(iconButton(t, "resume-close", "close", "Close", (cx) => { view.menu = null; cx.notify(); })))
     .child(v_flex().id("resume-list").flex_1().min_h(0).p(5).gap(1).overflow_y_scrollbar()
       .children(shown.map((s, i) => line(view, t, s, `past-${s.id}`, { on: i === past.at, check: s.id === here, folder: past.all })))
-      .when(past.busy, (e) => e.child(h_flex().px(10).py(8).gap(8).items_center().text_size(12).text_color(t.dim).child(spinner(t.accent)).child("불러오는 중…")))
+      .when(past.busy, (e) => e.child(h_flex().px(10).py(8).gap(8).items_center().text_size(12).text_color(t.dim).child(spinner(t.accent)).child("Loading…")))
       .when(Boolean(past.error), (e) => e.child(div().px(10).py(8).whitespace_normal().text_size(12).text_color(t.blocked).child(past.error)))
-      .when(!past.busy && !past.error && !list.length, (e) => e.child(div().px(10).py(8).text_size(12).text_color(t.dim).child(view.find.value() ? "찾는 대화가 없습니다" : past.all ? "지난 대화가 없습니다" : "이 폴더의 지난 대화가 없습니다. ‘모든 폴더’에서 찾아보세요")))
-      .when(!past.busy && (list.length > shown.length || Boolean(past.next)), (e) => e.child(h_flex().py(6).flex_none().justify_center().child(button(t, "resume-more", "더 보기", (cx) => {
+      .when(!past.busy && !past.error && !list.length, (e) => e.child(div().px(10).py(8).text_size(12).text_color(t.dim).child(view.find.value() ? "No chat matches" : past.all ? "No past chats" : "No past chats in this folder. Try All folders")))
+      .when(!past.busy && (list.length > shown.length || Boolean(past.next)), (e) => e.child(h_flex().py(6).flex_none().justify_center().child(button(t, "resume-more", "Show more", (cx) => {
         if (list.length > shown.length) past.shown += PAGE * 2; else { past.shown += PAGE * 2; load(view, cx, past.next); }
         cx.notify();
       })))));
@@ -117,10 +117,10 @@ function line(view, t, s, id, { on = false, check = false, folder = false } = {}
   return h_flex().id(id).h(32).flex_none().px(9).gap(10).items_center().rounded(8).cursor_pointer().bg(on ? t.selected : "#00000000").hover((e) => e.bg(t.hover)).tooltip(s.cwd ?? s.title)
     .on_click((_e, cx) => pick(view, cx, s))
     .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(s.title.replace(/\s+/g, " ")))
-    .when(Boolean(s.chat), (e) => e.child(div().flex_none().px(6).rounded(5).bg(tint(t.accent, "1c")).text_size(10.5).text_color(t.accent).child("열려 있음")))
+    .when(Boolean(s.chat), (e) => e.child(div().flex_none().px(6).rounded(5).bg(tint(t.accent, "1c")).text_size(10.5).text_color(t.accent).child("Open")))
     .when(Boolean(folder && s.cwd), (e) => e.child(div().flex_none().max_w(140).truncate().text_size(11).text_color(t.muted).child(baseName(s.cwd))))
     .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(s.at)))
-    .child(check ? glyph("check", 12, t.accent) : iconButton(t, `${id}-tab`, "external", "새 탭에서 열기", (cx) => pick(view, cx, s, true)));
+    .child(check ? glyph("check", 12, t.accent) : iconButton(t, `${id}-tab`, "external", "Open in a new tab", (cx) => pick(view, cx, s, true)));
 }
 
 /** An empty chat asks once for the latest conversations of its folder. */
@@ -135,7 +135,7 @@ export function recentOnce(view, cx) {
 
 export function recentList(view, t) {
   return v_flex().w_full().gap(2).pt(14).border_t_1().border_color(t.border)
-    .child(h_flex().items_center().pb(4).child(div().flex_1().text_size(12).text_color(t.muted).child("지난 대화 이어가기"))
-      .child(div().id("recent-all").px(8).py(3).rounded(6).cursor_pointer().text_size(11.5).text_color(t.accent).hover((s) => s.bg(t.hover)).on_click((_e, cx) => openPicker(view, cx)).child("모두 보기")))
+    .child(h_flex().items_center().pb(4).child(div().flex_1().text_size(12).text_color(t.muted).child("Resume a past chat"))
+      .child(div().id("recent-all").px(8).py(3).rounded(6).cursor_pointer().text_size(11.5).text_color(t.accent).hover((s) => s.bg(t.hover)).on_click((_e, cx) => openPicker(view, cx)).child("Show all")))
     .children(view.recent.map((s) => line(view, t, s, `recent-${s.id}`)));
 }

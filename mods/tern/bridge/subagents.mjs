@@ -32,7 +32,7 @@ export class Subagents {
     let a = this.all.get(id);
     if (a) return a;
     const live = !this.chat.loading;
-    const entry = this.chat.add({ kind: "agent", agent: id, name: oneLine(name) || "에이전트", type, parent, state: "running", tools: 0, last: cut(oneLine(task), 200), canStop: false, started: live ? Date.now() : null, took: null, version: 1 });
+    const entry = this.chat.add({ kind: "agent", agent: id, name: oneLine(name) || "Agent", type, parent, state: "running", tools: 0, last: cut(oneLine(task), 200), canStop: false, started: live ? Date.now() : null, took: null, version: 1 });
     const log = this.blank();
     a = { id, entry, log, task, result: "" };
     log.touch = (e) => { if (e) e.rev = ++log.rev; this.changed(a); };
@@ -96,7 +96,7 @@ export class Subagents {
   /** The whole of one agent, for the panel that opened it. */
   detail(id) {
     const a = this.all.get(id);
-    if (!a) throw new Error("없는 에이전트입니다");
+    if (!a) throw new Error("No such agent");
     const own = a.log.entries, said = own.findLast((e) => e.kind === "assistant")?.text ?? "";
     const result = a.entry.state === "running" ? "" : a.result || said;
     return { version: a.entry.version, task: cut(a.task, 6000), result: cut(result, 12_000), total: own.length,

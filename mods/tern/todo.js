@@ -17,7 +17,7 @@ function fit() { run("layout.resize", { id: BLOCK, px: heightOf(read()) }); }
 export class TodoView {
   constructor() {
     this.width = 260;
-    this.input = InputState.new({ placeholder: "할 일 추가…" });
+    this.input = InputState.new({ placeholder: "Add a task…" });
     this.input.on("submit", (_e, cx) => this.add(cx));
     this.edit = null; // {id, input}
   }
@@ -60,22 +60,22 @@ export class TodoView {
     const t = theme(), { items, folded } = read(), done = items.filter((i) => i.done), open = items.length - done.length;
     const root = v_flex().id("tern-todo").size_full().px(8).text_size(12.5).text_color(t.foreground).overflow_hidden()
       .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); });
-    if (this.width < 130) return root.px(0).items_center().pt(6).child(div().id("todo-rail").tooltip(`할 일 ${open}개`).child(glyph("list", 15, open ? t.accent : t.dim)));
+    if (this.width < 130) return root.px(0).items_center().pt(6).child(div().id("todo-rail").tooltip(`To do: ${open}`).child(glyph("list", 15, open ? t.accent : t.dim)));
     return root
       .child(h_flex().id("todo-head").h(FOLDED - 2).flex_none().pl(8).gap(6).items_center().cursor_pointer().text_size(11.5).font_medium().text_color(t.dim)
         .on_click((_e, cx) => { save({ folded: !folded }); fit(); cx.notify(); })
         .child(glyph(folded ? "right" : "down", 9, t.dim)).child("TODO").child(div().opacity(0.8).child(items.length ? `${done.length}/${items.length}` : "")).child(div().flex_1())
-        .when(done.length > 0 && !folded, (e) => e.child(iconButton(t, "todo-clear", "trash", `끝낸 일 ${done.length}개 지우기`, () => this.remove(done.map((i) => i.id))))))
+        .when(done.length > 0 && !folded, (e) => e.child(iconButton(t, "todo-clear", "trash", `Clear ${done.length} done`, () => this.remove(done.map((i) => i.id))))))
       .when(!folded, (e) => e
         .child(h_flex().h(28).mb(6).flex_none().px(8).gap(7).items_center().rounded(8).bg(t.background).border_1().border_color(t.border)
           .child(glyph("plus", 11, t.dim)).child(Input.new(this.input).flex_1().min_w(0).text_size(12.5).text_color(t.foreground)))
         .child(v_flex().id("todo-list").flex_1().min_h(0).overflow_y_scrollbar()
-          .when(!items.length, (l) => l.child(div().px(8).py(4).text_size(11.5).text_color(t.dim).child("Enter로 추가 · 글을 누르면 수정")))
+          .when(!items.length, (l) => l.child(div().px(8).py(4).text_size(11.5).text_color(t.dim).child("Enter adds · click to edit")))
           .children(items.map((i) => h_flex().id(`todo-${i.id}`).h(ROW).flex_none().pl(8).gap(8).items_center().rounded(7).hover((s) => s.bg(t.hover))
             .child(div().id(`check-${i.id}`).size(15).flex_none().flex().items_center().justify_center().rounded(5).border_1().cursor_pointer().border_color(i.done ? t.accent : t.dim).bg(i.done ? t.accent : "#00000000")
               .on_click(() => this.toggle(i.id)).when(i.done, (c) => c.child(glyph("check", 10, t.accent_foreground))))
             .child(this.edit?.id === i.id ? Input.new(this.edit.input).flex_1().min_w(0).text_size(12.5).text_color(t.foreground)
               : div().id(`text-${i.id}`).flex_1().min_w(0).truncate().cursor_pointer().tooltip(i.text).text_color(i.done ? t.dim : t.foreground).when(i.done, (x) => x.line_through()).on_click((_e, cx) => this.rename(i, cx)).child(i.text))
-            .child(iconButton(t, `del-${i.id}`, "close", "지우기", () => this.remove([i.id]), { color: t.dim }))))));
+            .child(iconButton(t, `del-${i.id}`, "close", "Delete", () => this.remove([i.id]), { color: t.dim }))))));
   }
 }

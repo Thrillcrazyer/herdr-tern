@@ -27,11 +27,11 @@ export function toCron(when) {
   let m;
   if (s === "hourly") return "0 * * * *";
   if ((m = /^every (\d+) ?m(in(utes)?)?$/.exec(s)) && m[1] >= 10 && m[1] <= 30) return `*/${m[1]} * * * *`;
-  const at = (h, min) => { if (h > 23 || min > 59) throw new Error(`시각이 잘못되었습니다: ${when}`); return `${Number(min)} ${Number(h)}`; };
+  const at = (h, min) => { if (h > 23 || min > 59) throw new Error(`That time isn't valid: ${when}`); return `${Number(min)} ${Number(h)}`; };
   if ((m = /^(daily|weekdays) (\d{1,2}):(\d{2})$/.exec(s))) return `${at(m[2], m[3])} * * ${m[1] === "daily" ? "*" : "1-5"}`;
   if ((m = /^weekly ([a-z]{3})[a-z]* (\d{1,2}):(\d{2})$/.exec(s)) && DAYS.includes(m[1])) return `${at(m[2], m[3])} * * ${DAYS.indexOf(m[1])}`;
   if (s.split(/\s+/).length === 5) { fields(s); return s.replace(/\s+/g, " "); }
-  throw new Error(`알 수 없는 일정입니다: ${when}`);
+  throw new Error(`Unknown schedule: ${when}`);
 }
 
 function fields(cron) {
@@ -40,9 +40,9 @@ function fields(cron) {
     const [low, high] = ranges[i], set = new Set();
     for (const part of field.split(",")) {
       const m = /^(\*|\d+(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-      if (!m) throw new Error(`cron 형식이 잘못되었습니다: ${cron}`);
+      if (!m) throw new Error(`Not a valid cron expression: ${cron}`);
       const from = m[1] === "*" ? low : parseInt(m[1], 10), to = m[1] === "*" ? high : m[2] != null ? Number(m[2]) : m[3] ? high : from, step = Number(m[3] ?? 1);
-      if (from < low || to > high || from > to || step < 1) throw new Error(`cron 형식이 잘못되었습니다: ${cron}`);
+      if (from < low || to > high || from > to || step < 1) throw new Error(`Not a valid cron expression: ${cron}`);
       for (let v = from; v <= to; v += step) set.add(i === 4 ? v % 7 : v);
     }
     return Object.assign(set, { any: field === "*" });
@@ -72,8 +72,8 @@ export function nextRun(cron, from = Date.now()) {
 function checked(when) {
   const cron = toCron(when);
   let at = nextRun(cron);
-  if (!at) throw new Error("이 일정은 돌아오지 않습니다");
-  for (let i = 0; i < 60; i++) { const next = nextRun(cron, at); if (!next) break; if (next - at < LEAST) throw new Error("예약 간격은 10분 이상이어야 합니다"); at = next; }
+  if (!at) throw new Error("That time never comes");
+  for (let i = 0; i < 60; i++) { const next = nextRun(cron, at); if (!next) break; if (next - at < LEAST) throw new Error("Runs must be at least 10 minutes apart"); at = next; }
   return cron;
 }
 
@@ -146,7 +146,7 @@ class BotChat extends Chat {
 
   async sessions(cursor) {
     const r = await super.sessions(cursor);
-    return { ...r, sessions: r.sessions.map((s) => ({ ...s, title: /tern-bot/.test(s.title) ? s.title.replace(TOLD_TAG, "").replace(/<tern-bot>[\s\S]*/, "").trim() || `${this.bot.name}의 대화` : s.title })) };
+    return { ...r, sessions: r.sessions.map((s) => ({ ...s, title: /tern-bot/.test(s.title) ? s.title.replace(TOLD_TAG, "").replace(/<tern-bot>[\s\S]*/, "").trim() || `Chat with ${this.bot.name}` : s.title })) };
   }
 
   endTurn(reason) {
@@ -202,8 +202,8 @@ export class Bots {
     };
   }
 
-  get(id) { const b = this.all.get(id); if (!b) throw Object.assign(new Error("없는 봇입니다"), { status: 404 }); return b; }
-  job(bot, id) { const a = bot.automations.find((x) => x.id === id); if (!a) throw new Error("없는 예약입니다"); return a; }
+  get(id) { const b = this.all.get(id); if (!b) throw Object.assign(new Error("No such bot"), { status: 404 }); return b; }
+  job(bot, id) { const a = bot.automations.find((x) => x.id === id); if (!a) throw new Error("No such schedule"); return a; }
   dir(bot) { return join(HOME, bot.id); }
   save(bot) { write(join(this.dir(bot), "bot.json"), JSON.stringify(bot, null, 1)); }
   owner(key) { for (const bot of this.all.values()) { const rec = bot.chats.find((c) => c.key === key); if (rec) return { bot, rec }; } return null; }
@@ -234,9 +234,9 @@ export class Bots {
 
   edit({ id, name, emoji, color, agent, cwd, purpose, keepMode, spaces, schedules = [] }) {
     name = line(name, 40);
-    if (!name) throw new Error("이름을 적어 주세요");
+    if (!name) throw new Error("Give it a name");
     if (!Object.hasOwn(AGENTS, agent)) throw new Error(`Unknown agent: ${agent}`);
-    if (cwd && !isDir(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
+    if (cwd && !isDir(cwd)) throw new Error(`No such folder: ${cwd}`);
     const old = id ? this.get(id) : null;
     const bot = old ?? { id: newId(), created: Date.now(), chats: [], automations: [], config: {} };
     if (old && old.agent !== agent) Object.assign(bot, { config: {}, mode: null }); // another agent has other models
@@ -252,7 +252,7 @@ export class Bots {
       this.all.set(bot.id, bot);
     } else if (moved) {
       const home = bot.chats.find((c) => c.home);
-      if (home.sessionId) Object.assign(home, { home: false, label: home.label ?? home.title ?? "이전 홈" });
+      if (home.sessionId) Object.assign(home, { home: false, label: home.label ?? home.title ?? "Earlier home chat" });
       else { this.shut(home.key); bot.chats = bot.chats.filter((c) => c !== home); } // nothing was said in it
       this.record(bot, { home: true });
     }
@@ -320,7 +320,7 @@ export class Bots {
   begin(id, text, count = 1, label = null, spaces = []) {
     const bot = this.get(id), n = Math.max(1, Math.min(6, Number(count) || 1)), keys = [];
     const at = (bot.spaces ?? []).filter((s) => spaces?.includes(s.id));
-    if (n * Math.max(1, at.length) > 12) throw new Error("한 번에 열두 세션까지 열 수 있습니다");
+    if (n * Math.max(1, at.length) > 12) throw new Error("At most twelve sessions at once");
     text = String(text ?? "").trim();
     for (const s of at.length ? at : [null]) for (let i = 0; i < n; i++) {
       const base = line(label || text.split("\n")[0], 60);
@@ -334,9 +334,9 @@ export class Bots {
 
   chat(key, label, drop) {
     const own = this.owner(key);
-    if (!own) throw new Error("없는 대화입니다");
+    if (!own) throw new Error("No such chat");
     if (drop) {
-      if (own.rec.home) throw new Error("홈 대화는 지울 수 없습니다");
+      if (own.rec.home) throw new Error("The home chat can't be removed");
       this.shut(key);
       own.bot.chats = own.bot.chats.filter((c) => c !== own.rec);
       for (const a of own.bot.automations) if (a.chat === key) a.chat = null;
@@ -388,22 +388,22 @@ For a longer change in a git repository, start a worker in a worktree of its own
     if (verb === "remember") {
       if (now.includes(text)) return [];
       write(file, `${now.trimEnd()}${now.trim() ? "\n" : ""}- ${today()} ${text}\n`);
-      return [`기억함: ${text}`];
+      return [`Remembered: ${text}`];
     }
     if (verb === "forget") {
       const kept = now.split("\n").filter((l) => l.replace(/^- (\d{4}-\d\d-\d\d )?/, "").trim() !== text);
       if (kept.length === now.split("\n").length) return [];
       write(file, kept.join("\n"));
-      return [`잊음: ${text}`];
+      return [`Forgot: ${text}`];
     }
     const of = (k) => new RegExp(`${k}="([^"]*)"`).exec(attrs)?.[1] ?? "";
     try {
-      if (bot.automations.length >= 30) throw new Error("예약이 너무 많습니다");
+      if (bot.automations.length >= 30) throw new Error("Too many schedules");
       const a = { id: newId(), name: line(of("name"), 60) || line(text, 40), prompt: String(words).trim().slice(0, 4000), cron: checked(of("when")), enabled: false, proposed: true, nextAt: null, runs: [] };
       bot.automations.push(a);
       this.save(bot);
-      return [`예약을 제안했습니다: ${a.name} (${of("when")}). 봇 화면에서 켜면 시작합니다.`];
-    } catch (e) { return [`예약을 만들지 못했습니다: ${e.message}`]; }
+      return [`Suggested a schedule: ${a.name} (${of("when")}). It starts once you turn it on in the bot's page.`];
+    } catch (e) { return [`Couldn't make the schedule: ${e.message}`]; }
   }
 
   // ---- schedules
@@ -414,7 +414,7 @@ For a longer change in a git repository, start a worker in a worktree of its own
     if (drop) { bot.automations = bot.automations.filter((x) => x !== a); return this.save(bot); }
     const cron = when != null ? checked(when) : a?.cron;
     if (!a) {
-      if (!String(prompt ?? "").trim()) throw new Error("할 일을 적어 주세요");
+      if (!String(prompt ?? "").trim()) throw new Error("Say what to do");
       a = { id: newId(), runs: [], enabled: true };
       bot.automations.push(a);
     }

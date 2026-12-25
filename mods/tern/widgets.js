@@ -51,16 +51,16 @@ export class WidgetsView {
     return h_flex().id("tern-widgets").size_full().px(8).gap(2).items_center().text_color(t.muted)
       .on_size_change((z, cx) => { this.width = z.width / (settings()?.zoom ?? 1); cx.notify(); })
       .when(Boolean(folder), (e) => e.child(this.item(t, "w-dir", "terminal", div().max_w(220).truncate().child(baseName(folder)), folder, null)))
-      .when(Boolean(pane?.branch), (e) => e.child(this.item(t, "w-branch", "branch", div().max_w(180).truncate().child(pane.branch), "Git 브랜치", null)))
+      .when(Boolean(pane?.branch), (e) => e.child(this.item(t, "w-branch", "branch", div().max_w(180).truncate().child(pane.branch), "Git branch", null)))
       .child(div().flex_1())
       .when(working + blocked > 0, (e) => e.child(h_flex().h(24).px(8).gap(6).items_center().flex_none().text_size(11.5)
-        .when(working > 0, (x) => x.child(spinner(t.working, 11)).child(`작업 ${working}`)).when(blocked > 0, (x) => x.child(div().size(7).rounded(4).bg(t.blocked)).child(`대기 ${blocked}`))))
-      .when(Boolean(quota && on("usage")), (e) => e.child(this.item(t, "w-usage", "gauge", `${agentOf(quota.agent).short} ${Math.round(quota.used)}%`, `${quota.label} 사용량`, (ev) => this.card(ev, "usage"))))
-      .when(Boolean(s && on("cpu")), (e) => e.child(this.item(t, "w-cpu", "cpu", div().w(28).text_right().child(`${s.cpu}%`), `CPU ${s.cpu}% · ${s.cores.length}코어`, (ev) => this.card(ev, "cpu"), roomy ? bars(t, s.history.cpu, 14, 13, 2, 1) : null)))
-      .when(Boolean(s && on("memory")), (e) => e.child(this.item(t, "w-mem", "memory", roomy ? `${gb(s.mem.used)}` : `${Math.round(100 * s.mem.used / s.mem.total)}%`, `메모리 ${gb(s.mem.used)} / ${gb(s.mem.total)}`, (ev) => this.card(ev, "mem"))))
+        .when(working > 0, (x) => x.child(spinner(t.working, 11)).child(`Working ${working}`)).when(blocked > 0, (x) => x.child(div().size(7).rounded(4).bg(t.blocked)).child(`Waiting ${blocked}`))))
+      .when(Boolean(quota && on("usage")), (e) => e.child(this.item(t, "w-usage", "gauge", `${agentOf(quota.agent).short} ${Math.round(quota.used)}%`, `${quota.label} usage`, (ev) => this.card(ev, "usage"))))
+      .when(Boolean(s && on("cpu")), (e) => e.child(this.item(t, "w-cpu", "cpu", div().w(28).text_right().child(`${s.cpu}%`), `CPU ${s.cpu}% · ${s.cores.length} cores`, (ev) => this.card(ev, "cpu"), roomy ? bars(t, s.history.cpu, 14, 13, 2, 1) : null)))
+      .when(Boolean(s && on("memory")), (e) => e.child(this.item(t, "w-mem", "memory", roomy ? `${gb(s.mem.used)}` : `${Math.round(100 * s.mem.used / s.mem.total)}%`, `Memory ${gb(s.mem.used)} / ${gb(s.mem.total)}`, (ev) => this.card(ev, "mem"))))
       .when(Boolean(s?.gpu?.length && on("gpu")), (e) => e.child(this.item(t, "w-gpu", "gpu", div().w(28).text_right().child(`${s.gpu[0].use}%`), `${s.gpu[0].name} · ${gb(s.gpu[0].used)} / ${gb(s.gpu[0].total)}`, (ev) => this.card(ev, "gpu"), roomy ? bars(t, s.history.gpu, 14, 13, 2, 1) : null)))
-      .when(Boolean(s?.disk && on("disk") && roomy), (e) => e.child(this.item(t, "w-disk", "disk", gb(s.disk.free), `디스크 여유 ${gb(s.disk.free)} / ${gb(s.disk.total)}`, null)))
-      .when(Boolean(!s && this.error), (e) => e.child(this.item(t, "w-error", "close", "위젯 연결 안 됨", this.error, null)))
+      .when(Boolean(s?.disk && on("disk") && roomy), (e) => e.child(this.item(t, "w-disk", "disk", gb(s.disk.free), `Disk ${gb(s.disk.free)} free of ${gb(s.disk.total)}`, null)))
+      .when(Boolean(!s && this.error), (e) => e.child(this.item(t, "w-error", "close", "Widgets offline", this.error, null)))
       .when(on("clock"), (e) => e.child(this.item(t, "w-clock", "clock", `${two(time.getHours())}:${two(time.getMinutes())}`, time.toLocaleDateString(), null)));
   }
 }
@@ -85,22 +85,22 @@ export class MeterView {
     const title = (name, label, value) => h_flex().gap(8).items_center().child(glyph(name, 15, t.accent)).child(div().flex_1().min_w(0).truncate().font_semibold().child(label)).child(div().text_size(18).font_semibold().child(value));
     if (this.kind === "usage") {
       const chats = [...new Map(openChats().filter((c) => c.quota?.length).map((c) => [c.agent, c])).values()];
-      return root.child(div().font_semibold().child("에이전트 사용량")).children(chats.map((c) => v_flex().gap(8)
+      return root.child(div().font_semibold().child("Agent usage")).children(chats.map((c) => v_flex().gap(8)
         .child(h_flex().gap(7).items_center().child(mark(t, agentOf(c.agent), 13)).child(agentOf(c.agent).name))
-        .children(c.quota.map((q) => v_flex().gap(4).child(h_flex().text_size(11.5).text_color(t.muted).child(div().flex_1().child(q.label)).child(`${Math.round(q.used)}%${q.resetsAt ? ` · ${duration(Math.max(0, new Date(q.resetsAt) - Date.now()))} 후 초기화` : ""}`)).child(this.track(t, q.used))))));
+        .children(c.quota.map((q) => v_flex().gap(4).child(h_flex().text_size(11.5).text_color(t.muted).child(div().flex_1().child(q.label)).child(`${Math.round(q.used)}%${q.resetsAt ? ` · resets in ${duration(Math.max(0, new Date(q.resetsAt) - Date.now()))}` : ""}`)).child(this.track(t, q.used))))));
     }
     if (!s) return root.child(h_flex().gap(8).items_center().text_color(t.dim).child(this.error ?? spinner(t.accent)));
     if (this.kind === "gpu") return root.children((s.gpu ?? []).map((g, i) => v_flex().gap(10).child(title("gpu", g.name, `${g.use}%`))
       .when(i === 0, (e) => e.child(bars(t, s.history.gpu, 60, 56, 4, 1)))
       .child(h_flex().text_size(11.5).text_color(t.muted).child(div().flex_1().child("VRAM")).child(`${gb(g.used)} / ${gb(g.total)}`)).child(this.track(t, 100 * g.used / g.total))
-      .when(g.temp != null, (e) => e.child(div().text_size(11.5).text_color(t.muted).child(`온도 ${g.temp}°C`)))));
+      .when(g.temp != null, (e) => e.child(div().text_size(11.5).text_color(t.muted).child(`${g.temp}°C`)))));
     const cpu = this.kind === "cpu", rows = this.top?.[cpu ? "cpu" : "mem"];
-    return root.child(cpu ? title("cpu", s.model || "CPU", `${s.cpu}%`) : title("memory", "메모리", `${Math.round(100 * s.mem.used / s.mem.total)}%`))
+    return root.child(cpu ? title("cpu", s.model || "CPU", `${s.cpu}%`) : title("memory", "Memory", `${Math.round(100 * s.mem.used / s.mem.total)}%`))
       .child(bars(t, s.history[cpu ? "cpu" : "mem"], 60, 56, 4, 1))
-      .when(cpu, (e) => e.child(h_flex().h(22).w_full().gap(2).items_end().children(s.cores.map((v, i) => div().id(`core-${i}`).flex_1().h(Math.max(2, 22 * v / 100)).rounded(1).bg(heat(t, v)).tooltip(`코어 ${i + 1}: ${v}%`)))))
+      .when(cpu, (e) => e.child(h_flex().h(22).w_full().gap(2).items_end().children(s.cores.map((v, i) => div().id(`core-${i}`).flex_1().h(Math.max(2, 22 * v / 100)).rounded(1).bg(heat(t, v)).tooltip(`Core ${i + 1}: ${v}%`)))))
       .when(!cpu, (e) => e.child(this.track(t, 100 * s.mem.used / s.mem.total)).child(div().text_size(11.5).text_color(t.muted).child(`${gb(s.mem.used)} / ${gb(s.mem.total)}`)))
       .child(div().h(1).w_full().flex_none().bg(t.border))
       .children(rows ? rows.map((r) => h_flex().gap(8).items_center().text_size(12).child(div().flex_1().min_w(0).truncate().child(r.count > 1 ? `${r.name} ×${r.count}` : r.name)).child(div().text_color(t.muted).font_family(mono()).text_size(11.5).child(cpu ? `${r.cpu.toFixed(1)}%` : gb(r.mem))))
-        : [h_flex().gap(8).items_center().text_size(12).text_color(t.dim).child(spinner(t.accent)).child("프로세스를 확인하는 중…")]);
+        : [h_flex().gap(8).items_center().text_size(12).text_color(t.dim).child(spinner(t.accent)).child("Looking at processes…")]);
   }
 }

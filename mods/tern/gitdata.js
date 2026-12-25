@@ -108,8 +108,8 @@ export function lanes(commits) {
 
 export function ago(seconds) {
   const s = Math.max(0, Date.now() / 1000 - seconds);
-  return s < 60 ? "방금" : s < 3600 ? `${Math.floor(s / 60)}분` : s < 86400 ? `${Math.floor(s / 3600)}시간` : s < 86400 * 30 ? `${Math.floor(s / 86400)}일` : s < 86400 * 365 ? `${Math.floor(s / 2592000)}달` : `${Math.floor(s / 31536000)}년`;
+  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : s < 86400 * 30 ? `${Math.floor(s / 86400)}d` : s < 86400 * 365 ? `${Math.floor(s / 2592000)}mo` : `${Math.floor(s / 31536000)}y`;
 }
 export const initials = (name) => { const w = String(name ?? "").replace(/[[(<].*?[\])>]/g, " ").split(/[\s._-]+/).filter(Boolean); return !w.length ? "?" : ([...w[0]][0] + (w.length > 1 ? [...w.at(-1)][0] : [...w[0]][1] ?? "")).toUpperCase(); };
 /** Why a branch can't have this name, or null. git has the last word. */
-export const badName = (n) => (!n || /^[-/.]|[\s~^:?*[\\\x00-\x1f\x7f]|\.\.|\/\/|@\{|\.lock$|[/.]$/.test(n) ? "쓸 수 없는 브랜치 이름입니다" : null);
+export const badName = (n) => (!n || /^[-/.]|[\s~^:?*[\\\x00-\x1f\x7f]|\.\.|\/\/|@\{|\.lock$|[/.]$/.test(n) ? "That can't be a branch name" : null);

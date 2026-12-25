@@ -49,7 +49,7 @@ if(m.method==="session/list")return r({sessions:[{sessionId:p.cwd?"here":"far",t
   c.restart(); await until(() => c.state === "failed", "the second try"); assert.equal(c.sessionId, "old");
   await c.switchTo(null); assert.deepEqual([c.state, c.sessionId, c.head().unopened], ["ready", "fresh", false], c.error);
   assert.equal((await c.sessions()).sessions[0].id, "here");
-  assert.deepEqual((await c.sessions(null, true)).sessions[0], { id: "far", title: "제목 없음", at: null, cwd: "/x" });
+  assert.deepEqual((await c.sessions(null, true)).sessions[0], { id: "far", title: "Untitled", at: null, cwd: "/x" });
   c.close();
 });
 

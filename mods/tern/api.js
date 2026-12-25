@@ -1,5 +1,5 @@
 // The mod's side of the bridge (bridge/server.mjs): finds or starts it, then asks over 127.0.0.1.
-import { exec, appHome, shared, setShared, panes, focused, spaces, home, run, layoutOptions, machines } from "herdr";
+import { exec, appHome, shared, setShared, panes, focused, spaces, home, run, layoutOptions, machines, pickFiles, terminals } from "herdr";
 
 export const MOD = "tern";
 export const AGENTS = [
@@ -16,7 +16,7 @@ let checked = 0;
 // waited for it would wait forever. `ensure` itself lets only one bridge start.
 async function connect() {
   const r = await exec("node", [`${appHome()}/mods/${MOD}/bridge/server.mjs`, "ensure"], { timeout: 30000 });
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "브리지를 시작하지 못했습니다");
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "The bridge didn't start");
   checked = Date.now();
   return bridge = JSON.parse(r.stdout.trim().split("\n").pop());
 }
@@ -37,7 +37,7 @@ export async function api(op, body = {}) {
     }
     if (r.status === 403 && !attempt) { if (bridge === b) bridge = null; continue; }
     const data = await r.json();
-    if (!r.ok) throw Object.assign(new Error(data.error ?? `오류 ${r.status}`), { status: r.status, need: data.need });
+    if (!r.ok) throw Object.assign(new Error(data.error ?? `Error ${r.status}`), { status: r.status, need: data.need });
     return data;
   }
 }
@@ -133,7 +133,7 @@ export function ownPane(clicked = false) {
 
 // ---- where a new pane goes
 
-export const PLACES = [["grid", "한 화면"], ["tab", "새 탭"], ["right", "오른쪽"], ["down", "아래"]];
+export const PLACES = [["grid", "One screen"], ["tab", "New tab"], ["right", "Right"], ["down", "Below"]];
 /** Where the sidebar opens a chat: the layout's option, else what the launcher was last set to. */
 export const placeNow = () => { const v = layoutOptions()?.chat_place ?? shared("tern.place"); return PLACES.some(([id]) => id === v) ? v : "grid"; };
 
@@ -154,11 +154,33 @@ export function otherMode() {
 
 const LEAST = { w: 240, h: 240 };
 
-/** The chat pane to split in a tab, so that all stay about as large, and which way. */
+export const openPages = () => Object.entries(entries("tern.pages")).filter(([, p]) => p.bot == null && panes().some((x) => x.pane === p.pane)).map(([key, p]) => ({ key, ...p }));
+
+/** A pane's size: a terminal says how many cells it has, about 9 by 21 each. */
+function roomOf(p) {
+  const known = rooms.get(p.pane), x = !known && p.terminal ? terminals().find((k) => k.address === p.terminal) : null;
+  return known ?? (x?.cols && x.rows ? { w: x.cols * 9 + 16, h: x.rows * 21 + 40, cells: true } : null);
+}
+
+/** Beside a pane or below it, whichever leaves both a better shape. */
+const beside = (pane) => { const r = roomOf(panes().find((p) => p.pane === pane) ?? { pane }); return r && r.w <= r.h * 1.15 ? "down" : "right"; };
+
+/** A new terminal beside the focused pane, in the same folder. A space on another computer starts it there. */
+export function openTerminal(where = placeNow()) {
+  const f = focused(), folder = spaces().find((s) => s.active)?.machine ? {} : { folder: folderHere() };
+  run("terminal.open", { place: where === "tab" || !f?.pane ? "tab" : where === "grid" ? beside(f.pane) : where, ...folder });
+}
+
+/** Asks for PDF or HTML files and shows each beside what is open. */
+export async function pickPages(where = placeNow(), from = null) {
+  for (const file of (await pickFiles({ prompt: "Open", multiple: true })) ?? []) openPage(file, { from, where });
+}
+
+/** The pane to split in a tab, so that all stay about as large, and which way. */
 function roomiest(tab) {
-  const all = panes().filter((p) => p.tab === tab && rooms.has(p.pane)).map((p) => ({ pane: p.pane, ...rooms.get(p.pane) })).sort((a, b) => b.w * b.h - a.w * a.h);
+  const all = panes().filter((p) => p.tab === tab).map((p) => ({ pane: p.pane, ...roomOf(p) })).filter((r) => r.w).sort((a, b) => b.w * b.h - a.w * a.h);
   for (const r of all) {
-    const wide = r.w > r.h * 1.15, right = r.w / 2 >= LEAST.w, down = r.h / 2 >= LEAST.h;
+    const wide = r.w > r.h * 1.15, right = r.w / 2 >= (r.cells ? 340 : LEAST.w), down = r.h / 2 >= LEAST.h;
     if (right || down) return { pane: r.pane, direction: (wide && right) || !down ? "right" : "down" };
   }
   return null;
@@ -182,10 +204,15 @@ export function more() {
   making = { key: job.props.key, at: Date.now(), before: new Set(panes().map((p) => p.pane)) };
   const { where, props, name } = job, tab = focused()?.tab;
   if (where === "right" || where === "down") return run("pane.split", { direction: where, mod: MOD, props });
-  const spot = where === "grid" && tab ? roomiest(tab) : null;
+  let spot = where === "grid" && tab ? roomiest(tab) : null;
+  if (!spot && where === "grid" && tab) {
+    // No sizes yet: beside the one in use, as a terminal would open.
+    const here = panes().filter((p) => p.tab === tab), pane = focused()?.pane ?? here[0]?.pane;
+    if (pane && here.length < 6 && !here.some(roomOf)) spot = { pane, direction: here.length % 2 ? "right" : "down" };
+  }
   if (!spot) return run("tab.new", { name, mod: MOD, props });
   const r = rooms.get(spot.pane);
-  rooms.set(spot.pane, spot.direction === "right" ? { ...r, w: r.w / 2 } : { ...r, h: r.h / 2 });
+  if (r) rooms.set(spot.pane, spot.direction === "right" ? { ...r, w: r.w / 2 } : { ...r, h: r.h / 2 });
   run("pane.split", { pane: spot.pane, direction: spot.direction, mod: MOD, props });
 }
 

@@ -7,14 +7,14 @@ import { glyph, mono, spinner, tint } from "./ui.js";
 import { gb } from "./widgets.js";
 import { book, gather, names, programs, watching } from "./meters.js";
 
-const SPANS = [[5, "5분"], [15, "15분"], [60, "1시간"]];
-const KINDS = [["cpu", "CPU"], ["mem", "메모리"], ["gpu", "GPU"], ["vram", "VRAM"], ["down", "수신"], ["up", "송신"]];
+const SPANS = [[5, "5 min"], [15, "15 min"], [60, "1 h"]];
+const KINDS = [["cpu", "CPU"], ["mem", "Memory"], ["gpu", "GPU"], ["vram", "VRAM"], ["down", "Down"], ["up", "Up"]];
 const pct = (v) => (v == null ? "–" : `${Math.round(v)}%`);
 const speed = (v) => (v == null ? "–" : v >= 1e9 ? `${(v / 1e9).toFixed(1)} GB/s` : v >= 1e6 ? `${(v / 1e6).toFixed(1)} MB/s` : v >= 1e3 ? `${Math.round(v / 1e3)} KB/s` : `${Math.round(v)} B/s`);
 const isRate = (k) => k === "down" || k === "up";
 const clean = (v) => { const p = 10 ** Math.floor(Math.log10(Math.max(v, 1))); return [1, 2, 5, 10].map((m) => m * p).find((m) => m >= v) ?? 10 * p; };
 const label = (name) => name || "This computer";
-const since = (s) => (s >= 86400 ? `${Math.floor(s / 86400)}일 ${Math.floor((s % 86400) / 3600)}시간` : s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.floor((s % 3600) / 60)}분` : `${Math.floor(s / 60)}분`);
+const since = (s) => (s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}m`);
 // Two series at most in one graph; checked for color blindness on Herdr's light and dark themes.
 const hues = () => (settings()?.dark === false ? ["#257de0", "#f47230"] : ["#338ced", "#e76624"]);
 
@@ -111,7 +111,7 @@ export class MachinesView {
         .children([0, 0.5, 1].map((k) => div().absolute().left(0).right(0).top(Math.min(h - 1, h * k)).h(1).bg(tint(t.foreground, "14"))))
         .child(this.lines(shown, series.map(([, get], i) => [get, hue[i]]), from, to, w, h, top))
         .when(x != null, (e) => e.child(div().absolute().left(x).top(0).w(1).h(h).bg(t.muted))))
-      .child(h_flex().w(w).text_size(10).text_color(t.dim).child(div().flex_1().child(`${this.span}분 전`)).child(at ? new Date(at.at).toLocaleTimeString() : max == null ? `맨 위 ${fmt(top)}` : "").child(div().flex_1().text_right().child("지금")))
+      .child(h_flex().w(w).text_size(10).text_color(t.dim).child(div().flex_1().child(`${this.span} min ago`)).child(at ? new Date(at.at).toLocaleTimeString() : max == null ? `top ${fmt(top)}` : "").child(div().flex_1().text_right().child("now")))
       .when(Boolean(note), (e) => e.child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(note)));
   }
 
@@ -121,7 +121,7 @@ export class MachinesView {
       .on_click((_e, cx) => { this.chosen = name; this.hover = null; cx.notify(); })
       .child(div().id(`mn-${name}`).w(100).flex_none().truncate().text_size(12.5).text_color(on ? t.foreground : t.muted).tooltip(b?.error ? `${label(name)}: ${b.error}` : label(name)).child(label(name)))
       .child(div().relative().w(room).h(22).flex_none().overflow_hidden().child(div().absolute().left(0).right(0).bottom(0).h(1).bg(tint(t.foreground, "14"))).when(Boolean(p), (e) => e.child(this.lines(b.points.filter((x) => x.at >= from), [[(x) => x[k], hues()[0]]], from, to, room, 22, top))))
-      .child(div().flex_1().min_w(0).text_right().text_size(12).font_medium().text_color(hot ? t.blocked : p ? t.foreground : t.dim).child(!p ? (b?.error ? "연결 안 됨" : "…") : v == null ? "없음" : isRate(k) ? speed(v) : pct(v)));
+      .child(div().flex_1().min_w(0).text_right().text_size(12).font_medium().text_color(hot ? t.blocked : p ? t.foreground : t.dim).child(!p ? (b?.error ? "Offline" : "…") : v == null ? "None" : isRate(k) ? speed(v) : pct(v)));
   }
 
   bar(t, id, title, used, total, tip) {
@@ -134,26 +134,26 @@ export class MachinesView {
 
   detail(t, name) {
     const b = book.get(name), n = b?.now;
-    if (!n) return [h_flex().p(16).gap(8).justify_center().text_color(t.dim).child(b?.error ? `연결할 수 없습니다: ${b.error}` : spinner(t.accent))];
-    const facts = [n.count && `${n.count}코어`, n.load && `부하 ${n.load.map((x) => x.toFixed(1)).join(" · ")}`, n.up && `켜진 지 ${since(n.up)}`].filter(Boolean).join("  ·  ");
+    if (!n) return [h_flex().p(16).gap(8).justify_center().text_color(t.dim).child(b?.error ? `Can't connect: ${b.error}` : spinner(t.accent))];
+    const facts = [n.count && `${n.count} cores`, n.load && `load ${n.load.map((x) => x.toFixed(1)).join(" · ")}`, n.up && `up ${since(n.up)}`].filter(Boolean).join("  ·  ");
     const out = [this.graph(t, "cpu", "CPU", b.points, [["CPU", (p) => p.cpu]], { note: facts, tip: n.model })];
     if (n.cores.length > 1) {
       const mean = Math.round(n.cores.reduce((a, c) => a + c, 0) / n.cores.length), most = Math.max(...n.cores), size = n.cores.length > 64 ? 11 : 15;
-      out.push(this.card(t, "코어별 사용률", div().flex_none().text_size(11).text_color(t.dim).child(`평균 ${mean}% · 최고 ${most}%`)).child(h_flex().flex_wrap().gap(2).children(n.cores.map((v, i) => div().id(`c-${i}`).size(size).rounded(3).bg(tint(hues()[0], Math.round(22 + 2.33 * v).toString(16).padStart(2, "0"))).tooltip(`코어 ${i}: ${v}%`)))));
+      out.push(this.card(t, "Use by core", div().flex_none().text_size(11).text_color(t.dim).child(`average ${mean}% · highest ${most}%`)).child(h_flex().flex_wrap().gap(2).children(n.cores.map((v, i) => div().id(`c-${i}`).size(size).rounded(3).bg(tint(hues()[0], Math.round(22 + 2.33 * v).toString(16).padStart(2, "0"))).tooltip(`Core ${i}: ${v}%`)))));
     }
-    if (n.mem) out.push(this.graph(t, "mem", "메모리", b.points, [["메모리", (p) => p.mem]], { note: `${gb(n.mem.used)} / ${gb(n.mem.total)}${n.swap ? `  ·  스왑 ${gb(n.swap.used)} / ${gb(n.swap.total)}` : ""}` }));
-    n.gpu.forEach((g, i) => out.push(this.graph(t, `gpu-${i}`, n.gpu.length > 1 ? `GPU ${i}` : "GPU", b.points, [["사용", (p) => p.each?.[i]?.[0]], ["VRAM", (p) => p.each?.[i]?.[1]]], { tip: g.name,
+    if (n.mem) out.push(this.graph(t, "mem", "Memory", b.points, [["Memory", (p) => p.mem]], { note: `${gb(n.mem.used)} / ${gb(n.mem.total)}${n.swap ? `  ·  swap ${gb(n.swap.used)} / ${gb(n.swap.total)}` : ""}` }));
+    n.gpu.forEach((g, i) => out.push(this.graph(t, `gpu-${i}`, n.gpu.length > 1 ? `GPU ${i}` : "GPU", b.points, [["Use", (p) => p.each?.[i]?.[0]], ["VRAM", (p) => p.each?.[i]?.[1]]], { tip: g.name,
       note: [g.name.replace(/^NVIDIA (GeForce )?/, ""), `${gb(g.used)} / ${gb(g.total)}`, g.temp && `${g.temp}°C`, g.watt && `${Math.round(g.watt)}${g.limit ? ` / ${Math.round(g.limit)}` : ""} W`].filter(Boolean).join("  ·  ") })));
-    if (b.points.some((p) => p.down != null)) out.push(this.graph(t, "net", "네트워크", b.points, [["수신", (p) => p.down], ["송신", (p) => p.up]], { max: null, fmt: speed }));
-    if (b.points.some((p) => p.read != null)) out.push(this.graph(t, "io", "디스크", b.points, [["읽기", (p) => p.read], ["쓰기", (p) => p.write]], { max: null, fmt: speed }));
-    if (n.disks.length) out.push(this.card(t, "디스크 용량").children(n.disks.map((d, i) => this.bar(t, `d-${i}`, d.at, d.total - d.free, d.total, `${d.at} · 여유 ${gb(d.free)}`))));
-    const top = this.tops.get(name), kinds = [["cpu", "CPU"], ["mem", "메모리"], ...(n.gpu.length && name ? [["gpu", "GPU"]] : [])], kind = kinds.some(([k]) => k === this.list) ? this.list : "cpu", rows = top?.value?.[kind]?.filter((x) => kind !== "cpu" || x.cores >= 0.05);
+    if (b.points.some((p) => p.down != null)) out.push(this.graph(t, "net", "Network", b.points, [["Down", (p) => p.down], ["Up", (p) => p.up]], { max: null, fmt: speed }));
+    if (b.points.some((p) => p.read != null)) out.push(this.graph(t, "io", "Disk", b.points, [["Read", (p) => p.read], ["Write", (p) => p.write]], { max: null, fmt: speed }));
+    if (n.disks.length) out.push(this.card(t, "Disk space").children(n.disks.map((d, i) => this.bar(t, `d-${i}`, d.at, d.total - d.free, d.total, `${d.at} · ${gb(d.free)} free`))));
+    const top = this.tops.get(name), kinds = [["cpu", "CPU"], ["mem", "Memory"], ...(n.gpu.length && name ? [["gpu", "GPU"]] : [])], kind = kinds.some(([k]) => k === this.list) ? this.list : "cpu", rows = top?.value?.[kind]?.filter((x) => kind !== "cpu" || x.cores >= 0.05);
     const most = Math.max(1e-9, ...(rows ?? []).map((r) => (kind === "cpu" ? r.cores : r.mem)));
-    out.push(this.card(t, "프로세스", this.seg(t, "top", kinds, kind, (v) => { this.list = v; }))
-      .children(!rows ? [h_flex().gap(8).text_size(12).text_color(t.dim).child(top?.error ?? spinner(t.accent))] : !rows.length ? [div().text_size(12).text_color(t.dim).child(kind === "gpu" ? "GPU를 쓰는 프로세스가 보이지 않습니다" : "없음")]
-        : rows.map((r, i) => v_flex().gap(3).id(`p-${i}`).tooltip([r.name, r.pid && `PID ${r.pid}`, r.user, `${r.cores.toFixed(2)}코어`, gb(r.mem)].filter(Boolean).join(" · "))
+    out.push(this.card(t, "Processes", this.seg(t, "top", kinds, kind, (v) => { this.list = v; }))
+      .children(!rows ? [h_flex().gap(8).text_size(12).text_color(t.dim).child(top?.error ?? spinner(t.accent))] : !rows.length ? [div().text_size(12).text_color(t.dim).child(kind === "gpu" ? "No process seen using the GPU" : "None")]
+        : rows.map((r, i) => v_flex().gap(3).id(`p-${i}`).tooltip([r.name, r.pid && `PID ${r.pid}`, r.user, `${r.cores.toFixed(2)} cores`, gb(r.mem)].filter(Boolean).join(" · "))
           .child(h_flex().gap(8).items_center().text_size(12).child(div().flex_1().min_w(0).truncate().child(r.name)).when(Boolean(r.user), (e) => e.child(div().max_w(80).truncate().flex_none().text_size(11).text_color(t.dim).child(r.user)))
-            .child(div().flex_none().font_family(mono()).text_size(11.5).text_color(t.muted).child(kind === "cpu" ? `${r.cores.toFixed(1)}코어` : gb(r.mem))))
+            .child(div().flex_none().font_family(mono()).text_size(11.5).text_color(t.muted).child(kind === "cpu" ? `${r.cores.toFixed(1)} cores` : gb(r.mem))))
           .child(div().w_full().h(3).rounded(2).bg(tint(t.foreground, "10")).child(div().h(3).rounded(2).w(`${Math.max(1, 100 * (kind === "cpu" ? r.cores : r.mem) / most).toFixed(1)}%`).bg(hues()[0]))))));
     return out;
   }
@@ -167,7 +167,7 @@ export class MachinesView {
       .child(v_flex().id("res-body").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
         .child(h_flex().flex_none().child(this.seg(t, "kind", KINDS, k, (v) => { this.kind = v; })))
         .child(v_flex().flex_none().gap(1).children(all.map((n) => this.row(t, n, top))))
-        .child(h_flex().flex_none().pt(4).gap(7).items_center().text_size(13).font_semibold().child(glyph("server", 13, t.dim)).child(label(name)).when(Boolean(book.get(name)?.error && book.get(name)?.now), (e) => e.child(div().text_size(11).text_color(t.blocked).child("연결이 끊겼습니다"))))
+        .child(h_flex().flex_none().pt(4).gap(7).items_center().text_size(13).font_semibold().child(glyph("server", 13, t.dim)).child(label(name)).when(Boolean(book.get(name)?.error && book.get(name)?.now), (e) => e.child(div().text_size(11).text_color(t.blocked).child("Connection lost"))))
         .children(this.detail(t, name)));
   }
 }

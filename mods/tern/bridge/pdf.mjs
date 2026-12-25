@@ -62,7 +62,7 @@ export async function openPdf(url) {
   if (!held) {
     const dir = (name) => join(root, name).replaceAll("\\", "/") + "/";
     const doc = await api.getDocument({ data: new Uint8Array(data), cMapUrl: dir("cmaps"), cMapPacked: true, standardFontDataUrl: dir("standard_fonts"), wasmUrl: dir("wasm"), iccUrl: dir("iccs"), isEvalSupported: false, verbosity: 0 }).promise
-      .catch((e) => { throw new Error(e.name === "PasswordException" ? "암호가 걸린 PDF입니다" : `PDF를 읽지 못했습니다: ${e.message}`); });
+      .catch((e) => { throw new Error(e.name === "PasswordException" ? "This PDF has a password" : `Couldn't read the PDF: ${e.message}`); });
     held = { doc, at: 0 };
     open.set(id, held);
     for (const [k, v] of [...open].sort((a, b) => a[1].at - b[1].at).slice(0, Math.max(0, open.size - KEEP))) if (k !== id) { open.delete(k); v.doc.loadingTask.destroy(); }

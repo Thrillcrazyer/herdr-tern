@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, delimiter, resolve } from "node:path";
 import { Subagents } from "./subagents.mjs";
+import { Activity } from "./activity.mjs";
 
 export const DATA = process.env.HERDR_TERN_HOME || join(homedir(), ".local", "share", "herdr-tern");
 const ADAPTERS = join(DATA, "agents", "node_modules", "@agentclientprotocol");
@@ -42,7 +43,7 @@ export function launch(id) {
     return { command: cli, args: ["acp"], env: {} };
   }
   const script = join(ADAPTERS, agent.adapter, "dist", "index.js");
-  if (!existsSync(script)) throw new Error(`${agent.name}'s ACP 어댑터가 설치되지 않았습니다`);
+  if (!existsSync(script)) throw new Error(`${agent.name}'s ACP adapter isn't installed`);
   // Node won't spawn a .cmd shim without a shell; then the adapter uses its own bundled CLI.
   const direct = cli && !/\.(cmd|bat)$/i.test(cli);
   const env = id === "claude" && direct ? { CLAUDE_CODE_EXECUTABLE: cli }
@@ -256,7 +257,9 @@ export class Agent {
       return;
     }
     const method = msg.method.replace(/^_/, ""), sessionId = msg.params?.sessionId, chat = this.sessions.get(sessionId);
-    if (method === "session/update") {
+    // What Claude Code says beside the protocol (activity.mjs asks for it) goes the way of an update.
+    if (method === "claude/sdkMessage") msg.params = { sessionId, update: { sessionUpdate: "claude_message", message: msg.params?.message } };
+    if (method === "session/update" || method === "claude/sdkMessage") {
       if (chat) return chat.update(msg.params.update ?? {});
       // Not ours yet (a new session's commands come before its answer), or a late word of one left behind.
       if (sessionId && this.early.size < 20) this.early.set(sessionId, [...(this.early.get(sessionId) ?? []), msg.params.update ?? {}].slice(-50));
@@ -297,6 +300,7 @@ export class Chat {
     this.asides = []; // side questions, newest last
     this.asideRev = 0;
     this.nextAside = 1;
+    this.activityFor = new Activity(this); // swarm, schedules, goal, mods
     this.config = [];
     this.commands = [];
     this.usage = null;
@@ -332,6 +336,7 @@ export class Chat {
     return {
       epoch: this.epoch, rev: this.rev, full, head: this.head(full || this.fixedRev > rev), now: Date.now(),
       entries: full ? this.entries : this.entries.filter((e) => e.rev > rev).map((e) => this.rest(e, rev)),
+      activity: full || this.activityFor.rev > rev ? this.activityFor.snapshot() : null,
       asides: full || this.asideRev > rev ? this.asides.map(({ id, question, text, state, error, at, took }) => ({ id, question, text, state, error, at, took })) : null,
     };
   }
@@ -393,8 +398,10 @@ export class Chat {
   }
 
   async session(sessionId) {
-    const params = { cwd: this.cwd, mcpServers: [] }, link = this.link;
+    const params = { cwd: this.cwd, mcpServers: [], ...this.activityFor.meta() }, link = this.link;
     let result;
+    this.startedAt = Date.now();
+    this.activityFor.watch();
     if (sessionId && link.canLoad) {
       this.clear();
       this.loading = true;
@@ -411,8 +418,8 @@ export class Chat {
         this.loading = false;
         if (this.link !== link || link.dead || this.isAuth(e)) throw e;
         link.release(sessionId, this);
-        // Its id stays: "다시 시작" tries again, and a new conversation is the person's choice.
-        throw Object.assign(new Error(`지난 대화를 열지 못했습니다: ${e.message}`), { unopened: true });
+        // Its id stays: "Restart" tries again, and a new conversation is the person's choice.
+        throw Object.assign(new Error(`Couldn't open the past chat: ${e.message}`), { unopened: true });
       }
       this.agents.settle("done");
       this.loading = false;
@@ -502,6 +509,7 @@ export class Chat {
     this.queue = [];
     this.unlink();
     this.state = "closed";
+    this.activityFor.stop();
     this.touch();
   }
 
@@ -511,6 +519,7 @@ export class Chat {
 
   update(u) {
     switch (u.sessionUpdate) {
+      case "claude_message": return this.activityFor.heard(u.message);
       case "user_message_chunk": return this.loading ? this.stream("user", textOf(u.content), u.messageId) : undefined;
       case "agent_message_chunk": return this.stream("assistant", textOf(u.content), u.messageId);
       case "agent_thought_chunk": return this.stream("thought", textOf(u.content), u.messageId);
@@ -553,6 +562,7 @@ export class Chat {
   }
 
   tool(u) {
+    this.activityFor.tool(u);
     let e = this.entries.findLast((x) => x.kind === "tool" && x.call === u.toolCallId);
     if (!e) e = this.add({ kind: "tool", call: u.toolCallId, title: "Tool", tool: "other", status: "pending", output: "", diffs: [], files: [] });
     const before = e.output;
@@ -615,9 +625,9 @@ export class Chat {
 
   btw(question) {
     question = String(question ?? "").trim();
-    if (!question) throw new Error("질문을 입력하세요");
-    if (!this.link || !this.sessionId || !["ready", "working"].includes(this.state)) throw new Error("아직 연결 중입니다");
-    if (!this.link.canFork) throw new Error("이 에이전트 버전은 BTW를 지원하지 않습니다");
+    if (!question) throw new Error("Type a question");
+    if (!this.link || !this.sessionId || !["ready", "working"].includes(this.state)) throw new Error("Still connecting");
+    if (!this.link.canFork) throw new Error("This version of the agent doesn't support BTW");
     const a = { id: this.nextAside++, question, text: "", state: "working", error: null, at: Date.now(), took: null, sessionId: null };
     for (const old of this.asides.filter((x) => x.state !== "working").slice(0, Math.max(0, this.asides.length - 9))) this.asides.splice(this.asides.indexOf(old), 1);
     this.asides.push(a);
@@ -651,7 +661,7 @@ export class Chat {
         },
       });
       const r = await link.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: sideQuestion(a.question) }] }, 300_000);
-      if (!a.text.trim()) throw new Error(r.stopReason === "refusal" ? "답변이 거절되었습니다" : "답변이 비어 있습니다");
+      if (!a.text.trim()) throw new Error(r.stopReason === "refusal" ? "The answer was refused" : "The answer was empty");
       a.state = "done";
     } catch (e) {
       a.state = "failed";
@@ -713,7 +723,7 @@ export class Chat {
 
   queued(id) {
     const q = this.queue.find((x) => x.id === id);
-    if (!q || q.sending) throw new Error("이미 전달된 메시지입니다");
+    if (!q || q.sending) throw new Error("That message has already gone out");
     return q;
   }
 
@@ -789,6 +799,7 @@ export class Chat {
     this.save();
     const link = this.link;
     try {
+      this.activityFor.sent(text);
       const result = await link.request("session/prompt", { sessionId: this.sessionId, prompt: blocks });
       if (link !== this.link) return;
       this.endTurn(result.stopReason);
@@ -807,6 +818,7 @@ export class Chat {
     const last = this.entries.at(-1);
     if (last) last.sealed = true;
     for (const e of this.entries) if (e.kind === "tool" && (e.status === "pending" || e.status === "in_progress")) { e.status = reason ? "cancelled" : "completed"; e.ended = Date.now(); this.touch(e); }
+    this.activityFor.ended();
     if (this.turnStarted) this.add({ kind: "end", reason, took: Date.now() - this.turnStarted, sealed: true });
     this.turnStarted = null;
     this.stopping = null;
@@ -819,7 +831,7 @@ export class Chat {
    * doesn't listen, or a second press, gets another process that reads the conversation again.
    */
   cancel() {
-    if (this.state === "starting") { this.hold(); return this.fail(new Error("연결을 중지했습니다")); }
+    if (this.state === "starting") { this.hold(); return this.fail(new Error("Connecting was stopped")); }
     if (this.state !== "working") return;
     this.hold();
     if (this.stopping) return this.force();
@@ -833,7 +845,7 @@ export class Chat {
 
   /** Stops one agent the main one started; the turn goes on. */
   stopAgent(id) {
-    if (!this.agents.all.get(id)?.entry.canStop) throw new Error("이 에이전트는 따로 중지할 수 없습니다");
+    if (!this.agents.all.get(id)?.entry.canStop) throw new Error("This agent can't be stopped on its own");
     this.link?.write({ method: "session/cancel", params: { sessionId: id } });
   }
 
@@ -865,15 +877,15 @@ export class Chat {
     if (!this.link?.canList) return { sessions: [], next: null };
     const r = await this.link.request("session/list", { ...(all ? {} : { cwd: resolve(this.cwd) }), ...(cursor ? { cursor } : {}) }, 60_000);
     const hidden = new Set(forks());
-    return { sessions: (r.sessions ?? []).filter((s) => !hidden.has(s.sessionId)).map((s) => ({ id: s.sessionId, title: s.title || "제목 없음", at: s.updatedAt ?? null, cwd: s.cwd ?? null })), next: r.nextCursor ?? null };
+    return { sessions: (r.sessions ?? []).filter((s) => !hidden.has(s.sessionId)).map((s) => ({ id: s.sessionId, title: s.title || "Untitled", at: s.updatedAt ?? null, cwd: s.cwd ?? null })), next: r.nextCursor ?? null };
   }
 
-  clear() { for (const a of [...this.asides]) this.dismiss(a.id); this.agents.reset(); this.entries = []; this.usage = null; this.rev++; this.cleared = this.rev; }
+  clear() { for (const a of [...this.asides]) this.dismiss(a.id); this.agents.reset(); this.activityFor.reset(); this.entries = []; this.usage = null; this.rev++; this.cleared = this.rev; }
 
   /** Another conversation in this chat: a past one, or (null) a new one. */
   async switchTo(sessionId, { cwd = null, title = null } = {}) {
-    if (this.state === "starting") throw new Error("아직 연결 중입니다");
-    if (this.state === "working") throw new Error("진행 중인 작업을 먼저 중지하세요");
+    if (this.state === "starting") throw new Error("Still connecting");
+    if (this.state === "working") throw new Error("Stop the work in progress first");
     this.queue = [];
     if (cwd) this.cwd = cwd;
     this.title = title;

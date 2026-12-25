@@ -8,7 +8,7 @@ import { DATA } from "./acp.mjs";
 export const PARTS = {
   agents: { label: "Claude Code · Codex ACP", packages: { "@agentclientprotocol/claude-agent-acp": "0.119.2", "@agentclientprotocol/codex-acp": "2.18.0" } },
   web: { label: "HTML · PDF", packages: {"@mozilla/readability": "0.6.0", "linkedom": "0.18.15", "turndown": "7.2.5", "turndown-plugin-gfm": "1.0.2", "pdfjs-dist": "6.5.438", "@napi-rs/canvas": "1.2.1"} },
-  math: { label: "LaTeX 수식", packages: { "mathjax-full": "3.2.2" } },
+  math: { label: "LaTeX math", packages: { "mathjax-full": "3.2.2" } },
 };
 
 const version = (part, name) => { try { return JSON.parse(readFileSync(join(DATA, part, "node_modules", name, "package.json"), "utf8")).version; } catch { return null; } };
@@ -16,7 +16,7 @@ export const installed = (part) => Object.entries(PARTS[part].packages).every(([
 export const needed = () => Object.keys(PARTS).filter((part) => !installed(part)).map((id) => ({ id, label: PARTS[id].label }));
 
 export function need(part) {
-  if (!installed(part)) throw Object.assign(new Error(`${PARTS[part].label} 구성 요소를 먼저 설치하세요`), { need: part });
+  if (!installed(part)) throw Object.assign(new Error(`Install the ${PARTS[part].label} component first`), { need: part });
 }
 
 const running = new Map();

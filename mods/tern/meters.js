@@ -60,7 +60,7 @@ export function reading(before, raw, at) {
 
 const windows = new Set(); // machines that answer to PowerShell, not sh
 async function ask(machine, sh, ps, good) {
-  let problem = "응답이 없습니다";
+  let problem = "No answer";
   for (const w of windows.has(machine) ? [true] : [false, true]) {
     try {
       const r = await exec(w ? "powershell.exe" : "sh", w ? ["-NoProfile", "-NonInteractive", "-Command", ps] : ["-c", sh], { on: machine, timeout: 12_000 });

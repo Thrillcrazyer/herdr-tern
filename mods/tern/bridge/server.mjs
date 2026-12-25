@@ -94,7 +94,7 @@ function serve() {
     open({ key, agent, cwd, session = null, title = null }) {
       if (typeof key !== "string" || !key || key.length > 100) throw new Error("A chat needs a key");
       if (bots.has(key)) return bots.open(key).since(0, null);
-      if (key.startsWith("bot-")) throw Object.assign(new Error("지워진 봇 대화입니다"), { status: 410 });
+      if (key.startsWith("bot-")) throw Object.assign(new Error("This bot chat was deleted"), { status: 410 });
       let chat = chats.get(key);
       if (!chat || chat.state === "closed") {
         const old = Object.hasOwn(saved, key) ? saved[key] : null;
@@ -140,6 +140,7 @@ function serve() {
     prompt: ({ key, text, now }) => { const c = get(key); c.prompt(text, now === true); try { record(c.agent, c.cwd, text); } catch (e) { console.error("history", e); } },
     history: ({ key }) => ({ items: recall(get(key)) }),
     btw: ({ key, text }) => ({ id: get(key).btw(text) }),
+    goalclear: ({ key }) => get(key).activityFor.clearGoal(),
     dismiss: ({ key, id }) => { get(key).dismiss(id); },
     release: ({ key, drop }) => { get(key).release(drop === true); },
     attach({ key, name, uri, text }) {
@@ -160,9 +161,9 @@ function serve() {
     agent: ({ key, id }) => get(key).agents.detail(id),
     stopagent: ({ key, id }) => { get(key).stopAgent(id); },
     switch({ key, session, cwd, title }) {
-      if (cwd && !isDir(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
+      if (cwd && !isDir(cwd)) throw new Error(`No such folder: ${cwd}`);
       const c = get(key), other = session && [...chats.values()].find((o) => o !== c && o.agent === c.agent && o.sessionId === session && o.state !== "closed");
-      if (other) throw Object.assign(new Error("이 대화는 다른 채팅 패널에 이미 열려 있습니다"), { status: 409 });
+      if (other) throw Object.assign(new Error("This chat is already open in another panel"), { status: 409 });
       return c.switchTo(session ?? null, { cwd, title }).then(() => {});
     },
     restart: ({ key }) => { get(key).restart(); },
@@ -205,7 +206,7 @@ function serve() {
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, quit);
   setInterval(() => {
     const now = Date.now();
-    for (const [key, c] of chats) if (!c.waiters.size && c.state !== "working" && c.state !== "starting" && !c.agents.running && now - c.seen > UNSEEN) { c.close(); chats.delete(key); }
+    for (const [key, c] of chats) if (!c.waiters.size && c.state !== "working" && c.state !== "starting" && !c.agents.running && now - c.seen > UNSEEN && !c.activityFor.keeps()) { c.close(); chats.delete(key); }
     if (!chats.size && !bots.waiting() && now - asked > QUIET) quit();
   }, 60_000);
   setInterval(() => bots.tick(), 15_000);

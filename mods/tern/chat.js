@@ -3,13 +3,14 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { theme, settings, window as win, focused, panes, notify, run, exec, setShared, checking, home } from "herdr";
-import { AGENTS, agentOf, announce, api, arrived, baseName, drafts, elsewhere, gather, join, leave, next, openChat, openPage, newKey, ownPane, rooms } from "./api.js";
+import { AGENTS, agentOf, announce, api, arrived, baseName, drafts, elsewhere, gather, join, leave, next, openChat, openPage, newKey, ownPane, rooms, openTerminal, pickPages } from "./api.js";
 import { botFace, openBot } from "./bots.js";
 import { button, chip, compact, duration, glyph, iconButton, mark, mono, needs, spinner, tint } from "./ui.js";
 import { body, prepare } from "./math.js";
 import { agentsCard, agentsOf, agentsPanel, grouped, runningAgents, syncAgents } from "./agents.js";
 import { RESUME_COMMANDS, openPicker, picker, recentList, recentOnce, resumeCommand, startNew } from "./resume.js";
 import { BTW_COMMAND, askAside, asideCard, btwColor, btwOf, dismissAside } from "./btw.js";
+import { activityMoves, activityRows, closeActivity } from "./activity.js";
 import { Recall, bindKeys, context, edges } from "./history.js";
 
 const SHOWN = 50; // entries drawn at first; "earlier" shows more
@@ -35,9 +36,12 @@ export class ChatView {
     this.asides = []; // side questions (btw.js)
     this.asideId = null;
     this.asideFolded = false;
+    this.activity = null; // swarm, schedules, goal, mods (activity.js)
+    this.activityOpen = null;
+    this.feed = ScrollHandle.new(); // the swarm board
     this.width = 700;
     this.scroll = ScrollHandle.new();
-    this.input = TextareaState.new({ placeholder: `${this.agent.short}에게 보내기…  ( / 명령 )` });
+    this.input = TextareaState.new({ placeholder: `Message ${this.agent.short}…  ( / for commands )` });
     this.input.set_auto_grow(1, 10);
     localStorage.setItem("key", this.key);
     if (drafts.has(this.key)) { this.input.set_value(drafts.get(this.key)); drafts.delete(this.key); }
@@ -71,7 +75,7 @@ export class ChatView {
     cx.timer.after(60, settle);
     cx.spawn((cx) => this.follow(cx));
     cx.timer.every(3000, (cx) => { if (win()?.visible) bindKeys(cx); });
-    cx.timer.every(1000, (cx) => { if ((this.head?.state === "working" || this.head?.agentsRunning || this.asides.some((a) => a.state === "working")) && win()?.visible) cx.notify(); });
+    cx.timer.every(1000, (cx) => { if ((this.head?.state === "working" || this.head?.agentsRunning || this.asides.some((a) => a.state === "working") || activityMoves(this, this.tick = (this.tick ?? 0) + 1)) && win()?.visible) cx.notify(); });
   }
 
   close() {
@@ -89,7 +93,7 @@ export class ChatView {
     while (!this.gone) {
       try {
         if (!this.epoch) {
-          const late = cx.sleep(15_000).then(() => { throw new Error("브리지가 응답하지 않습니다"); });
+          const late = cx.sleep(15_000).then(() => { throw new Error("The bridge doesn't answer"); });
           const r = await Promise.race([api("open", { key: this.key, agent: this.agent.id, cwd: this.cwd, ...this.first }), late]);
           if (this.gone) return;
           this.apply(r);
@@ -137,6 +141,7 @@ export class ChatView {
       this.entries.set(e.id, { ...old, ...others, [grow.field]: old[grow.field] + grow.add });
     }
     if (r.asides) this.asides = r.asides;
+    if (r.activity) this.activity = r.activity;
     this.head = { ...this.head, ...r.head };
     if (r.full || before?.sessionId !== this.head.sessionId || (before?.state === "starting" && this.head.state === "ready")) this.stale = true;
     this.rev = r.rev;
@@ -154,9 +159,9 @@ export class ChatView {
     if (!before || (win()?.active && focused()?.pane === this.pane)) return;
     const action = this.pane ? { name: "pane.focus", args: { pane: this.pane } } : undefined;
     const say = (title, level) => notify({ title, body: now.title ?? baseName(now.cwd), level, icon: this.agent.icon ?? undefined, action });
-    if (now.permissions.length > before.permissions.length) say(`${this.agent.name}: 승인이 필요합니다`, "warning");
-    else if (before.state === "working" && now.state === "ready" && !now.queue.length) say(`${this.agent.name}: 완료`, "success");
-    else if (before.state !== "failed" && now.state === "failed") say(`${this.agent.name}: 중단됨`, "error");
+    if (now.permissions.length > before.permissions.length) say(`${this.agent.name}: needs your approval`, "warning");
+    else if (before.state === "working" && now.state === "ready" && !now.queue.length) say(`${this.agent.name}: done`, "success");
+    else if (before.state !== "failed" && now.state === "failed") say(`${this.agent.name}: stopped`, "error");
   }
 
   claim(clicked = false) {
@@ -345,7 +350,7 @@ export class ChatView {
       .on_key_down((e, cx) => {
         // Escape closes what is open, then stops the turn, as in Tern.
         if (e.keystroke !== "escape") return;
-        if (this.menu) { this.menu = null; cx.notify(); } else if (!dismissAside(this, cx)) { if (h?.state !== "working") return; this.stop(cx); }
+        if (this.menu) { this.menu = null; cx.notify(); } else if (!closeActivity(this, cx) && !dismissAside(this, cx)) { if (h?.state !== "working") return; this.stop(cx); }
         cx.stop_propagation();
       })
       .on_drop((e, cx) => { this.input.replace(e.paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(" ") + " "); this.input.focus(); cx.notify(); })
@@ -365,15 +370,15 @@ export class ChatView {
 
   top(t, h) {
     return h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b_1().border_color(t.border)
-      .when(Boolean(h?.bot), (e) => e.child(div().id("bot-page").cursor_pointer().tooltip(`${h.bot?.name} 봇 화면`).on_click(() => openBot(h.bot.id, "right")).child(botFace(t, h.bot, 22))))
+      .when(Boolean(h?.bot), (e) => e.child(div().id("bot-page").cursor_pointer().tooltip(`${h.bot?.name}'s page`).on_click(() => openBot(h.bot.id, "right")).child(botFace(t, h.bot, 22))))
       .child(mark(t, this.agent, 15))
-      .when(this.width >= 340, (e) => e.child(div().id("mode").flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "22")).text_color(t.accent).text_size(9.5).font_bold().tooltip("채팅 모드 · Ctrl+Shift+M 으로 터미널과 전환").child("CHAT")))
+      .when(this.width >= 240, (e) => e.child(div().id("mode").flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "22")).text_color(t.accent).text_size(9.5).font_bold().tooltip("Chat mode · Ctrl+Shift+M switches to the terminal").child("CHAT")))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(h?.title ?? baseName(this.cwd)))
-      .when(Boolean(h?.canList), (e) => e.child(iconButton(t, "history", "history", "지난 대화", (cx) => this.history(cx), { on: this.menu === "history" })))
-      .child(iconButton(t, "new", "plus", "새 대화", (cx) => startNew(this, cx), { disabled: h?.state === "starting" }))
-      .child(iconButton(t, "beside", "columns", "이 화면에 채팅 추가", (cx) => { this.menu = this.menu === "beside" ? null : "beside"; cx.notify(); }, { on: this.menu === "beside" }))
-      .when(this.width >= 400, (e) => e.child(iconButton(t, "page", "globe", "HTML · PDF 열기", () => openPage("", { from: newKey(), cwd: this.cwd }))))
-      .child(iconButton(t, "end", "close", "채팅 종료 (대화는 지난 대화에 남습니다)", (cx) => this.end(cx)));
+      .when(Boolean(h?.canList), (e) => e.child(iconButton(t, "history", "history", "Past chats", (cx) => this.history(cx), { on: this.menu === "history" })))
+      .child(iconButton(t, "new", "plus", "New chat", (cx) => startNew(this, cx), { disabled: h?.state === "starting" }))
+      .child(iconButton(t, "beside", "columns", "Open a chat, terminal or PDF beside this", (cx) => { this.menu = this.menu === "beside" ? null : "beside"; cx.notify(); }, { on: this.menu === "beside" }))
+      .when(this.width >= 400, (e) => e.child(iconButton(t, "page", "globe", "Open HTML or PDF", () => openPage("", { from: newKey(), cwd: this.cwd }))))
+      .child(iconButton(t, "end", "close", "End chat (it stays in Past chats)", (cx) => this.end(cx)));
   }
 
   rows(t) {
@@ -399,9 +404,9 @@ export class ChatView {
         out.push(this.column(h_flex().id(id).h(26).gap(7).items_center().cursor_pointer().text_size(12.5).text_color(t.muted).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.open.set(id, !open); cx.notify(); })
           .child(glyph(open ? "down" : "right", 11, t.dim))
-          .child(end ? `${duration(end.took)} 동안 작업` : "작업")
-          .child(div().text_color(t.dim).child(`도구 ${tools.length}개`))
-          .when(failed > 0, (e) => e.child(div().text_color(t.blocked).child(`실패 ${failed}`)))
+          .child(end ? `Worked for ${duration(end.took)}` : "Work")
+          .child(div().text_color(t.dim).child(`${tools.length} tool${tools.length === 1 ? "" : "s"}`))
+          .when(failed > 0, (e) => e.child(div().text_color(t.blocked).child(`${failed} failed`)))
           .when(added + removed > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${added}`)).child(div().text_color(t.ansi1).child(`−${removed}`)))));
         for (const e of grouped(work.filter((x) => open || ["plan", "note", "agent"].includes(x.kind)))) out.push(this.entry(t, e, false));
         const pages = open ? [] : [...new Set(tools.flatMap((e) => e.diffs.map((d) => d.path)).filter(isHtml))];
@@ -413,7 +418,7 @@ export class ChatView {
     }
     if (i === 0 && shown.length <= this.shown) return shown;
     return [this.column(div().id("earlier").self_center().px(12).py(5).rounded(8).cursor_pointer().text_size(12).text_color(t.muted).bg(t.surface).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { this.shown += SHOWN * 2; cx.notify(); }).child("이전 대화 더 보기")), ...shown.slice(-this.shown)];
+      .on_click((_e, cx) => { this.shown += SHOWN * 2; cx.notify(); }).child("Show earlier messages")), ...shown.slice(-this.shown)];
   }
 
   welcome(t, h) {
@@ -424,7 +429,7 @@ export class ChatView {
         .child(v_flex().min_w(0).child(div().text_size(small ? 15 : 20).font_semibold().child(this.agent.name)).child(div().truncate().text_size(12).text_color(t.dim).child(this.cwd))))
       .child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.muted)
         .when(!failed && h?.state !== "ready", (e) => e.child(spinner(t.accent)))
-        .child(div().flex_1().min_w(0).whitespace_normal().child(failed ? "연결하지 못했습니다" : h?.state === "ready" ? "Enter 전송 · Shift+Enter 줄바꿈 · ↑↓ 이전 메시지 · / 명령 · 파일을 끌어다 놓으면 경로가 들어갑니다" : h?.loading ? "지난 대화를 불러오는 중…" : "ACP로 연결하는 중…")))
+        .child(div().flex_1().min_w(0).whitespace_normal().child(failed ? "Couldn't connect" : h?.state === "ready" ? "Enter to send · Shift+Enter for a new line · ↑↓ earlier messages · / commands · drop a file to insert its path" : h?.loading ? "Loading the past chat…" : "Connecting over ACP…")))
       .when(Boolean(h?.state === "ready" && this.recent?.length), (e) => e.child(recentList(this, t))));
   }
 
@@ -433,8 +438,8 @@ export class ChatView {
       .when(Boolean(e.text), (el) => el.child(this.text(t, `user-${e.id}`, e.text, { width: this.textWidth(0.88) - 28 })))
       .when(Boolean(e.attachments?.length), (el) => el.child(h_flex().flex_wrap().gap(6).children(e.attachments.map((a, i) => this.attachment(t, `att-${e.id}-${i}`, a)))))),
     // What the person wrote: to copy, or to write again.
-    e.text && h_flex().w_full().h(20).gap(2).justify_end().items_center().child(this.copyButton(t, `copy-user-${e.id}`, e.text, "내 메시지 복사"))
-      .child(div().id(`again-${e.id}`).p(3).rounded(5).cursor_pointer().tooltip("입력창에 다시 넣기").hover((s) => s.bg(t.hover))
+    e.text && h_flex().w_full().h(20).gap(2).justify_end().items_center().child(this.copyButton(t, `copy-user-${e.id}`, e.text, "Copy my message"))
+      .child(div().id(`again-${e.id}`).p(3).rounded(5).cursor_pointer().tooltip("Put back in the composer").hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { this.input.set_value([this.input.value(), e.text].filter((s) => s.trim()).join("\n")); this.input.focus(); cx.notify(); }).child(glyph("edit", 12, t.dim))));
   }
 
@@ -461,13 +466,13 @@ export class ChatView {
     const line = e.text.trim().split("\n").filter(Boolean).at(-1)?.replace(/[*_`#]/g, "") ?? "";
     return this.column(h_flex().id(id).h(24).gap(7).items_center().cursor_pointer().text_size(12.5).text_color(t.dim).hover((s) => s.text_color(t.muted))
       .on_click((_e, cx) => { this.open.set(id, !open); cx.notify(); })
-      .child(now ? spinner(t.accent) : glyph("think", 12, t.dim)).child(div().flex_none().child(now ? "생각 중" : "생각")).child(div().flex_1().min_w(0).truncate().child(open ? "" : line)),
+      .child(now ? spinner(t.accent) : glyph("think", 12, t.dim)).child(div().flex_none().child(now ? "Thinking" : "Thought")).child(div().flex_1().min_w(0).truncate().child(open ? "" : line)),
     open && div().pl(19).text_color(t.muted).child(this.text(t, `think-${e.id}`, e.text, { size: 12.5, color: t.muted, width: this.textWidth() - 19 })));
   }
 
   preview(t, id, path) {
     return h_flex().id(id).h(28).px(10).gap(7).items_center().rounded(8).cursor_pointer().text_size(12).bg(tint(t.accent, "1c")).text_color(t.accent).hover((s) => s.opacity(0.8))
-      .tooltip(path).on_click((_e, cx) => { cx.stop_propagation(); this.file(path); }).child(glyph("globe", 12, t.accent)).child(`${baseName(path)} 보기`);
+      .tooltip(path).on_click((_e, cx) => { cx.stop_propagation(); this.file(path); }).child(glyph("globe", 12, t.accent)).child(`Open ${baseName(path)}`);
   }
 
   tool(t, e) { return this.column(this.toolRow(t, e)); }
@@ -478,18 +483,18 @@ export class ChatView {
     const color = failed ? t.blocked : t.muted, body = e.diffs.length > 0 || Boolean(e.output) || e.title.includes("\n");
     const page = [...e.diffs.map((d) => d.path), ...e.files.map((f) => f.path)].find(isHtml);
     const added = e.diffs.reduce((n, d) => n + d.added, 0), removed = e.diffs.reduce((n, d) => n + d.removed, 0);
-    const title = e.title === "Wait for agent activity" ? "에이전트의 답을 기다림" : e.title.split("\n")[0].replaceAll(this.cwd.replaceAll("\\", "/") + "/", "").replaceAll(this.cwd + "\\", "").replace(/^`|`$/g, "");
+    const title = e.title === "Wait for agent activity" ? "Waiting for an agent" : e.title.split("\n")[0].replaceAll(this.cwd.replaceAll("\\", "/") + "/", "").replaceAll(this.cwd + "\\", "").replace(/^`|`$/g, "");
     return v_flex().w_full().rounded(10).border_1().border_color(open ? t.border : "#00000000").bg(open ? t.surface : "#00000000")
       .child(h_flex().id(id).h(28).px(open ? 10 : 0).gap(8).items_center().text_size(12.5).when(body, (el) => el.cursor_pointer().on_click((_e, cx) => { this.open.set(id, !open); cx.notify(); }))
         .child(running ? spinner(t.working) : glyph(TOOL_ICON[e.tool] ?? "tool", 13, color))
         .child(div().min_w(0).truncate().text_color(color).when(e.tool === "execute", (el) => el.font_family(mono()).text_size(12)).child(title))
         .when(added + removed > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${added}`)).child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${removed}`)))
-        .when(failed, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.blocked).child(e.exit ? `종료 ${e.exit}` : "실패")))
-        .when(e.status === "cancelled", (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child("취소됨")))
+        .when(failed, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.blocked).child(e.exit ? `Exit ${e.exit}` : "Failed")))
+        .when(e.status === "cancelled", (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child("Cancelled")))
         .when(body, (el) => el.child(glyph(open ? "down" : "right", 10, t.dim)))
         .child(div().flex_1())
         .when(Boolean(page && !running), (el) => el.child(div().flex_none().id(`${id}-page`).px(8).py(2).rounded(6).cursor_pointer().text_size(11.5).text_color(t.accent).bg(tint(t.accent, "1c"))
-          .on_click((_e, cx) => { cx.stop_propagation(); this.file(page); }).child("보기"))))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.file(page); }).child("Open"))))
       .when(open, (el) => el.child(v_flex().id(`${id}-body`).w_full().max_h(340).overflow_y_scrollbar().px(10).pb(10).gap(8).font_family(mono()).text_size(11.5).line_height(1.5)
         .children(e.diffs.map((d) => this.diff(t, d)))
         .when(e.title.includes("\n"), (b) => b.child(this.lines(t, e.title, t.muted)))
@@ -499,7 +504,7 @@ export class ChatView {
   lines(t, text, color) {
     const all = text.split("\n");
     return v_flex().w_full().text_color(color).children(all.slice(0, 200).map((s) => div().w_full().whitespace_normal().min_h(17).child(s || " ")))
-      .when(all.length > 200, (e) => e.child(div().text_color(t.dim).child(`… ${all.length - 200}줄 더`)));
+      .when(all.length > 200, (e) => e.child(div().text_color(t.dim).child(`… ${all.length - 200} more lines`)));
   }
 
   diff(t, d) {
@@ -507,13 +512,13 @@ export class ChatView {
     return v_flex().w_full().gap(4).child(div().truncate().text_color(t.dim).child(d.path))
       .child(v_flex().w_full().rounded(6).overflow_hidden().children(d.lines.map((l) => h_flex().w_full().px(6).gap(8).bg(paint[l.t][1]).text_color(paint[l.t][0])
         .child(div().w(8).flex_none().child(l.t)).child(div().flex_1().min_w(0).whitespace_normal().child(l.s || " "))))
-        .when(d.more > 0, (e) => e.child(div().px(6).text_color(t.dim).child(`… ${d.more}줄 더`))));
+        .when(d.more > 0, (e) => e.child(div().px(6).text_color(t.dim).child(`… ${d.more} more lines`))));
   }
 
   plan(t, e) {
     const done = e.items.filter((i) => i.status === "completed").length;
     return this.column(v_flex().w_full().p(12).gap(6).rounded(12).bg(t.surface).border_1().border_color(t.border).text_size(12.5)
-      .child(div().text_size(12).text_color(t.dim).child(`계획 ${done}/${e.items.length}`))
+      .child(div().text_size(12).text_color(t.dim).child(`Plan ${done}/${e.items.length}`))
       .children(e.items.map((i) => h_flex().gap(8).items_start()
         .child(div().h(19).flex().flex_none().items_center().child(i.status === "completed" ? glyph("check", 12, t.ansi2) : i.status === "in_progress" ? spinner(t.accent) : div().size(12).rounded(6).border_1().border_color(t.dim)))
         .child(div().flex_1().min_w(0).whitespace_normal().text_color(i.status === "in_progress" ? t.foreground : i.status === "completed" ? t.dim : t.muted).child(i.text)))));
@@ -521,10 +526,10 @@ export class ChatView {
 
   foot(t, turn, end) {
     const reply = turn.filter((e) => e.kind === "assistant").map((e) => e.text).join("\n\n");
-    const why = { cancelled: "중지됨", stopped: "에이전트 종료됨", error: "오류", max_tokens: "토큰 한도에 도달", refusal: "거절됨" }[end.reason];
+    const why = { cancelled: "Stopped", stopped: "The agent ended", error: "Error", max_tokens: "Reached the token limit", refusal: "Refused" }[end.reason];
     return this.column(h_flex().h(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
       .child(duration(end.took)).when(Boolean(why), (e) => e.child(div().text_color(t.blocked).child(why)))
-      .when(Boolean(reply), (e) => e.child(this.copyButton(t, `copy-${end.id}`, reply, "답변 복사"))));
+      .when(Boolean(reply), (e) => e.child(this.copyButton(t, `copy-${end.id}`, reply, "Copy answer"))));
   }
 
   // ---- the dock: what needs an answer, the queue, the working row, the composer
@@ -533,28 +538,29 @@ export class ChatView {
     const value = this.input.value(), found = this.commands(value), working = h?.state === "working";
     const ready = Boolean(value.trim() || h?.attachments.length);
     const parts = [];
-    if (this.offline || this.problem) parts.push(this.card(t, t.blocked, div().whitespace_normal().child(this.offline ? `브리지 연결 끊김, 다시 연결하는 중: ${this.offline}` : this.problem)));
-    if (this.need) parts.push(needs(t, this, this.need, "LaTeX 수식", (cx) => { this.need = null; this.draw(cx, [...this.entries.values()]); }));
+    if (this.offline || this.problem) parts.push(this.card(t, t.blocked, div().whitespace_normal().child(this.offline ? `Lost the bridge, reconnecting: ${this.offline}` : this.problem)));
+    if (this.need) parts.push(needs(t, this, this.need, "LaTeX math", (cx) => { this.need = null; this.draw(cx, [...this.entries.values()]); }));
     if (h?.state === "failed") parts.push(this.failed(t, h));
     for (const p of (h?.permissions ?? []).slice(0, 1)) parts.push(this.permission(t, p, h.permissions.length));
     (h?.queue ?? []).forEach((q) => parts.push(h_flex().px(14).h(28).gap(8).items_center().rounded(9).bg(t.surface).text_size(12).text_color(t.muted)
-      .child(div().flex_none().text_color(t.dim).child(q.sending ? "전달 중" : q.held ? "보류" : "대기")).child(div().flex_1().min_w(0).truncate().child(q.text || "첨부"))
+      .child(div().flex_none().text_color(t.dim).child(q.sending ? "Sending" : q.held ? "Held" : "Queued")).child(div().flex_1().min_w(0).truncate().child(q.text || "Attachment"))
       .when(!q.sending, (e) => e
-        .when(working || q.held, (e) => e.child(iconButton(t, `now-${q.id}`, "send", !working ? "보내기" : h.canSteer && !q.text.startsWith("/") ? "지금 전달 (Ctrl+Enter)" : "멈추고 지금 보내기 (Ctrl+Enter)", (cx) => this.ask(cx, "sendNow", { id: q.id }))))
-        .child(iconButton(t, `unqueue-${q.id}`, "edit", "다시 편집 (빈 입력창에서 ↑)", (cx) => this.takeBack(q.id, cx)))
-        .child(iconButton(t, `drop-${q.id}`, "close", "빼기", (cx) => this.ask(cx, "unqueue", { id: q.id, drop: true }))))));
+        .when(working || q.held, (e) => e.child(iconButton(t, `now-${q.id}`, "send", !working ? "Send" : h.canSteer && !q.text.startsWith("/") ? "Send now (Ctrl+Enter)" : "Stop and send now (Ctrl+Enter)", (cx) => this.ask(cx, "sendNow", { id: q.id }))))
+        .child(iconButton(t, `unqueue-${q.id}`, "edit", "Edit again (↑ in an empty composer)", (cx) => this.takeBack(q.id, cx)))
+        .child(iconButton(t, `drop-${q.id}`, "close", "Remove", (cx) => this.ask(cx, "unqueue", { id: q.id, drop: true }))))));
     if (h?.held > 0) parts.push(h_flex().px(14).h(30).gap(8).items_center().rounded(9).bg(tint(t.working, "16")).text_size(12).text_color(t.muted)
-      .child(div().flex_1().min_w(0).truncate().child(`중지해서 보류한 메시지 ${h.held}개`))
-      .child(button(t, "held-go", "보내기", (cx) => this.ask(cx, "release")).h(22)).child(button(t, "held-drop", "버리기", (cx) => this.ask(cx, "release", { drop: true })).h(22)));
+      .child(div().flex_1().min_w(0).truncate().child(`Held because you stopped: ${h.held}`))
+      .child(button(t, "held-go", "Send", (cx) => this.ask(cx, "release")).h(22)).child(button(t, "held-drop", "Discard", (cx) => this.ask(cx, "release", { drop: true })).h(22)));
     const aside = asideCard(this, t);
     if (aside) parts.push(aside);
+    parts.push(...activityRows(this, t));
     const running = runningAgents(this), agents = agentsOf(this).length;
     if (working || running) parts.push(h_flex().px(14).h(22).gap(8).items_center().text_size(12).text_color(t.muted).child(spinner(t.working))
-      .child(h.stopping ? "중지하는 중… 한 번 더 누르면 강제로 끝냅니다" : h.permissions.length ? "승인을 기다리는 중" : working ? "작업 중" : "에이전트가 뒤에서 작업 중")
+      .child(h.stopping ? "Stopping… press again to force it" : h.permissions.length ? "Waiting for approval" : working ? "Working" : "Agents working in the background")
       .when(working && Boolean(h.turnStarted), (e) => e.child(div().text_color(t.dim).child(duration(Date.now() - (this.skew ?? 0) - h.turnStarted))))
       .when(running > 0, (e) => e.child(h_flex().id("agents-chip").h(22).px(8).gap(6).items_center().rounded(7).cursor_pointer().bg(tint(t.working, "1c")).text_color(t.working).text_size(11.5).hover((s) => s.opacity(0.8))
-        .tooltip("에이전트 보기").on_click((_e, cx) => { this.menu = this.menu === "agents" ? null : "agents"; cx.notify(); })
-        .child(glyph("agents", 12, t.working)).child(`에이전트 ${running} / ${agents} 실행 중`))));
+        .tooltip("Show agents").on_click((_e, cx) => { this.menu = this.menu === "agents" ? null : "agents"; cx.notify(); })
+        .child(glyph("agents", 12, t.working)).child(`Agents ${running} / ${agents} running`))));
     if (this.menu) parts.push(this.options(t, h));
     else if (found.length) parts.push(this.list(t, found.map((c, i) => ({ id: c.name, name: `/${c.name}`, note: c.description, on: i === this.picked, pick: (cx) => { this.write(`/${c.name} `, cx); this.input.focus(); } }))));
     parts.push(this.composer(t, h, working, ready));
@@ -566,15 +572,15 @@ export class ChatView {
   }
 
   failed(t, h) {
-    return this.card(t, t.blocked, div().whitespace_normal().max_h(120).overflow_hidden().child(h.error ?? "에이전트가 멈췄습니다"),
-      h_flex().gap(8).when(Boolean(h.login), (e) => e.child(button(t, "login", "터미널에서 로그인", () => run("terminal.open", { argv: h.login, folder: this.cwd, place: "down" }), { primary: true, iconName: "terminal" })))
-        .child(button(t, "restart", "다시 시작", (cx) => this.ask(cx, "restart"), { iconName: "reload" }))
-        .when(Boolean(h.unopened), (e) => e.child(button(t, "fresh", "새 대화", (cx) => startNew(this, cx), { iconName: "plus" }))));
+    return this.card(t, t.blocked, div().whitespace_normal().max_h(120).overflow_hidden().child(h.error ?? "The agent stopped"),
+      h_flex().gap(8).when(Boolean(h.login), (e) => e.child(button(t, "login", "Sign in from a terminal", () => run("terminal.open", { argv: h.login, folder: this.cwd, place: "down" }), { primary: true, iconName: "terminal" })))
+        .child(button(t, "restart", "Restart", (cx) => this.ask(cx, "restart"), { iconName: "reload" }))
+        .when(Boolean(h.unopened), (e) => e.child(button(t, "fresh", "New chat", (cx) => startNew(this, cx), { iconName: "plus" }))));
   }
 
   permission(t, p, count) {
     return this.card(t, t.blocked,
-      h_flex().gap(8).items_center().child(div().font_medium().child("승인이 필요합니다")).when(Boolean(p.by), (e) => e.child(h_flex().min_w(0).gap(5).items_center().text_color(t.muted).child(glyph("agents", 12, t.muted)).child(div().min_w(0).truncate().child(p.by)))).when(count > 1, (e) => e.child(div().text_color(t.dim).child(`외 ${count - 1}건`))),
+      h_flex().gap(8).items_center().child(div().font_medium().child("Needs your approval")).when(Boolean(p.by), (e) => e.child(h_flex().min_w(0).gap(5).items_center().text_color(t.muted).child(glyph("agents", 12, t.muted)).child(div().min_w(0).truncate().child(p.by)))).when(count > 1, (e) => e.child(div().text_color(t.dim).child(`+${count - 1} more`))),
       v_flex().id(`perm-${p.id}`).max_h(180).overflow_y_scrollbar().px(10).py(8).rounded(8).bg(t.background).font_family(mono()).text_size(11.5).line_height(1.5)
         .child(this.lines(t, p.title, t.foreground)).when(Boolean(p.detail && p.detail !== p.title), (e) => e.child(this.lines(t, p.detail, t.dim))),
       h_flex().flex_wrap().gap(8).children(p.options.map((o, i) => button(t, `opt-${p.id}-${i}`, o.name, (cx) => this.ask(cx, "answer", { id: p.id, option: o.id }),
@@ -593,8 +599,10 @@ export class ChatView {
   options(t, h) {
     if (this.menu === "beside") {
       const others = elsewhere().length;
-      return this.list(t, [...AGENTS.map((a) => ({ id: a.id, name: a.name, note: `${baseName(this.cwd)}에서 새 채팅`, pick: (cx) => { this.menu = null; cx.notify(); openChat(a.id, "grid", this.cwd); } })),
-        ...(others ? [{ id: "gather", name: "다른 탭의 채팅 모아 보기", note: `${others}개`, pick: (cx) => { this.menu = null; cx.notify(); gather(); } }] : [])]);
+      return this.list(t, [...AGENTS.map((a) => ({ id: a.id, name: a.name, note: `New chat in ${baseName(this.cwd)}`, pick: (cx) => { this.menu = null; cx.notify(); openChat(a.id, "grid", this.cwd); } })),
+        { id: "terminal", name: "Terminal", note: "New terminal beside this", pick: (cx) => { this.menu = null; cx.notify(); openTerminal("grid"); } },
+        { id: "page", name: "PDF · HTML", note: "Choose a file to open beside this", pick: (cx) => { this.menu = null; cx.notify(); cx.spawn(async (cx) => { try { await pickPages("grid", this.key); } catch (e) { this.problem = e.message; cx.notify(); } }); } },
+        ...(others ? [{ id: "gather", name: "Gather chats from other tabs", note: `${others}`, pick: (cx) => { this.menu = null; cx.notify(); gather(); } }] : [])]);
     }
     if (this.menu === "history") {
       return picker(this, t);
@@ -602,7 +610,7 @@ export class ChatView {
     if (this.menu === "agents") return agentsPanel(this, t);
     const list = this.menu === "more" ? h.config.filter((o) => !["model", "thought_level", "mode"].includes(o.category)) : h.config.filter((o) => o.id === this.menu);
     return this.list(t, list.flatMap((o) => o.options.map((v) => ({ id: `${o.id}-${v.value}`, name: list.length > 1 || this.menu === "more" ? `${o.name}: ${v.name}` : v.name, note: v.description, check: v.value === o.value,
-      pick: (cx) => { this.menu = null; if (v.value !== o.value) this.ask(cx, "config", { id: o.id, value: v.value }); cx.notify(); } }))), "설정이 없습니다");
+      pick: (cx) => { this.menu = null; if (v.value !== o.value) this.ask(cx, "config", { id: o.id, value: v.value }); cx.notify(); } }))), "No settings");
   }
 
   composer(t, h, working, ready) {
@@ -626,17 +634,17 @@ export class ChatView {
       .child(h_flex().w_full().h(38).px(8).gap(2).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden()
           .children(["model", "thought_level", "mode"].map(now).filter(Boolean).map((o) => chip(t, `chip-${o.id}`, name(o), flip(o.id), { on: this.menu === o.id, tip: o.name }).min_w(0)))
-          .when(more && wide, (e) => e.child(chip(t, "chip-more", "설정", flip("more"), { on: this.menu === "more", tip: "에이전트 설정" })))
+          .when(more && wide, (e) => e.child(chip(t, "chip-more", "Settings", flip("more"), { on: this.menu === "more", tip: "Agent settings" })))
           .when(Boolean(h?.canBtw && this.width > 380), (e) => e.child(chip(t, "chip-btw", "BTW", (cx) => {
             const text = this.input.value(), q = btwOf(text);
             this.input.set_value(q == null ? `/btw ${text}` : q);
             this.input.focus();
             cx.notify();
-          }, { on: side, chevron: false, tip: "곁질문: 작업을 멈추지 않고 따로 묻기 (/btw)" }))))
-        .when(Boolean(wide && quota), (e) => e.child(div().px(6).text_size(11).text_color(quota.used > 85 ? t.blocked : t.dim).tooltip(h.quota.map((q) => `${q.label}: ${Math.round(q.used)}%`).join("\n")).id("quota").child(`한도 ${Math.round(quota.used)}%`)))
-        .when(Boolean(wide && usage), (e) => e.child(div().id("context").px(6).text_size(11).text_color(t.dim).tooltip(`컨텍스트 ${compact(usage.used)} / ${compact(usage.size)}${usage.cost ? `\n비용 $${usage.cost.amount.toFixed(2)}` : ""}`).child(`${compact(usage.used)} / ${compact(usage.size)}`)))
-        .when(working, (e) => e.child(iconButton(t, "stop", "stop", h.stopping ? "강제로 끝내기" : "중지 (Esc)", (cx) => this.stop(cx), { color: t.blocked, on: Boolean(h.stopping) })))
-        .child(div().id("send").size(28).ml(4).flex().flex_none().items_center().justify_center().rounded(14).tooltip(side ? "곁질문 보내기 (Enter)" : working ? (h.canSteer ? "대기열에 넣기 (Enter): 실행 중인 도구가 끝나면 전달 · 지금 전달 (Ctrl+Enter)" : "대기열에 넣기 (Enter): 끝나면 전달 · 멈추고 지금 보내기 (Ctrl+Enter)") : "보내기 (Enter)")
+          }, { on: side, chevron: false, tip: "Side question: ask without stopping the work (/btw)" }))))
+        .when(Boolean(wide && quota), (e) => e.child(div().px(6).text_size(11).text_color(quota.used > 85 ? t.blocked : t.dim).tooltip(h.quota.map((q) => `${q.label}: ${Math.round(q.used)}%`).join("\n")).id("quota").child(`Limit ${Math.round(quota.used)}%`)))
+        .when(Boolean(wide && usage), (e) => e.child(div().id("context").px(6).text_size(11).text_color(t.dim).tooltip(`Context ${compact(usage.used)} / ${compact(usage.size)}${usage.cost ? `\nCost $${usage.cost.amount.toFixed(2)}` : ""}`).child(`${compact(usage.used)} / ${compact(usage.size)}`)))
+        .when(working, (e) => e.child(iconButton(t, "stop", "stop", h.stopping ? "Force stop" : "Stop (Esc)", (cx) => this.stop(cx), { color: t.blocked, on: Boolean(h.stopping) })))
+        .child(div().id("send").size(28).ml(4).flex().flex_none().items_center().justify_center().rounded(14).tooltip(side ? "Send side question (Enter)" : working ? (h.canSteer ? "Queue (Enter): goes in when the running tool ends · Send now (Ctrl+Enter)" : "Queue (Enter): goes in when the turn ends · Stop and send now (Ctrl+Enter)") : "Send (Enter)")
           .bg(ready ? hue : t.raised).when(ready, (e) => e.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => this.submit(cx)))
           .child(glyph("send", 15, ready ? t.accent_foreground : t.dim))));
   }

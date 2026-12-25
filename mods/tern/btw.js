@@ -5,7 +5,7 @@ import { h_flex, v_flex, TextView } from "gpui-base";
 import { api } from "./api.js";
 import { button, duration, iconButton, spinner, tint } from "./ui.js";
 
-export const BTW_COMMAND = { name: "btw", description: "작업을 멈추지 않고 곁질문하기. 본 대화에는 남지 않습니다" };
+export const BTW_COMMAND = { name: "btw", description: "Ask on the side without stopping the work. It stays out of the main chat" };
 /** The question in `/btw question` ("" when there's none yet), or null for any other text. */
 export const btwOf = (text) => { const m = /^\s*\/btw(?:\s+([\s\S]*))?$/i.exec(text); return m ? (m[1] ?? "").trim() : null; };
 /** BTW's own color, so it's never taken for the main conversation. */
@@ -21,6 +21,7 @@ export function askAside(view, cx, question) {
     try {
       view.asideId = (await api("btw", { key: view.key, text: question })).id;
       view.asideFolded = false;
+      view.activityOpen = null;
       view.problem = null;
     } catch (e) { view.problem = e.message; if (!view.input.value()) view.input.set_value(draft); }
     cx.notify();
@@ -50,27 +51,27 @@ export function asideCard(view, t) {
     .child(h_flex().h(40).flex_none().pl(14).pr(8).gap(8).items_center()
       .child(h_flex().h(20).px(8).flex_none().items_center().rounded(6).bg(tint(color, "26")).text_color(color).text_size(11).font_semibold().child("BTW"))
       .when(busy, (e) => e.child(spinner(color)))
-      .child(div().flex_none().text_size(11.5).text_color(failed ? t.blocked : t.dim).child(`${busy ? "답하는 중 " : failed ? "실패 " : ""}${duration(took ?? 0)}`))
+      .child(div().flex_none().text_size(11.5).text_color(failed ? t.blocked : t.dim).child(`${busy ? "Answering " : failed ? "Failed " : ""}${duration(took ?? 0)}`))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(folded ? a.question.replace(/\s+/g, " ") : ""))
-      .when(many, (e) => e.child(iconButton(t, "btw-prev", "back", "이전 질문", go(-1), { disabled: i === 0 }))
+      .when(many, (e) => e.child(iconButton(t, "btw-prev", "back", "Previous question", go(-1), { disabled: i === 0 }))
         .child(div().flex_none().text_size(11.5).text_color(t.muted).child(`${i + 1} / ${view.asides.length}`))
-        .child(iconButton(t, "btw-next", "right", "다음 질문", go(1), { disabled: i === view.asides.length - 1 })))
-      .child(iconButton(t, "btw-fold", folded ? "right" : "down", folded ? "펼치기" : "접기", (cx) => { view.asideFolded = !folded; cx.notify(); }))
-      .child(iconButton(t, "btw-close", "close", busy ? "멈추고 닫기" : "닫기", (cx) => dismissAside(view, cx))))
+        .child(iconButton(t, "btw-next", "right", "Next question", go(1), { disabled: i === view.asides.length - 1 })))
+      .child(iconButton(t, "btw-fold", folded ? "right" : "down", folded ? "Expand" : "Collapse", (cx) => { view.asideFolded = !folded; if (folded) view.activityOpen = null; cx.notify(); }))
+      .child(iconButton(t, "btw-close", "close", busy ? "Stop and close" : "Close", (cx) => dismissAside(view, cx))))
     .when(!folded, (e) => e
       .child(div().id(`btw-q-${a.id}`).flex_none().max_h(78).overflow_y_scrollbar().px(18).pb(12)
         .child(div().w_full().whitespace_normal().text_size(15).line_height(1.5).font_semibold().text_color(t.foreground).child(a.question)))
       .child(div().h(1).mx(18).flex_none().bg(t.border))
       .child(v_flex().id(`btw-a-${a.id}`).w_full().max_h(room).overflow_y_scrollbar().px(18).py(14)
         .when(Boolean(a.text), (b) => b.child(TextView.markdown(`btw-md-${a.id}`, a.text).raw_html(false).selectable(true).text_size(14).line_height(1.75).on_link_click((u, cx) => view.link(u, cx))))
-        .when(!a.text && busy, (b) => b.child(div().text_size(13).text_color(t.dim).child("본 대화를 바탕으로 답을 준비하고 있습니다…")))
-        .when(failed, (b) => b.child(div().whitespace_normal().text_size(13).text_color(t.blocked).child(a.error ?? "답하지 못했습니다"))))
+        .when(!a.text && busy, (b) => b.child(div().text_size(13).text_color(t.dim).child("Preparing an answer from the main chat…")))
+        .when(failed, (b) => b.child(div().whitespace_normal().text_size(13).text_color(t.blocked).child(a.error ?? "Couldn't answer"))))
       .child(h_flex().flex_none().pl(18).pr(12).py(10).border_t_1().border_color(t.border).gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child("본 대화에는 남지 않습니다"))
-        .when(failed, (b) => b.child(button(t, "btw-retry", "다시 묻기", (cx) => { dismissAside(view, cx); askAgain(view, cx, a.question); }, { iconName: "reload" })))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child("Stays out of the main chat"))
+        .when(failed, (b) => b.child(button(t, "btw-retry", "Ask again", (cx) => { dismissAside(view, cx); askAgain(view, cx, a.question); }, { iconName: "reload" })))
         .when(a.state === "done", (b) => b
-          .child(button(t, "btw-copy", "복사", (cx) => cx.write_to_clipboard(a.text), { iconName: "copy" }))
-          .child(button(t, "btw-use", "입력창에 넣기", (cx) => {
+          .child(button(t, "btw-copy", "Copy", (cx) => cx.write_to_clipboard(a.text), { iconName: "copy" }))
+          .child(button(t, "btw-use", "Put in the composer", (cx) => {
             const quoted = `${a.question}\n\n${a.text}`.split("\n").map((s) => `> ${s}`).join("\n");
             view.input.set_value([view.input.value(), quoted].filter((s) => s.trim()).join("\n\n") + "\n\n");
             view.input.focus();

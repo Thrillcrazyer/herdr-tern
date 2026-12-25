@@ -43,8 +43,8 @@ export function chip(t, id, label, action, { on = false, tip = null, chevron = t
 /** What the bridge still needs from npm, with the button that installs it. */
 export function needs(t, face, part, label, done) {
   return h_flex().id(`need-${part}`).w_full().p(10).gap(10).items_center().rounded(10).bg(t.surface).border_1().border_color(t.border).text_size(12)
-    .child(div().flex_1().min_w(0).whitespace_normal().text_color(face.installFailed ? t.blocked : t.muted).child(face.installFailed ?? `${label} 구성 요소가 필요합니다 (npm)`))
-    .child(face.installing ? h_flex().gap(7).items_center().text_color(t.muted).child(spinner(t.accent)).child("설치 중…") : button(t, `install-${part}`, "설치", (cx) => {
+    .child(div().flex_1().min_w(0).whitespace_normal().text_color(face.installFailed ? t.blocked : t.muted).child(face.installFailed ?? `${label} needs a component (npm)`))
+    .child(face.installing ? h_flex().gap(7).items_center().text_color(t.muted).child(spinner(t.accent)).child("Installing…") : button(t, `install-${part}`, "Install", (cx) => {
       face.installing = true;
       face.installFailed = null;
       cx.notify();

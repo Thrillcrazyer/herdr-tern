@@ -40,7 +40,7 @@ const MIDDLE = 0.35; // a text line's middle above its baseline, in em
 
 function formula(t, tex, size, color, key) {
   const p = pictures.get(id(tex, false));
-  if (!p?.file) return div().id(key).font_family(mono()).text_size(size * 0.9).text_color(t.dim).whitespace_normal().tooltip(p?.error ?? "수식을 그리는 중").child(tex);
+  if (!p?.file) return div().id(key).font_family(mono()).text_size(size * 0.9).text_color(t.dim).whitespace_normal().tooltip(p?.error ?? "Drawing the formula").child(tex);
   // Its baseline goes on the text's: the box is as high above the line's middle as below it.
   const s = size * SCALE, up = (p.h - p.depth) * s - MIDDLE * size, down = p.depth * s + MIDDLE * size, half = Math.max(up, down);
   return div().relative().flex_none().w(p.w * s).h(2 * half).child(svg(p.file).absolute().left(0).top(half - up).w(p.w * s).h(p.h * s).text_color(color));
@@ -48,7 +48,7 @@ function formula(t, tex, size, color, key) {
 
 function display(t, tex, size, width, key) {
   const p = pictures.get(id(tex, true));
-  if (!p?.file) return div().w_full().px(12).py(8).rounded(8).bg(t.surface).font_family(mono()).text_size(size * 0.9).line_height(1.5).text_color(t.muted).whitespace_normal().id(key).tooltip(p?.error ?? "수식을 그리는 중").child(tex);
+  if (!p?.file) return div().w_full().px(12).py(8).rounded(8).bg(t.surface).font_family(mono()).text_size(size * 0.9).line_height(1.5).text_color(t.muted).whitespace_normal().id(key).tooltip(p?.error ?? "Drawing the formula").child(tex);
   const s = size * SCALE * 1.05, fit = Math.max(0.55, Math.min(1, width / (p.w * s))), w = p.w * s * fit, h = p.h * s * fit;
   const picture = svg(p.file).flex_none().w(w).h(h).text_color(t.foreground);
   return w > width + 1 ? div().id(key).w_full().py(4).overflow_x_scroll().child(picture) : h_flex().w_full().py(4).justify_center().child(picture);
