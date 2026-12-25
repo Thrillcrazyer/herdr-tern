@@ -38,6 +38,7 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 - **LaTeX:** MathJax draws it on this computer as pictures, in the size of the text.
 - **Git, under Files:** Tern's commit graph with lanes, branch and tag chips; the commit or the working tree below it; stage, commit, fetch, pull, push, branches and diffs.
 - **TODO, over the panes:** a board with Todo, Doing and Done, like Tern's. Cards take a `#category`, a due date (`@fri`, `@+3` or the calendar), subtasks and notes; drag them between lanes. It folds, resizes and fills the main area. The cards are plain Markdown in `data/tern/TODO.md` in Herdr's folder, in the format of Tern's board blocks.
+- **Chats read by agents:** `node mods/tern/read-chats.mjs` lists the chats and prints one's turns; it only reads. `skills/herdr-chats` tells agents about it: copy that folder into `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/skills`.
 - **Resource, at the right beside Files:** every computer that has a space, compared by CPU, memory, GPU, VRAM or network, and for the chosen one graphs over 5 minutes to an hour, a cell for each core, disks and the busiest programs. The hour is kept while Herdr runs. The button is in `mods/tern-tabs`, a copy of Herdr's `sheet-tabs` with Resource in the place of Changes.
 - **Pages:** links work in both modes. A page from this computer is read again when the agent finishes. PDF pages are drawn as they scroll into view.
 - **Widgets:** click CPU, memory, GPU, disk or usage for a card with a graph and the busiest processes.
