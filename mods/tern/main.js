@@ -6,7 +6,7 @@
 //   agents the sidebar's Agents list: agents in terminals, chats and pages together
 //   widgets, meter   the skin's widget bar (CPU, memory, GPU, usage…) and the card a widget opens
 //   git    the focused pane's repository: graph, inspector, diff
-//   todo   the to-do list above Spaces
+//   todo   the to-do board over the panes
 //   machines   the Resource panel: graphs of each computer
 //   (none) the launcher dialog
 import { View } from "gpui-kit";
