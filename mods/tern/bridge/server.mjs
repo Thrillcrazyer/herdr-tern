@@ -13,8 +13,10 @@ import { fileURLToPath } from "node:url";
 import { Agent, Chat, AGENTS, DATA, available } from "./acp.mjs";
 import { address, openPage, shotsIn, sweep } from "./page.mjs";
 import { isPdf, openPdf, paint } from "./pdf.mjs";
+import { Bots } from "./bots.mjs";
 import { stats, processes } from "./stats.mjs";
 import { install, needed } from "./setup.mjs";
+import { recall, record } from "./history.mjs";
 import { math } from "./math.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -71,7 +73,7 @@ const print = ({ port, token, old }) => console.log(JSON.stringify({ port, token
 function serve() {
   const token = randomBytes(32).toString("hex"), expected = Buffer.from(token);
   const chats = new Map(), saved = json(CHATS) ?? {};
-  const watching = new Set();
+  const watching = new Set(), bots = new Bots(chats);
   let asked = Date.now(), swept = false, answered = 0;
 
   const remember = (entry) => {
@@ -91,6 +93,8 @@ function serve() {
     math,
     open({ key, agent, cwd, session = null, title = null }) {
       if (typeof key !== "string" || !key || key.length > 100) throw new Error("A chat needs a key");
+      if (bots.has(key)) return bots.open(key).since(0, null);
+      if (key.startsWith("bot-")) throw Object.assign(new Error("지워진 봇 대화입니다"), { status: 410 });
       let chat = chats.get(key);
       if (!chat || chat.state === "closed") {
         const old = Object.hasOwn(saved, key) ? saved[key] : null;
@@ -133,7 +137,8 @@ function serve() {
       });
     },
     rewatch: () => { for (const done of [...watching]) done(); },
-    prompt: ({ key, text }) => { get(key).prompt(text); },
+    prompt: ({ key, text, now }) => { const c = get(key); c.prompt(text, now === true); try { record(c.agent, c.cwd, text); } catch (e) { console.error("history", e); } },
+    history: ({ key }) => ({ items: recall(get(key)) }),
     btw: ({ key, text }) => ({ id: get(key).btw(text) }),
     dismiss: ({ key, id }) => { get(key).dismiss(id); },
     release: ({ key, drop }) => { get(key).release(drop === true); },
@@ -143,7 +148,8 @@ function serve() {
     },
     detach: ({ key, index }) => { get(key).detach(Number(index) || 0); },
     cancel: ({ key }) => { get(key).cancel(); },
-    unqueue: ({ key, index }) => ({ text: get(key).unqueue(Number(index) || 0) }),
+    unqueue: ({ key, id, drop }) => ({ text: get(key).unqueue(id, drop === true) }),
+    sendNow: ({ key, id }) => { get(key).sendNow(id); },
     answer: ({ key, id, option }) => { get(key).answer(id, option ?? null); },
     config: ({ key, id, value }) => get(key).configure(id, value).then(() => {}),
     async sessions({ key, cursor, all }) {
@@ -166,6 +172,7 @@ function serve() {
       const url = address(target, cwd);
       return isPdf(url) ? openPdf(url) : openPage(url, { dark, home });
     },
+    ...bots.ops,
     stop: () => { setTimeout(quit, 50); },
   };
 
@@ -199,8 +206,9 @@ function serve() {
   setInterval(() => {
     const now = Date.now();
     for (const [key, c] of chats) if (!c.waiters.size && c.state !== "working" && c.state !== "starting" && !c.agents.running && now - c.seen > UNSEEN) { c.close(); chats.delete(key); }
-    if (!chats.size && now - asked > QUIET) quit();
+    if (!chats.size && !bots.waiting() && now - asked > QUIET) quit();
   }, 60_000);
+  setInterval(() => bots.tick(), 15_000);
 }
 
 const command = process.argv[2];

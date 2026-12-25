@@ -28,8 +28,8 @@ function which(name) {
 
 export const AGENTS = {
   agy: { name: "Antigravity", cli: "agy", login: ["agy", "login"] },
-  codex: { name: "Codex", cli: "codex", login: ["codex", "login"], adapter: "codex-acp" },
-  claude: { name: "Claude Code", cli: "claude", login: ["claude", "/login"], adapter: "claude-agent-acp" },
+  codex: { name: "Codex", cli: "codex", login: ["codex", "login"], steer: true, adapter: "codex-acp" },
+  claude: { name: "Claude Code", cli: "claude", login: ["claude", "/login"], steer: true, adapter: "claude-agent-acp" },
 };
 
 /** The command that starts `id` speaking ACP. Throws with what's missing. */
@@ -60,7 +60,7 @@ export function available() {
 function cleanEnv(extra) {
   const env = { ...process.env, ...extra };
   for (const key of Object.keys(env)) {
-    if (/^(CLAUDECODE$|CLAUDE_CODE_(ENTRYPOINT|SESSION|CHILD|SSE)|HC_)/.test(key)) delete env[key];
+    if (/^(CLAUDECODE$|CLAUDE_CODE_(ENTRYPOINT|SESSION|CHILD|SSE)|HC_(?!SESSION$))/.test(key)) delete env[key];
   }
   return env;
 }
@@ -320,7 +320,7 @@ export class Chat {
       usage: this.usage, quota: this.quota, account: this.account,
       permissions: this.permissions.map(({ id, title, detail, options, by }) => ({ id, title, detail, options, by })),
       agentsRunning: this.agents.running, unopened: this.state === "failed" && this.unopened === true,
-      queue: this.queue.map((q) => q.text), attachments: this.attachments.map((a) => ({ name: a.name, uri: a.uri })), turnStarted: this.turnStarted, loading: this.loading,
+      queue: this.queue.map(({ id, text, sending, held }) => ({ id, text, sending: sending === true, held: held === true })), canSteer: this.canSteer(), attachments: this.attachments.map((a) => ({ name: a.name, uri: a.uri })), turnStarted: this.turnStarted, loading: this.loading,
       canList: this.link?.canList === true, canBtw: this.link?.canFork === true, stopping: this.stopping ?? null, held: this.queue.filter((q) => q.held).length,
       ...(all ? { config: this.config, commands: this.commands } : {}),
     };
@@ -544,7 +544,9 @@ export class Chat {
 
   stream(kind, text, messageId = null) {
     if (!text) return;
-    const last = this.entries.at(-1);
+    // A message handed over in the middle of an answer doesn't cut that answer in two.
+    let last = this.entries.at(-1);
+    if (last?.steered && messageId != null) { const e = this.entries.findLast((x) => !x.steered); if (e?.messageId === messageId) last = e; }
     if (last?.kind === kind && !last.sealed && (last.messageId ?? null) === messageId) { last.text += text; last.ended = Date.now(); this.touch(last); return this.sized(last, "text", true); }
     if (kind === "user" && this.loading) this.endTurn(null);
     this.add({ kind, text, messageId });
@@ -577,6 +579,7 @@ export class Chat {
       if (u.status === "completed" || u.status === "failed") e.ended = Date.now();
     }
     this.touch(e);
+    if (u.status === "completed" || u.status === "failed") this.steer();
     if (e.output !== before) this.sized(e, "output", e.output.startsWith(before));
   }
 
@@ -695,33 +698,94 @@ export class Chat {
 
   detach(index) { this.attachments.splice(index, 1); this.touch(); }
 
-  prompt(text) {
+  // A message sent while the agent works waits in the queue, where it can still be changed. As in the
+  // agents' own terminals it goes in after the tool that runs, or else when the turn ends.
+  prompt(text, now = false) {
     text = String(text ?? "").trim();
     const attachments = this.attachments;
     if (!text && !attachments.length) throw new Error("Nothing to send");
     this.attachments = [];
-    this.queue.push({ text, attachments });
+    const q = { id: this.nextQueued = (this.nextQueued ?? 0) + 1, text, attachments };
+    this.queue.push(q);
+    this.touch();
+    if (now && this.state === "working") this.sendNow(q.id); else this.next();
+  }
+
+  queued(id) {
+    const q = this.queue.find((x) => x.id === id);
+    if (!q || q.sending) throw new Error("이미 전달된 메시지입니다");
+    return q;
+  }
+
+  /** Takes a message out again; its attachments go back to the draft. */
+  unqueue(id, drop = false) {
+    const q = this.queued(id);
+    this.queue = this.queue.filter((x) => x !== q);
+    if (!drop) this.attachments = [...q.attachments, ...this.attachments].slice(0, 8);
+    this.touch();
+    return q.text;
+  }
+
+  canSteer() { return AGENTS[this.agent]?.steer === true && this.link?.noSteer !== true; }
+
+  /** Not waiting for a tool to end. Antigravity takes nothing during a turn: that one is stopped first. */
+  sendNow(id) {
+    const q = this.queued(id);
+    if (this.state === "working" && this.canSteer() && !q.text.startsWith("/")) return this.steer(q);
+    this.queue = [q, ...this.queue.filter((x) => x !== q)];
+    const others = this.queue.filter((x) => !x.held);
+    if (!this.stopping) this.cancel();
+    for (const x of [q, ...others]) x.held = false; // stopped for this message, not by the person
     this.touch();
     this.next();
   }
 
-  unqueue(index) { const [q] = this.queue.splice(index, 1); this.touch(); return q?.text ?? ""; }
+  /** Hands waiting messages to the turn that runs. One the agent can't take now keeps its place. */
+  async steer(only = null) {
+    if (this.state !== "working" || !this.canSteer() || this.steering) return;
+    this.steering = true;
+    try {
+      for (;;) {
+        // A command is for the agent's program, not for the turn; what came after it waits too.
+        const q = only ?? this.queue.find((x) => !x.held), link = this.link;
+        if (!q || !this.queue.includes(q) || q.text.startsWith("/") || this.state !== "working" || this.stopping) return;
+        q.sending = true;
+        this.touch();
+        let outcome;
+        try {
+          outcome = (await link.request("_session/steering", { sessionId: this.sessionId, prompt: this.blocks(q, link), _meta: { steering: { idleBehavior: "promptRequired" } } }, 30_000)).outcome;
+        } catch (e) { if (e.code === -32601) link.noSteer = true; }
+        q.sending = false;
+        if (outcome !== "injected") return;
+        this.queue = this.queue.filter((x) => x !== q);
+        this.said(q, true);
+        if (only) return;
+      }
+    } finally { this.steering = false; this.touch(); this.next(); }
+  }
+
+  said({ text, attachments }, steered = false) { this.add({ kind: "user", ...(steered ? { steered } : {}), text, attachments: attachments.map((a) => ({ name: a.name, uri: a.uri })) }); }
+
+  blocks({ text, attachments }, link) {
+    const blocks = text ? [{ type: "text", text }] : [];
+    for (const a of attachments) {
+      if (a.image) { if (link.canImage) blocks.push({ type: "image", mimeType: a.mime ?? "image/png", data: a.image }); }
+      else if (link.canEmbed) blocks.push({ type: "resource", resource: { uri: a.uri, mimeType: "text/markdown", text: a.text } });
+      else blocks.push({ type: "text", text: `<context uri="${a.uri}">\n${a.text}\n</context>` });
+    }
+    return blocks;
+  }
 
   async next() {
     const at = this.queue.findIndex((q) => !q.held);
-    if (this.state !== "ready" || at < 0) return;
-    const [{ text, attachments }] = this.queue.splice(at, 1);
-    const blocks = text ? [{ type: "text", text }] : [];
-    for (const a of attachments) {
-      if (a.image) { if (this.link.canImage) blocks.push({ type: "image", mimeType: a.mime ?? "image/png", data: a.image }); }
-      else if (this.link.canEmbed) blocks.push({ type: "resource", resource: { uri: a.uri, mimeType: "text/markdown", text: a.text } });
-      else blocks.push({ type: "text", text: `<context uri="${a.uri}">\n${a.text}\n</context>` });
-    }
+    if (this.state !== "ready" || at < 0 || this.queue[at].sending) return;
+    const [q] = this.queue.splice(at, 1), { text, attachments } = q, blocks = this.blocks(q, this.link);
+    this.decorate?.(blocks); // a bot's first message says who it is
     this.state = "working";
     this.used = true;
     this.turnStarted = Date.now();
     if (!this.title) this.title = (text || attachments[0]?.name || "").split("\n")[0].slice(0, 80);
-    this.add({ kind: "user", text, attachments: attachments.map((a) => ({ name: a.name, uri: a.uri })) });
+    this.said(q);
     this.save();
     const link = this.link;
     try {

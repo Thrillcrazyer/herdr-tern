@@ -347,7 +347,7 @@
           "id": "tern-strip",
           "type": "block",
           "size": {
-            "px": 164
+            "px": 210
           },
           "content": {
             "mod": "tern",

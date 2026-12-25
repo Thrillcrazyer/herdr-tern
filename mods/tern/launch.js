@@ -4,6 +4,7 @@ import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { theme, run, openOverlay, closeOverlay, focused, settings, setShared, checking, nextCommand } from "herdr";
 import { AGENTS, MOD, PLACES, agentOf, api, baseName, elsewhere, folderHere, gather, openChat, otherMode, reap, openChats, openPage, placeNow, unstick } from "./api.js";
 import { helpers } from "./helpers.js";
+import { follow as followBots, stripBots, stripTab, stripTabs } from "./bots.js";
 import { button, glyph, iconButton, mark, needs, spinner, tint } from "./ui.js";
 
 export class LaunchView {
@@ -89,6 +90,7 @@ export class StripView {
   constructor(_p, cx) {
     this.width = 300;
     if (checking()) return;
+    cx.timer.every(1000, (cx) => followBots(cx));
     cx.timer.every(700, () => { unstick(); helpers(); reap(); });
     cx.spawn(async () => { for (;;) if (await nextCommand() === "mode") otherMode(); });
   }
@@ -106,7 +108,9 @@ export class StripView {
     return root
       .child(h_flex().gap(5).children(starters)
         .child(iconButton(t, "launcher", "plus", "채팅 / HTML · PDF 열기…", () => openOverlay({ mod: MOD, kind: "dialog", width: 460, height: 470, props: { cwd: folderHere() } }))))
-      .child(v_flex().id("tern-chats").flex_1().min_h(0).gap(1).overflow_y_scrollbar()
+      .child(stripTabs(t, chats.length))
+      .when(stripTab() === "bots", (e) => e.child(v_flex().id("tern-bots").flex_1().min_h(0).gap(1).overflow_y_scrollbar().children(stripBots(t))))
+      .when(stripTab() !== "bots", (e) => e.child(v_flex().id("tern-chats").flex_1().min_h(0).gap(1).overflow_y_scrollbar()
         .when(chats.length > 1 && apart > 0, (e) => e.child(h_flex().id("gather").h(26).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer().text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover))
         .tooltip("다른 탭의 채팅을 지금 탭으로 옮깁니다").on_click(() => gather()).child(glyph("columns", 13, t.muted)).child("한 화면에 모아 보기")))
         .children(chats.map((c) => {
@@ -118,6 +122,6 @@ export class StripView {
           .child(div().flex_none().max_w(90).truncate().text_size(11).text_color(t.dim).child(baseName(c.cwd)))
           .when(c.agents > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center().text_size(11).text_color(t.working).tooltip(`에이전트 ${c.agents}개 실행 중`).id(`agents-${c.key}`).child(glyph("agents", 11, t.working)).child(String(c.agents))))
           .child(c.state === "working" ? spinner(color, 11) : div().size(7).flex_none().rounded(4).bg(color));
-      })).when(!chats.length, (e) => e.child(div().px(8).py(4).text_size(11.5).text_color(t.dim).child("열린 채팅이 없습니다"))));
+      })).when(!chats.length, (e) => e.child(div().px(8).py(4).text_size(11.5).text_color(t.dim).child("열린 채팅이 없습니다")))));
   }
 }

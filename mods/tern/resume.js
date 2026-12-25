@@ -125,7 +125,7 @@ function line(view, t, s, id, { on = false, check = false, folder = false } = {}
 
 /** An empty chat asks once for the latest conversations of its folder. */
 export function recentOnce(view, cx) {
-  if (view.recent !== undefined || view.entries.size || view.head?.state !== "ready" || !view.head.canList) return;
+  if (view.recent !== undefined || view.entries.size || view.head?.bot || view.head?.state !== "ready" || !view.head.canList) return;
   view.recent = null;
   cx.spawn(async (cx) => {
     try { view.recent = (await api("sessions", { key: view.key })).sessions.filter((s) => s.id !== view.head?.sessionId).slice(0, 5); } catch { view.recent = []; }
