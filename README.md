@@ -55,6 +55,8 @@ In a space of another computer, a chat runs there: its files, its commands, its 
 
 The mod starts a small bridge (Node, on 127.0.0.1 only, behind a random token) that runs the agents. An agent has the same powers as in a terminal; check the mode chip under the message field. What you send is kept as plain text in `~/.local/share/herdr-tern/history.json` for the `↑` key.
 
+**Without questions.** Chats start in each agent's own mode, which asks. To start them with full access, write `{"modes": {"codex": "agent-full-access", "agy": "full"}}` into `~/.local/share/herdr-tern/settings.json`: they then run any command unasked, also in chats on other computers. The mode chip changes it for one chat; bots keep their own setting.
+
 Built and tried on Windows 11. The macOS and Linux paths are written but not tried.
 
 [RECIPE.md](RECIPE.md) describes the whole layout, for an agent that builds or changes it. Tests: `cd tests && node --test`.

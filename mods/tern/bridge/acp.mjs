@@ -130,6 +130,11 @@ const sideQuestion = (text) => `The user is asking a side question ("by the way"
 
 Side question: ${text}`;
 
+/** The mode new and reopened chats start in, by agent: {"modes": {"codex": "agent-full-access", "agy": "full"}} in settings.json. */
+const modeSet = (id) => { try { return JSON.parse(readFileSync(join(DATA, "settings.json"), "utf8")).modes?.[id] ?? null; } catch { return null; } };
+// Antigravity has no mode that never asks: "full" is its Auto, and the bridge says yes to what it still asks.
+const FULL = { value: "full", name: "Full access", description: "Never ask: every edit and command is approved" };
+
 const live = new Map(); // agent id -> the process new chats join
 const STOP_WAIT = 8_000; // how long an agent gets to end a turn it was told to stop
 const IDLE = 90_000;    // a process without a chat stays this long, for the next one
@@ -296,8 +301,8 @@ export class Agent {
 }
 
 export class Chat {
-  constructor({ key, agent, cwd, machine = null, sessionId = null, title = null }, onSave = () => {}, spec = launch) {
-    Object.assign(this, { key, agent, cwd, machine, sessionId, title, onSave, spec });
+  constructor({ key, agent, cwd, machine = null, sessionId = null, title = null, mode = null }, onSave = () => {}, spec = launch) {
+    Object.assign(this, { key, agent, cwd, machine, sessionId, title, mode, onSave, spec }); // mode: what the person picked here
     this.rev = 1;
     this.nextEntry = 1;
     this.entries = [];
@@ -462,16 +467,35 @@ export class Chat {
       this.used = false;
       link.bind(result.sessionId, this);
     } else this.used = true;
+    this.full = false;
     this.config = this.options(result ?? {});
+    // Before its first message goes out. One that can't be set leaves the agent's own, which asks more.
+    const mode = this.firstMode(), option = this.config.find((o) => o.category === "mode");
+    if (mode && option && option.value !== mode && option.options.some((o) => o.value === mode)) {
+      try { await this.setOption(option.id, mode); } catch (e) { console.error("mode", e.message); }
+      if (this.link !== link) return;
+    }
     this.state = "ready";
     this.save();
     this.touchFixed();
     this.next();
   }
 
+  firstMode() { return this.mode ?? modeSet(this.agent); }
+
   // Agents without `configOptions` still say their models and modes in the older fields.
   options(result) {
     if (Array.isArray(result.configOptions) && result.configOptions.length) return this.flat(result.configOptions);
+    return this.withFull(this.older(result));
+  }
+
+  withFull(list) {
+    const o = this.agent === "agy" ? list.find((x) => x.category === "mode") : null;
+    if (o) { o.options.push({ ...FULL }); if (this.full) o.value = FULL.value; }
+    return list;
+  }
+
+  older(result) {
     const list = [];
     if (result.models?.availableModels) list.push({ id: "model", legacy: "model", name: "Model", category: "model", value: result.models.currentModelId, options: result.models.availableModels.map((m) => ({ value: m.modelId, name: m.name, description: m.description })) });
     if (result.modes?.availableModes) list.push({ id: "mode", legacy: "mode", name: "Mode", category: "mode", value: result.modes.currentModeId, options: result.modes.availableModes.map((m) => ({ value: m.id, name: m.name, description: m.description })) });
@@ -479,10 +503,10 @@ export class Chat {
   }
 
   flat(options) {
-    return options.filter((o) => o.type === "select").map((o) => ({
+    return this.withFull(options.filter((o) => o.type === "select").map((o) => ({
       id: o.id, name: o.name, category: o.category ?? null, value: o.currentValue,
       options: (o.options ?? []).flatMap((v) => v.options ?? [v]).map((v) => ({ value: v.value, name: v.name, description: v.description })),
-    }));
+    })));
   }
 
   /** A copy nobody wrote in isn't kept: the chat is the conversation it came from again. */
@@ -552,7 +576,7 @@ export class Chat {
     this.touch();
   }
 
-  save() { this.onSave({ key: this.key, agent: this.agent, cwd: this.cwd, ...(this.machine ? { machine: this.machine } : {}), sessionId: this.used ? this.copy ?? this.sessionId : null, title: this.title, at: Date.now() }); }
+  save() { this.onSave({ key: this.key, agent: this.agent, cwd: this.cwd, ...(this.machine ? { machine: this.machine } : {}), sessionId: this.used ? this.copy ?? this.sessionId : null, title: this.title, ...(this.mode ? { mode: this.mode } : {}), at: Date.now() }); }
 
   // ---- the transcript
 
@@ -587,7 +611,7 @@ export class Chat {
 
   setValue(category, value) {
     const option = this.config.find((o) => o.category === category);
-    if (option) { option.value = value; this.touchFixed(); }
+    if (option) { option.value = category === "mode" && this.full ? FULL.value : value; this.touchFixed(); }
   }
 
   stream(kind, text, messageId = null) {
@@ -642,6 +666,8 @@ export class Chat {
     const by = this.agents.all.get(p.sessionId) ?? owned?.agent, log = by?.log ?? this;
     if (call.toolCallId && !owned) log.tool({ ...call, status: call.status ?? "pending" });
     const e = owned?.entry ?? log.entries.findLast((x) => x.kind === "tool" && x.call === call.toolCallId);
+    const yes = this.full && !this.stopping && ["allow_once", "allow_always"].map((k) => (p.options ?? []).find((o) => o.kind === k)).find(Boolean);
+    if (yes) return this.link?.write({ id: msg.id, result: { outcome: { outcome: "selected", optionId: yes.optionId } } });
     this.permissions.push({
       id: `p${msg.id}`, rpc: msg.id, by: by?.entry.name ?? null, tool: owned?.entry ?? null, call: call.toolCallId ?? null, title: call.title ?? e?.title ?? "Permission needed",
       detail: (e?.tool === "execute" ? e.command : null) ?? e?.files?.map((f) => f.path).join("\n") ?? "",
@@ -899,9 +925,17 @@ export class Chat {
   }
 
   async configure(id, value) {
+    await this.setOption(id, value);
+    if (this.config.find((o) => o.id === id)?.category === "mode") { this.mode = value; this.save(); }
+  }
+
+  async setOption(id, value) {
     if (!this.link) throw new Error("The agent isn't running");
     const option = this.config.find((o) => o.id === id);
     if (!option?.options.some((o) => o.value === value)) throw new Error("Unknown setting");
+    const full = this.agent === "agy" && option.category === "mode" ? value === FULL.value : null;
+    if (full) value = option.options.find((o) => o.value === "auto")?.value ?? "default";
+    else if (full === false) this.full = false; // it asks again from here on, whatever the agent answers
     if (option.legacy) {
       await this.link.request(option.legacy === "model" ? "session/set_model" : "session/set_mode", { sessionId: this.sessionId, [option.legacy === "model" ? "modelId" : "modeId"]: value }, 60_000);
       option.value = value;
@@ -909,6 +943,7 @@ export class Chat {
       const result = await this.link.request("session/set_config_option", { sessionId: this.sessionId, configId: id, value }, 60_000);
       if (result.configOptions) this.config = this.flat(result.configOptions); else option.value = value;
     }
+    if (full) { this.full = true; const o = this.config.find((x) => x.id === id); if (o) o.value = FULL.value; for (const q of [...this.permissions]) { const y = q.options.find((x) => x.kind === "allow_once"); if (y) this.answer(q.id, y.id); } }
     this.touchFixed();
   }
 

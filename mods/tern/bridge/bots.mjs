@@ -95,6 +95,9 @@ class BotChat extends Chat {
     return { ...super.head(all), title: rec?.label ?? this.title, bot: { id, name, emoji, color, home: rec?.home === true } };
   }
 
+  // Bots work unattended: how much one may do is set for each (keepMode), not by the setting for chats.
+  firstMode() { return null; }
+
   // Its first message waits until the bot's own model and effort are set.
   async session(sessionId) {
     this.holding = true;
@@ -104,7 +107,7 @@ class BotChat extends Chat {
       for (const [id, value] of [...Object.entries(this.bot.config ?? {}), ...(mode ? [[mode.id, mode.value]] : [])]) {
         const o = this.config.find((x) => x.id === id);
         if (this.state !== "ready" || !o || o.value === value || !o.options.some((v) => v.value === value)) continue;
-        await super.configure(id, value).catch(() => {});
+        await super.setOption(id, value).catch(() => {});
       }
     } finally { this.holding = false; }
     this.next();

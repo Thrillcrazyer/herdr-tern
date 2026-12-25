@@ -111,7 +111,7 @@ function serve() {
         if (!Object.hasOwn(AGENTS, id)) throw new Error(`Unknown agent: ${id}`);
         const on = old ? old.machine ?? null : typeof machine === "string" && machine ? machine : null;
         const folder = on ? old?.cwd ?? cwd ?? null : [old?.cwd, cwd].find((d) => d && isDir(d)) ?? homedir();
-        chat = new Chat({ key, agent: id, cwd: folder, machine: on, sessionId: old ? old.sessionId ?? null : session, title: old ? old.title ?? null : title }, remember);
+        chat = new Chat({ key, agent: id, cwd: folder, machine: on, sessionId: old ? old.sessionId ?? null : session, title: old ? old.title ?? null : title, mode: old?.mode ?? null }, remember);
         chats.set(key, chat);
         chat.start();
       }
