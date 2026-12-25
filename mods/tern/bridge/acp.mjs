@@ -59,7 +59,7 @@ export function available() {
 function cleanEnv(extra) {
   const env = { ...process.env, ...extra };
   for (const key of Object.keys(env)) {
-    if (/^(CLAUDECODE$|CLAUDE_CODE_(ENTRYPOINT|SESSION|CHILD|SSE)|HC_)/.test(key)) delete env[key];
+    if (/^(CLAUDECODE$|CLAUDE_CODE_(ENTRYPOINT|SESSION|CHILD|SSE)|HC_(?!SESSION$))/.test(key)) delete env[key];
   }
   return env;
 }
@@ -705,6 +705,7 @@ export class Chat {
       else if (this.link.canEmbed) blocks.push({ type: "resource", resource: { uri: a.uri, mimeType: "text/markdown", text: a.text } });
       else blocks.push({ type: "text", text: `<context uri="${a.uri}">\n${a.text}\n</context>` });
     }
+    this.decorate?.(blocks); // a bot's first message says who it is
     this.state = "working";
     this.used = true;
     this.turnStarted = Date.now();

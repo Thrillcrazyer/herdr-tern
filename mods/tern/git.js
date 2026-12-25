@@ -3,8 +3,8 @@
 // lanes have their own ten, as in Tern.
 import { div, PathBuilder, uniform_list } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, Input, InputState } from "gpui-base";
-import { theme, settings, exec, focused, panes, spaces, layout, checking, window as win } from "herdr";
-import { MOD, baseName, newKey, openChats, place } from "./api.js";
+import { theme, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
+import { MOD, baseName, newKey, openChats, ownPane, place } from "./api.js";
 import { button, glyph, iconButton, mono, spinner, tint } from "./ui.js";
 import * as g from "./gitdata.js";
 
@@ -56,6 +56,10 @@ export class GitView {
     if (checking()) return;
     cx.spawn((cx) => this.look(cx));
     cx.timer.every(500, (cx) => {
+      if (this.pin && !this.named) {
+        const pane = ownPane();
+        if (pane) { this.named = true; if (!panes().find((p) => p.pane === pane)?.name) run("pane.rename", { pane, name: `Git · ${baseName(this.pin.cwd)}` }); }
+      }
       if (this.busy || this.looking || !win()?.visible || !(this.pin || visible(this.at0))) return;
       const at = this.where(), moved = JSON.stringify(at) !== this.place;
       if (moved || Date.now() - (this.at ?? 0) > (win()?.active === false ? 30_000 : at?.on ? FAR : EVERY)) cx.spawn((cx) => this.look(cx));
@@ -239,7 +243,7 @@ export class GitView {
     if (this.diff && !wide) return root.child(this.diffView(t));
     const graph = this.diff ? this.diffView(t) : this.graphView(t, wide);
     if (wide) return root.child(h_flex().flex_1().min_h(0).items_stretch().child(v_flex().flex_1().min_w(0).child(graph)).when(open, (e) => e.child(this.inspector(t).w(Math.min(380, this.width * 0.42)).flex_none().border_l_1().border_color(t.border))));
-    return root.child(v_flex().flex_1().min_h(0).child(graph)).when(open, (e) => e.child(this.inspector(t).h(Math.round(this.height * 0.52)).flex_none().border_t_1().border_color(t.border)));
+    return root.child(v_flex().flex_1().min_h(0).child(graph)).when(open, (e) => e.child(this.inspector(t).h(Math.round(Math.max(this.height * 0.52, Math.min(300, this.height - 120)))).flex_none().border_t_1().border_color(t.border)));
   }
 
   top(t) {
@@ -307,7 +311,7 @@ export class GitView {
       const c = this.rows[i], row = this.graph[i], on = this.selected === c.sha, work = c.sha === g.WORK, chips = this.chips.get(c.sha) ?? [], color = lane(row.color);
       const shown = chips.slice(0, refs ? 2 : 1), more = chips.length - shown.length;
       const marks = [...shown.map((x, n) => this.chip(t, x, color, n).when(!refs, (e) => e.max_w(Math.max(70, room * 0.3))).when(refs > 0 && chips.length > 1, (e) => e.max_w(more ? 58 : 66))), ...(more > 0 ? [div().id(`more-${c.sha}`).flex_none().text_size(10.5).text_color(t.dim).tooltip(chips.map((x) => x.name).join("\n")).child(`+${more}`)] : [])];
-      return h_flex().id(`row-${c.sha}`).relative().w_full().h(ROW).items_center().cursor_pointer().on_click((_e, cx) => this.select(c.sha, cx))
+      return h_flex().id(`row-${c.sha}`).relative().w_full().h(ROW).items_center().cursor_pointer()
         .child(div().absolute().left(5).right(5).top(1).bottom(1).rounded(7).bg(on ? t.selected : "#00000000").hover((x) => x.bg(on ? t.selected : t.hover)))
         .when(refs > 0, (e) => e.child(h_flex().relative().w(refs).flex_none().h_full().pl(10).pr(4).gap(4).items_center().justify_end().overflow_hidden().children(marks)))
         .child(this.lanesCell(t, row, c))
@@ -324,12 +328,16 @@ export class GitView {
       .when(refs > 0, (e) => e.child(h_flex().h(28).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).border_b_1().border_color(t.border)
         .child(head(refs, "브랜치 / 태그").pl(14)).child(head(PAD * 2 + (this.lanes - 1) * STEP, "그래프").px(6).truncate()).child(div().flex_1().px(6).child("커밋"))
         .when(author, (x) => x.child(head(110, "작성자"))).child(head(70, "날짜").text_right().pr(12)).when(sha, (x) => x.child(head(78, "SHA")))))
-      .child(uniform_list("git-rows", n, (i) => this.rows[i]?.sha ?? "more", (r) => {
+      .child(div().flex_1().min_h(0).w_full().py(4).child(uniform_list("git-rows", n, (i) => this.rows[i]?.sha ?? "more", (r) => {
         const out = [];
         for (let i = r.start; i < Math.min(r.end, n); i++) out.push(i < this.rows.length ? line(i) : h_flex().id("git-more").h(ROW).w_full().items_center().justify_center().cursor_pointer().text_size(12).text_color(t.muted).hover((x) => x.text_color(t.foreground))
-          .on_click((_e, cx) => { this.count += PAGE * 2; cx.spawn((cx) => this.look(cx)); }).child("더 보기"));
+          .child("더 보기"));
         return out;
-      }).flex_1().min_h(0).py(4));
+      }).size_full().on_item_click((key, cx) => {
+        if (key !== "more") return this.select(key, cx);
+        this.count += PAGE * 2;
+        cx.spawn((cx) => this.look(cx));
+      })));
   }
 
   // ---- the inspector
@@ -359,7 +367,7 @@ export class GitView {
   fileRow(t, f, side, action = null) {
     const color = { A: t.ansi2, U: t.ansi2, D: t.ansi1, "!": t.ansi1 }[f.mark] ?? t.ansi3, cut = f.path.lastIndexOf("/"), n = side === "commit" ? f : this.counts?.[side].get(f.path);
     const on = this.diff?.file.path === f.path && this.diff?.side === side;
-    return h_flex().id(`f-${side}-${f.path}`).group("file").h(26).flex_none().px(6).gap(7).items_center().rounded(7).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.show(f, side, cx))
+    return h_flex().id(`f-${side}-${f.path}`).h(26).flex_none().px(6).gap(7).items_center().rounded(7).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.show(f, side, cx))
       .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(4).bg(tint(color, "28")).text_color(color).text_size(9.5).font_bold().child(f.mark))
       .child(h_flex().flex_1().min_w(0).id(`p-${side}-${f.path}`).tooltip(f.path).child(div().flex_none().max_w("75%").truncate().child(f.path.slice(cut + 1))).child(div().flex_1().min_w(0).pl(7).truncate().text_size(11.5).text_color(t.dim).child(cut > 0 ? f.path.slice(0, cut) : "")))
       .when(Boolean(n?.added), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${n.added}`))).when(Boolean(n?.removed), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${n.removed}`)))

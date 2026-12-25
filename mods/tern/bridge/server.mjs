@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { Agent, Chat, AGENTS, DATA, available } from "./acp.mjs";
 import { address, openPage, shotsIn, sweep } from "./page.mjs";
 import { isPdf, openPdf, paint } from "./pdf.mjs";
+import { Bots } from "./bots.mjs";
 import { stats, processes } from "./stats.mjs";
 import { install, needed } from "./setup.mjs";
 import { math } from "./math.mjs";
@@ -71,7 +72,7 @@ const print = ({ port, token, old }) => console.log(JSON.stringify({ port, token
 function serve() {
   const token = randomBytes(32).toString("hex"), expected = Buffer.from(token);
   const chats = new Map(), saved = json(CHATS) ?? {};
-  const watching = new Set();
+  const watching = new Set(), bots = new Bots(chats);
   let asked = Date.now(), swept = false, answered = 0;
 
   const remember = (entry) => {
@@ -91,6 +92,8 @@ function serve() {
     math,
     open({ key, agent, cwd }) {
       if (typeof key !== "string" || !key || key.length > 100) throw new Error("A chat needs a key");
+      if (bots.has(key)) return bots.open(key).since(0, null);
+      if (key.startsWith("bot-")) throw Object.assign(new Error("지워진 봇 대화입니다"), { status: 410 });
       let chat = chats.get(key);
       if (!chat || chat.state === "closed") {
         const old = Object.hasOwn(saved, key) ? saved[key] : null;
@@ -159,6 +162,7 @@ function serve() {
       const url = address(target, cwd);
       return isPdf(url) ? openPdf(url) : openPage(url, { dark, home });
     },
+    ...bots.ops,
     stop: () => { setTimeout(quit, 50); },
   };
 
@@ -192,8 +196,9 @@ function serve() {
   setInterval(() => {
     const now = Date.now();
     for (const [key, c] of chats) if (!c.waiters.size && c.state !== "working" && c.state !== "starting" && now - c.seen > UNSEEN) { c.close(); chats.delete(key); }
-    if (!chats.size && now - asked > QUIET) quit();
+    if (!chats.size && !bots.waiting() && now - asked > QUIET) quit();
   }, 60_000);
+  setInterval(() => bots.tick(), 15_000);
 }
 
 const command = process.argv[2];

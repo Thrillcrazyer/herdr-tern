@@ -4,6 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { theme, settings, window as win, focused, panes, notify, run, exec, setShared, checking, home } from "herdr";
 import { AGENTS, agentOf, announce, api, arrived, baseName, drafts, elsewhere, gather, join, leave, next, openChat, openPage, newKey, ownPane, rooms } from "./api.js";
+import { botFace, openBot } from "./bots.js";
 import { button, chip, compact, duration, glyph, iconButton, mark, mono, needs, spinner, tint } from "./ui.js";
 import { body, prepare } from "./math.js";
 import { BTW_COMMAND, askAside, asideCard, btwColor, btwOf, dismissAside } from "./btw.js";
@@ -154,7 +155,7 @@ export class ChatView {
   present() {
     if (!this.pane || !this.head) return;
     const state = this.head.permissions.length ? "blocked" : this.head.state;
-    announce("tern.chats", this.key, { key: this.key, pane: this.pane, agent: this.agent.id, title: this.head.title, cwd: this.cwd, state, opened: this.opened, quota: this.head.quota?.slice(0, 4) ?? null });
+    announce("tern.chats", this.key, { key: this.key, lasting: Boolean(this.head.bot), pane: this.pane, agent: this.agent.id, title: this.head.title, cwd: this.cwd, state, opened: this.opened, quota: this.head.quota?.slice(0, 4) ?? null });
   }
 
   ask(cx, op, body = {}) {
@@ -296,6 +297,7 @@ export class ChatView {
   top(t, h) {
     const busy = h?.state === "working" || h?.state === "starting";
     return h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b_1().border_color(t.border)
+      .when(Boolean(h?.bot), (e) => e.child(div().id("bot-page").cursor_pointer().tooltip(`${h.bot?.name} 봇 화면`).on_click(() => openBot(h.bot.id, "right")).child(botFace(t, h.bot, 22))))
       .child(mark(t, this.agent, 15))
       .when(this.width >= 340, (e) => e.child(div().id("mode").flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "22")).text_color(t.accent).text_size(9.5).font_bold().tooltip("채팅 모드 · Ctrl+Shift+M 으로 터미널과 전환").child("CHAT")))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(h?.title ?? baseName(this.cwd)))
