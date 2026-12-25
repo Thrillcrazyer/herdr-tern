@@ -6,8 +6,12 @@
       "kind": "choice",
       "label": "Agent chats open",
       "description": "Where the sidebar buttons open Claude, Codex and AGY.",
-      "default": "tab",
+      "default": "grid",
       "choices": [
+        {
+          "value": "grid",
+          "label": "One screen"
+        },
         {
           "value": "tab",
           "label": "New tab"
@@ -21,6 +25,48 @@
           "label": "Below"
         }
       ]
+    },
+    "helper_panes": {
+      "kind": "switch",
+      "label": "Helper panes",
+      "description": "Give the agents that an agent starts with hc run a pane beside it.",
+      "default": true
+    },
+    "todo": {
+      "kind": "switch",
+      "label": "To-do list",
+      "default": true,
+      "set": {
+        "off": {
+          "tern-todo": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "machine_meters": {
+      "kind": "switch",
+      "label": "Resources per computer",
+      "default": true,
+      "set": {
+        "off": {
+          "tern-machines": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "files_git": {
+      "kind": "switch",
+      "label": "Git under Files",
+      "default": true,
+      "set": {
+        "off": {
+          "files-git": {
+            "hidden": true
+          }
+        }
+      }
     },
     "widgets": {
       "kind": "switch",
@@ -311,6 +357,32 @@
           }
         },
         {
+          "id": "tern-todo",
+          "type": "block",
+          "size": {
+            "px": 99
+          },
+          "content": {
+            "mod": "tern",
+            "props": {
+              "view": "todo"
+            }
+          }
+        },
+        {
+          "id": "tern-machines",
+          "type": "block",
+          "size": {
+            "px": 58
+          },
+          "content": {
+            "mod": "tern",
+            "props": {
+              "view": "machines"
+            }
+          }
+        },
+        {
           "id": "sidebar-lists",
           "type": "column",
           "divider": {
@@ -456,21 +528,52 @@
                       "children": [
                         {
                           "id": "files",
-                          "type": "block",
-                          "content": {
-                            "mod": "files",
-                            "props": {
-                              "bare": true
+                          "type": "column",
+                          "divider": {
+                            "width": 1,
+                            "color": "border",
+                            "hover": "accent",
+                            "active": "accent"
+                          },
+                          "children": [
+                            {
+                              "id": "files-tree",
+                              "type": "block",
+                              "size": {
+                                "weight": 1
+                              },
+                              "min": 120,
+                              "content": {
+                                "mod": "files",
+                                "props": {
+                                  "bare": true
+                                }
+                              }
+                            },
+                            {
+                              "id": "files-git",
+                              "type": "block",
+                              "size": {
+                                "weight": 1.2
+                              },
+                              "min": 120,
+                              "content": {
+                                "mod": "tern",
+                                "props": {
+                                  "view": "git",
+                                  "at": "files"
+                                }
+                              }
                             }
-                          }
+                          ]
                         },
                         {
                           "id": "changes",
                           "type": "block",
                           "content": {
-                            "mod": "changes",
+                            "mod": "tern",
                             "props": {
-                              "bare": true
+                              "view": "git"
                             }
                           }
                         }

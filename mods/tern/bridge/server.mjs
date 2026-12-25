@@ -10,11 +10,12 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, openSy
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Chat, AGENTS, DATA, available } from "./acp.mjs";
+import { Agent, Chat, AGENTS, DATA, available } from "./acp.mjs";
 import { address, openPage, shotsIn, sweep } from "./page.mjs";
 import { isPdf, openPdf, paint } from "./pdf.mjs";
 import { stats, processes } from "./stats.mjs";
 import { install, needed } from "./setup.mjs";
+import { math } from "./math.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // A bridge from other source than this one is replaced: an updated mod gets its own.
@@ -34,7 +35,7 @@ async function call(state, op, body = {}, ms = 3000) {
 async function alive() {
   const state = json(STATE);
   if (!state?.port) return null;
-  try { const r = await call(state, "hello"); return r.ok ? { ...state, version: r.version } : null; } catch { return null; }
+  try { const r = await call(state, "hello"); return r.ok ? { ...state, version: r.version, busy: r.busy ?? 0 } : null; } catch { return null; }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,6 +46,8 @@ async function ensure() {
   for (let i = 0; i < 100; i++) {
     const state = await alive();
     if (state?.version === VERSION) return print(state);
+    // An updated mod waits for the turns under way: the old bridge serves until they end (api.js asks again).
+    if (state?.busy) return print({ ...state, old: true });
     if (state) await call(state, "stop").catch(() => {});
     let mine = false;
     try { writeFileSync(lock, String(process.pid), { flag: "wx" }); mine = true; } catch {
@@ -63,13 +66,13 @@ async function ensure() {
   throw new Error("The bridge is busy starting");
 }
 
-const print = ({ port, token }) => console.log(JSON.stringify({ port, token }));
+const print = ({ port, token, old }) => console.log(JSON.stringify({ port, token, old }));
 
 function serve() {
   const token = randomBytes(32).toString("hex"), expected = Buffer.from(token);
   const chats = new Map(), saved = json(CHATS) ?? {};
   const watching = new Set();
-  let asked = Date.now(), swept = false;
+  let asked = Date.now(), swept = false, answered = 0;
 
   const remember = (entry) => {
     saved[entry.key] = entry;
@@ -81,10 +84,11 @@ function serve() {
   const isDir = (path) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 
   const ops = {
-    hello: () => ({ version: VERSION, agents: available(), needed: needed() }),
+    hello: () => ({ version: VERSION, busy: [...chats.values()].filter((c) => c.state === "working").length, agents: available(), needed: needed() }),
     install: ({ part }) => install(part).then(() => {}),
     stats, processes,
     paint,
+    math,
     open({ key, agent, cwd }) {
       if (typeof key !== "string" || !key || key.length > 100) throw new Error("A chat needs a key");
       let chat = chats.get(key);
@@ -114,10 +118,15 @@ function serve() {
         return out;
       };
       const now = news();
-      if (Object.keys(now).length) return { chats: now };
+      // Several chats streaming at once would each end the wait: all of them together, every 70 ms.
+      if (Object.keys(now).length) {
+        const early = 70 - (Date.now() - answered);
+        if (early <= 0) { answered = Date.now(); return { chats: now }; }
+        return new Promise((ok) => setTimeout(() => { answered = Date.now(); ok({ chats: news() }); }, early));
+      }
       return new Promise((resolve) => {
         const seen = asked.map(([key]) => chats.get(key));
-        const done = () => { clearTimeout(timer); watching.delete(done); for (const c of seen) c.waiters.delete(done); resolve({ chats: news() }); };
+        const done = () => { clearTimeout(timer); watching.delete(done); for (const c of seen) c.waiters.delete(done); answered = Date.now(); resolve({ chats: news() }); };
         const timer = setTimeout(done, Math.min(25_000, wait));
         watching.add(done);
         for (const c of seen) c.waiters.add(done);
@@ -127,6 +136,7 @@ function serve() {
     prompt: ({ key, text }) => { get(key).prompt(text); },
     btw: ({ key, text }) => ({ id: get(key).btw(text) }),
     dismiss: ({ key, id }) => { get(key).dismiss(id); },
+    release: ({ key, drop }) => { get(key).release(drop === true); },
     attach({ key, name, uri, text }) {
       if (typeof uri !== "string" || typeof text !== "string") throw new Error("Nothing to attach");
       get(key).attach({ name: String(name || uri).slice(0, 200), uri, text: text.slice(0, 80_000) });
@@ -137,8 +147,12 @@ function serve() {
     answer: ({ key, id, option }) => { get(key).answer(id, option ?? null); },
     config: ({ key, id, value }) => get(key).configure(id, value).then(() => {}),
     sessions: ({ key, cursor }) => get(key).sessions(cursor),
-    switch: ({ key, session }) => { const c = get(key); return c.switchTo(session ?? null).then(() => {}); },
-    restart: ({ key }) => { const c = get(key); c.stop(); c.start(); },
+    switch({ key, session }) {
+      const c = get(key), other = session && [...chats.values()].find((o) => o !== c && o.agent === c.agent && o.sessionId === session && o.state !== "closed");
+      if (other) throw Object.assign(new Error("이 대화는 다른 채팅 패널에 이미 열려 있습니다"), { status: 409 });
+      return c.switchTo(session ?? null).then(() => {});
+    },
+    restart: ({ key }) => { get(key).restart(); },
     close: ({ key }) => { const c = chats.get(key); c?.close(); chats.delete(key); },
     page({ target, cwd, dark, home }) {
       if (!swept) { swept = true; sweep(shotsIn(home)).catch(() => {}); }
@@ -150,6 +164,7 @@ function serve() {
 
   const quit = () => {
     for (const c of chats.values()) c.close();
+    Agent.stopAll();
     if (json(STATE)?.token === token) rmSync(STATE, { force: true });
     setTimeout(() => process.exit(0), 400);
   };

@@ -1,5 +1,5 @@
 // The mod's side of the bridge (bridge/server.mjs): finds or starts it, then asks over 127.0.0.1.
-import { exec, appHome, shared, setShared, panes, focused, spaces, home, run } from "herdr";
+import { exec, appHome, shared, setShared, panes, focused, spaces, home, run, layoutOptions, machines } from "herdr";
 
 export const MOD = "tern";
 export const AGENTS = [
@@ -10,24 +10,22 @@ export const AGENTS = [
 export const agentOf = (id) => AGENTS.find((a) => a.id === id) ?? { id, name: id, short: id, icon: null, tint: null };
 
 let bridge = null; // {port, token}, shared by every copy of the mod
-let starting = null;
+let checked = 0;
 
-function connect() {
-  starting ??= (async () => {
-    try {
-      const r = await exec("node", [`${appHome()}/mods/${MOD}/bridge/server.mjs`, "ensure"], { timeout: 30000 });
-      if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "브리지를 시작하지 못했습니다");
-      bridge = JSON.parse(r.stdout.trim().split("\n").pop());
-      return bridge;
-    } finally { starting = null; }
-  })();
-  return starting;
+// Not shared between copies: a program started by a copy that closes never answers, and everyone who
+// waited for it would wait forever. `ensure` itself lets only one bridge start.
+async function connect() {
+  const r = await exec("node", [`${appHome()}/mods/${MOD}/bridge/server.mjs`, "ensure"], { timeout: 30000 });
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "브리지를 시작하지 못했습니다");
+  checked = Date.now();
+  return bridge = JSON.parse(r.stdout.trim().split("\n").pop());
 }
 
 /** Asks the bridge. An error the bridge answers with is thrown as is; a lost bridge is started again, once. */
 export async function api(op, body = {}) {
   for (let attempt = 0; ; attempt++) {
-    const b = bridge ?? await connect();
+    // An older bridge is finishing its turns: look now and then whether it can be replaced.
+    const b = bridge && !(bridge.old && Date.now() - checked > 20_000) ? bridge : await connect();
     let r;
     try {
       r = await fetch(`http://127.0.0.1:${b.port}/${op}`, { method: "POST", headers: { "content-type": "application/json", "x-tern-token": b.token }, body: JSON.stringify(body) });
@@ -120,6 +118,11 @@ export function announce(name, key, value) {
 export function ownPane(clicked = false) {
   const all = panes(), saved = localStorage.getItem("pane");
   if (saved && all.some((p) => p.pane === saved)) return saved;
+  // One that was just asked for is the pane that wasn't there before.
+  const key = localStorage.getItem("key");
+  const made = making && key === making.key ? all.find((p) => p.mod === MOD && !making.before.has(p.pane))?.pane : null;
+  if (made) { localStorage.setItem("pane", made); return made; }
+  if (making && !clicked) return null;
   const pane = focused()?.pane;
   if (!pane || all.find((p) => p.pane === pane)?.mod !== MOD) return null;
   const taken = [...Object.values(entries("tern.chats")), ...Object.values(entries("tern.pages"))].some((o) => o.pane === pane);
@@ -128,14 +131,101 @@ export function ownPane(clicked = false) {
   return pane;
 }
 
-/** Opens a mod pane: a tab of its own, or beside the focused pane. */
-export function place(where, props, name) {
-  if (where === "right" || where === "down") run("pane.split", { direction: where, mod: MOD, props });
-  else run("tab.new", { name, mod: MOD, props });
+// ---- where a new pane goes
+
+export const PLACES = [["grid", "한 화면"], ["tab", "새 탭"], ["right", "오른쪽"], ["down", "아래"]];
+/** Where the sidebar opens a chat: the layout's option, else what the launcher was last set to. */
+export const placeNow = () => { const v = layoutOptions()?.chat_place ?? shared("tern.place"); return PLACES.some(([id]) => id === v) ? v : "grid"; };
+
+/** Each chat pane's size on screen: it says so itself, as `panes()` has no sizes. */
+export const rooms = new Map(); // pane -> {w, h}
+export const drafts = new Map(); // key -> text not sent yet, when a chat moves to another pane
+/** From a terminal to a chat of the same tab and back: there, or beside it when the tab has none. */
+export function otherMode() {
+  const f = focused(), here = panes().filter((p) => p.tab === f?.tab), chats = openChats(), isChat = (p) => chats.some((c) => c.pane === p.pane);
+  const now = here.find((p) => p.pane === f?.pane);
+  if (!now) return;
+  const other = here.find((p) => (isChat(now) ? p.terminal : isChat(p)));
+  if (other) return run("pane.focus", { pane: other.pane });
+  if (isChat(now)) return run("terminal.open", { place: "right", folder: chats.find((c) => c.pane === now.pane).cwd });
+  const app = /codex/i.test(now.app ?? now.program?.key ?? "") ? "codex" : /antigravity|agy/i.test(now.app ?? now.program?.key ?? "") ? "agy" : "claude";
+  openChat(app, "right", folderHere());
 }
 
-export function openChat(agent, where = "tab", cwd = folderHere()) {
+const LEAST = { w: 240, h: 240 };
+
+/** The chat pane to split in a tab, so that all stay about as large, and which way. */
+function roomiest(tab) {
+  const all = panes().filter((p) => p.tab === tab && rooms.has(p.pane)).map((p) => ({ pane: p.pane, ...rooms.get(p.pane) })).sort((a, b) => b.w * b.h - a.w * a.h);
+  for (const r of all) {
+    const wide = r.w > r.h * 1.15, right = r.w / 2 >= LEAST.w, down = r.h / 2 >= LEAST.h;
+    if (right || down) return { pane: r.pane, direction: (wide && right) || !down ? "right" : "down" };
+  }
+  return null;
+}
+
+// Panes are made one by one: a command runs after this script's turn, so where the next one goes is
+// only known when the last one is on screen (`arrived`).
+const jobs = [];
+let making = null; // {key, at, before}
+
+export function place(where, props, name) {
+  jobs.push({ where, props, name });
+  if (!making || Date.now() - making.at > 3000) more();
+}
+
+/** Opens the next waiting pane. */
+export function more() {
+  making = null;
+  const job = jobs.shift();
+  if (!job) return;
+  making = { key: job.props.key, at: Date.now(), before: new Set(panes().map((p) => p.pane)) };
+  const { where, props, name } = job, tab = focused()?.tab;
+  if (where === "right" || where === "down") return run("pane.split", { direction: where, mod: MOD, props });
+  const spot = where === "grid" && tab ? roomiest(tab) : null;
+  if (!spot) return run("tab.new", { name, mod: MOD, props });
+  const r = rooms.get(spot.pane);
+  rooms.set(spot.pane, spot.direction === "right" ? { ...r, w: r.w / 2 } : { ...r, h: r.h / 2 });
+  run("pane.split", { pane: spot.pane, direction: spot.direction, mod: MOD, props });
+}
+
+/** Nothing arrived (the command failed, or the window was busy): go on without it. */
+export function unstick() { if (making && Date.now() - making.at > 3000) more(); }
+export function arrived(key) { if (making?.key === key) more(); }
+
+export function openChat(agent, where = placeNow(), cwd = folderHere()) {
   place(where, { view: "chat", agent, cwd, key: newKey() }, agentOf(agent).short);
+}
+
+// Closing a chat's panel ends the chat, as closing a terminal pane ends its terminal. The window looks for
+// that, so quitting or reloading Herdr, where nobody is left to look, leaves the chats running.
+const shown = new Map(); // key -> {pane, away: since when its pane is gone}
+export function reap() {
+  if (machines().find((m) => m.name == null)?.layout !== "ready" || !spaces().length) return;
+  const at = new Set(panes().map((p) => p.pane)), known = Object.values(entries("tern.chats"));
+  for (const c of known) if (at.has(c.pane)) shown.set(c.key, { pane: c.pane, lasting: c.lasting === true });
+  for (const [key, s] of shown) {
+    if (at.has(s.pane) || making || jobs.length) { s.away = null; continue; }
+    s.away ??= Date.now();
+    if (Date.now() - s.away < 3000) continue;
+    shown.delete(key);
+    announce("tern.chats", key, null);
+    if (!s.lasting) api("close", { key }).catch(() => {});
+  }
+}
+
+/** The open chats of this space that stand in other tabs. */
+export function elsewhere() {
+  const here = focused()?.tab, space = spaces().find((s) => s.active), at = new Map(panes().map((p) => [p.pane, p.tab]));
+  return openChats().filter((c) => at.get(c.pane) !== here && space?.tabs.some((x) => x.id === at.get(c.pane)));
+}
+
+/** Brings them into the shown tab. The bridge keeps each conversation, so only the pane is another. */
+export function gather() {
+  for (const c of elsewhere()) {
+    run("pane.close", { pane: c.pane });
+    place("grid", { view: "chat", agent: c.agent, cwd: c.cwd, key: c.key }, agentOf(c.agent).short);
+  }
 }
 
 /** Shows a page: in the page pane `from` opened before if it's still there, else in a new one. */

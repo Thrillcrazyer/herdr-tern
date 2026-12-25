@@ -1,4 +1,5 @@
-// One agent speaking the Agent Client Protocol on stdio, and the chat it holds.
+// Agents speaking the Agent Client Protocol on stdio, and the chats they hold. The chats of one agent
+// share one process (a session each): the second chat opens in a tenth of the time, in a third of the memory.
 // The same launch table as Tern's (lib/acp/src/catalog.rs): `agy acp` is native, Claude Code and
 // Codex go through the official ACP adapters installed in ~/.local/share/herdr-tern/agents.
 import { spawn, execFile } from "node:child_process";
@@ -122,6 +123,162 @@ const sideQuestion = (text) => `The user is asking a side question ("by the way"
 
 Side question: ${text}`;
 
+const live = new Map(); // agent id -> the process new chats join
+const STOP_WAIT = 8_000; // how long an agent gets to end a turn it was told to stop
+const IDLE = 90_000;    // a process without a chat stays this long, for the next one
+
+/** One agent process and the sessions in it. */
+export class Agent {
+  static of(id, spec = launch) {
+    const now = live.get(id);
+    if (now && !now.dead && now.spec === spec) return now;
+    const a = new Agent(id, spec);
+    live.set(id, a);
+    return a;
+  }
+
+  static stopAll() { for (const a of [...live.values()]) a.stop(); }
+
+  constructor(id, spec) {
+    Object.assign(this, { id, spec, name: AGENTS[id]?.name ?? id });
+    this.pending = new Map(); // JSON-RPC requests we sent
+    this.chats = new Set();
+    this.sessions = new Map(); // session id -> chat
+    this.early = new Map();    // what a session said before its `session/new` was answered
+    this.rpcId = 0;
+    this.quota = this.account = null;
+  }
+
+  /** New chats get another process; this one ends with its last chat. */
+  retire() { if (live.get(this.id) === this) live.delete(this.id); this.retired = true; if (!this.chats.size) this.stop(); }
+
+  ready() { return this.started ??= this.start(); }
+
+  async start() {
+    const { command, args, env } = this.spec(this.id);
+    // Every session says its own folder; the process itself stands in the person's home.
+    const proc = this.proc = spawn(command, args, { cwd: homedir(), env: cleanEnv(env), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    let stderr = "";
+    proc.stderr.on("data", (d) => { stderr = (stderr + d).slice(-2000); });
+    proc.stdin.on("error", () => {});
+    proc.on("error", (e) => this.gone(e.message));
+    proc.on("exit", (code) => this.gone(`${this.name} stopped (exit ${code}).${stderr ? "\n" + stderr.trim().split("\n").slice(-4).join("\n") : ""}`));
+    createInterface({ input: proc.stdout }).on("line", (line) => {
+      let msg;
+      try { msg = JSON.parse(line); } catch { return; }
+      try { this.receive(msg); } catch (e) { console.error("receive", e); }
+    });
+    const init = await this.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: "herdr-tern", title: "Herdr", version: "0.2.0" },
+    }, 60_000).catch((e) => { this.stop(); throw e; });
+    const caps = init.agentCapabilities ?? {};
+    this.canLoad = caps.loadSession === true;
+    this.canList = caps.sessionCapabilities?.list != null;
+    this.canClose = caps.sessionCapabilities?.close != null;
+    this.canFork = caps.sessionCapabilities?.fork != null;
+    this.canDelete = caps.sessionCapabilities?.delete != null;
+    this.canEmbed = caps.promptCapabilities?.embeddedContext === true;
+    this.canImage = caps.promptCapabilities?.image === true;
+  }
+
+  join(chat) { clearTimeout(this.idle); this.chats.add(chat); }
+
+  bind(sessionId, chat) {
+    this.sessions.set(sessionId, chat);
+    const early = this.early.get(sessionId) ?? [];
+    this.early.delete(sessionId);
+    for (const u of early) chat.update(u);
+  }
+
+  /** Ends a session here (its conversation stays on disk), as Claude Code keeps a process for each. */
+  release(sessionId, chat) {
+    if (!sessionId || this.sessions.get(sessionId) !== chat) return;
+    this.sessions.delete(sessionId);
+    if (this.dead) return;
+    if (chat.state === "working") this.write({ method: "session/cancel", params: { sessionId } });
+    if (this.canClose) this.request("session/close", { sessionId }, 30_000).catch(() => {});
+  }
+
+  leave(chat) {
+    this.release(chat.sessionId, chat);
+    this.chats.delete(chat);
+    if (this.chats.size || this.dead) return;
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => { if (!this.chats.size) this.stop(); }, this.retired ? 1500 : IDLE);
+  }
+
+  gone(message) {
+    if (this.dead) return;
+    this.dead = true;
+    clearTimeout(this.idle);
+    if (live.get(this.id) === this) live.delete(this.id);
+    for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(new Error(message)); }
+    this.pending.clear();
+    for (const c of [...this.chats]) c.lost(this, message);
+    this.chats.clear();
+    this.sessions.clear();
+  }
+
+  /** Ends the process and what it started (on Windows a kill leaves the children). */
+  stop() {
+    const proc = this.proc;
+    this.gone("Stopped");
+    if (!proc?.pid || proc.exitCode != null) return;
+    if (isWin) execFile("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { windowsHide: true }, () => {});
+    else proc.kill();
+  }
+
+  // ---- JSON-RPC
+
+  write(msg) { if (!this.dead) this.proc?.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n"); }
+
+  request(method, params, timeout = 0) {
+    if (this.dead || !this.proc) return Promise.reject(new Error("The agent isn't running"));
+    const id = ++this.rpcId;
+    return new Promise((resolve, reject) => {
+      const timer = timeout ? setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} timed out`)); }, timeout) : null;
+      this.pending.set(id, { resolve, reject, timer });
+      this.write({ id, method, params });
+    });
+  }
+
+  receive(msg) {
+    if (msg.method == null) {
+      const waiting = this.pending.get(msg.id);
+      if (!waiting) return;
+      this.pending.delete(msg.id);
+      clearTimeout(waiting.timer);
+      if (msg.error) waiting.reject(Object.assign(new Error(msg.error.data?.message ?? msg.error.data?.details ?? msg.error.message ?? "Failed"), { code: msg.error.code }));
+      else waiting.resolve(msg.result ?? {});
+      return;
+    }
+    const method = msg.method.replace(/^_/, ""), sessionId = msg.params?.sessionId, chat = this.sessions.get(sessionId);
+    if (method === "session/update") {
+      if (chat) return chat.update(msg.params.update ?? {});
+      // Not ours yet (a new session's commands come before its answer), or a late word of one left behind.
+      if (sessionId && this.early.size < 20) this.early.set(sessionId, [...(this.early.get(sessionId) ?? []), msg.params.update ?? {}].slice(-50));
+      return;
+    }
+    if (method === "session/request_permission") return chat ? chat.ask(msg) : this.write({ id: msg.id, result: { outcome: { outcome: "cancelled" } } });
+    if (method === "quota/status_update") {
+      const meters = (msg.params?.pools ?? []).flatMap((p) => p.meters ?? []).filter((m) => typeof m.usedPercent === "number")
+        .map((m) => ({ label: m.label, used: m.usedPercent, resetsAt: m.resetsAt ?? null }));
+      if (!meters.length || JSON.stringify(meters) === JSON.stringify(this.quota)) return;
+      this.quota = meters;
+      for (const c of this.chats) { c.quota = meters; c.touch(); }
+      return;
+    }
+    if (method === "auth/status_update") {
+      this.account = msg.params?.accounts?.find((a) => a.active)?.label ?? null;
+      for (const c of this.chats) { c.account = this.account; c.touch(); }
+      return;
+    }
+    if (msg.id != null) this.write({ id: msg.id, error: { code: -32601, message: `Not supported: ${msg.method}` } });
+  }
+}
+
 export class Chat {
   constructor({ key, agent, cwd, sessionId = null, title = null }, onSave = () => {}, spec = launch) {
     Object.assign(this, { key, agent, cwd, sessionId, title, onSave, spec });
@@ -131,7 +288,9 @@ export class Chat {
     this.waiters = new Set();
     this.queue = [];
     this.attachments = []; // what goes with the next prompt
-    this.pending = new Map(); // JSON-RPC requests we sent
+    this.sizes = new WeakMap(); // how long a growing text was at each revision: the panel gets only the rest
+    this.fixedRev = 1;          // when the settings and commands last changed
+    this.link = null;           // the agent process this chat is in
     this.permissions = [];
     this.asides = []; // side questions, newest last
     this.asideRev = 0;
@@ -145,7 +304,6 @@ export class Chat {
     this.error = null;
     this.login = null;
     this.turnStarted = null;
-    this.rpcId = 0;
     this.loading = false;
     this.seen = Date.now();
     this.epoch = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -153,14 +311,15 @@ export class Chat {
 
   // ---- what the panel reads
 
-  head() {
+  head(all = true) {
     return {
       key: this.key, agent: this.agent, name: AGENTS[this.agent]?.name ?? this.agent, cwd: this.cwd,
       sessionId: this.sessionId, title: this.title, state: this.state, error: this.error, login: this.login,
-      config: this.config, commands: this.commands, usage: this.usage, quota: this.quota, account: this.account,
+      usage: this.usage, quota: this.quota, account: this.account,
       permissions: this.permissions.map(({ id, title, detail, options }) => ({ id, title, detail, options })),
       queue: this.queue.map((q) => q.text), attachments: this.attachments.map((a) => ({ name: a.name, uri: a.uri })), turnStarted: this.turnStarted, loading: this.loading,
-      canList: this.canList === true, canBtw: this.canFork === true,
+      canList: this.link?.canList === true, canBtw: this.link?.canFork === true, stopping: this.stopping ?? null, held: this.queue.filter((q) => q.held).length,
+      ...(all ? { config: this.config, commands: this.commands } : {}),
     };
   }
 
@@ -168,8 +327,8 @@ export class Chat {
   since(rev, epoch) {
     const full = epoch !== this.epoch || rev < (this.cleared ?? 0);
     return {
-      epoch: this.epoch, rev: this.rev, full, head: this.head(), now: Date.now(),
-      entries: full ? this.entries : this.entries.filter((e) => e.rev > rev),
+      epoch: this.epoch, rev: this.rev, full, head: this.head(full || this.fixedRev > rev), now: Date.now(),
+      entries: full ? this.entries : this.entries.filter((e) => e.rev > rev).map((e) => this.rest(e, rev)),
       asides: full || this.asideRev > rev ? this.asides.map(({ id, question, text, state, error, at, took }) => ({ id, question, text, state, error, at, took })) : null,
     };
   }
@@ -182,10 +341,32 @@ export class Chat {
     this.waking = setTimeout(() => { this.waking = null; for (const done of [...this.waiters]) done(); }, 70);
   }
 
+  touchFixed() { this.touch(); this.fixedRev = this.rev; }
+
+  /** Notes that `entry[field]` changed: grown at its end, or another text. Call it after `touch`. */
+  sized(entry, field, grown) {
+    const length = entry[field].length, s = this.sizes.get(entry);
+    if (!s || !grown) { this.sizes.set(entry, { field, base: entry.rev, marks: [[entry.rev, length]] }); return; }
+    s.marks.push([entry.rev, length]);
+    if (s.marks.length > 80) { s.marks.shift(); s.base = s.marks[0][0]; }
+  }
+
+  /** An entry as someone at `rev` needs it: a long text they have the start of is sent from there on. */
+  rest(entry, rev) {
+    const s = this.sizes.get(entry);
+    if (!s || rev < s.base) return entry;
+    const from = s.marks.findLast(([r]) => r <= rev)[1];
+    if (from < 200) return entry;
+    const { [s.field]: text, ...others } = entry;
+    return { ...others, grow: { field: s.field, from, add: text.slice(from) } };
+  }
+
   add(entry) {
     const e = { id: this.nextEntry++, at: Date.now(), ...entry };
     this.entries.push(e);
     this.touch(e);
+    if (e.kind === "assistant" || e.kind === "thought") this.sized(e, "text", false);
+    else if (e.kind === "tool") this.sized(e, "output", false);
     return e;
   }
 
@@ -195,67 +376,58 @@ export class Chat {
     this.state = "starting";
     this.error = this.login = null;
     this.touch();
+    const link = this.link = Agent.of(this.agent, this.spec);
+    link.join(this);
     try {
-      const { command, args, env } = this.spec(this.agent);
-      const proc = this.proc = spawn(command, args, { cwd: this.cwd, env: cleanEnv(env), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-      let stderr = "";
-      proc.stderr.on("data", (d) => { stderr = (stderr + d).slice(-2000); });
-      proc.stdin.on("error", () => {});
-      proc.on("error", (e) => this.gone(proc, e.message));
-      proc.on("exit", (code) => this.gone(proc, `${AGENTS[this.agent]?.name ?? this.agent} stopped (exit ${code}).${stderr ? "\n" + stderr.trim().split("\n").slice(-4).join("\n") : ""}`));
-      createInterface({ input: proc.stdout }).on("line", (line) => {
-        let msg;
-        try { msg = JSON.parse(line); } catch { return; }
-        try { this.receive(msg); } catch (e) { console.error("receive", e); }
-      });
-      const init = await this.request("initialize", {
-        protocolVersion: 1,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: "herdr-tern", title: "Herdr", version: "0.1.0" },
-      }, 60_000);
-      const caps = init.agentCapabilities ?? {};
-      this.canLoad = caps.loadSession === true;
-      this.canList = caps.sessionCapabilities?.list != null;
-      this.canFork = caps.sessionCapabilities?.fork != null;
-      this.canDelete = caps.sessionCapabilities?.delete != null;
-      this.canEmbed = caps.promptCapabilities?.embeddedContext === true;
-      this.canImage = caps.promptCapabilities?.image === true;
+      await link.ready();
+      if (this.link !== link) return; // closed or restarted meanwhile
+      this.quota = link.quota ?? this.quota;
+      this.account = link.account ?? this.account;
       await this.session(this.sessionId);
     } catch (e) {
-      this.fail(e);
+      if (this.link === link || (this.link === null && this.state === "starting")) this.fail(e);
     }
   }
 
   async session(sessionId) {
-    const params = { cwd: this.cwd, mcpServers: [] };
+    const params = { cwd: this.cwd, mcpServers: [] }, link = this.link;
     let result;
-    if (sessionId && this.canLoad) {
+    if (sessionId && link.canLoad) {
       this.clear();
       this.loading = true;
       this.sessionId = sessionId;
+      link.early.delete(sessionId); // late words from before it was put away: the history has them
+      link.bind(sessionId, this);
       this.touch();
       try {
-        result = await this.request("session/load", { ...params, sessionId }, 180_000);
+        result = await link.request("session/load", { ...params, sessionId }, 180_000);
+        if (this.link !== link) return;
         this.endTurn(null);
       } catch (e) {
         this.loading = false;
-        if (this.isAuth(e)) throw e;
+        if (this.link !== link || link.dead || this.isAuth(e)) throw e;
+        link.release(sessionId, this);
         this.clear();
         this.add({ kind: "note", tone: "warning", text: `Couldn't reopen the last conversation (${e.message}). This is a new one.` });
         sessionId = null;
       }
       this.loading = false;
     }
-    if (!sessionId || !this.canLoad) {
-      result = await this.request("session/new", params, 180_000);
+    if (!sessionId || !link.canLoad) {
+      result = await link.request("session/new", params, 180_000);
+      if (this.link !== link) { // closed while it opened
+        if (link.canClose) link.request("session/close", { sessionId: result.sessionId }, 30_000).catch(() => {});
+        return;
+      }
       this.sessionId = result.sessionId;
       this.title = null;
       this.used = false;
+      link.bind(result.sessionId, this);
     } else this.used = true;
     this.config = this.options(result ?? {});
     this.state = "ready";
     this.save();
-    this.touch();
+    this.touchFixed();
     this.next();
   }
 
@@ -279,90 +451,55 @@ export class Chat {
 
   fail(e) {
     this.state = "failed";
+    this.loading = false;
     this.error = e.message ?? String(e);
     this.login = this.isAuth(e) ? AGENTS[this.agent]?.login ?? null : null;
-    this.stop();
+    // An agent reads who is signed in when it starts.
+    if (this.login) this.link?.retire();
+    this.unlink();
     this.touch();
   }
 
-  gone(proc, message) {
-    if (proc !== this.proc) return;
-    this.proc = null;
-    for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(new Error(message)); }
-    this.pending.clear();
+  unlink() { const link = this.link; this.link = null; this.permissions = []; link?.leave(this); }
+
+  /** The process ended by itself. A chat at rest comes back in a new one, unless that just happened. */
+  lost(link, message) {
+    if (link !== this.link) return;
+    this.link = null;
     this.permissions = [];
-    if (this.state !== "closed" && this.state !== "failed") { this.endTurn("stopped"); this.state = "failed"; this.error = message; }
+    for (const q of this.queue) q.held = true; // what a crash interrupted isn't followed by the next order
+    if (this.state === "closed" || this.state === "failed" || this.state === "starting") return;
+    const again = this.state === "ready" && Date.now() - (this.lostAt ?? 0) > 60_000;
+    this.lostAt = Date.now();
+    this.endTurn("stopped");
+    if (again) { if (!this.used) this.sessionId = null; this.start(); return; }
+    this.state = "failed";
+    this.error = message;
     this.touch();
   }
 
-  /** Ends the agent and what it started (on Windows a kill leaves the children). */
-  stop() {
-    const proc = this.proc;
-    this.proc = null;
-    if (!proc?.pid) return;
-    if (isWin) execFile("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { windowsHide: true }, () => {});
-    else proc.kill();
-    for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(new Error("Stopped")); }
-    this.pending.clear();
+  /** Another process for this chat (and the next ones); the other chats keep theirs. */
+  restart(reason = "stopped") {
+    if (this.turnStarted) this.endTurn(reason);
+    const link = this.link;
+    link?.retire();
+    this.unlink();
+    // Nobody else is in it: gone before the conversation is read again, so two don't write one history.
+    if (link && !link.chats.size) link.stop();
+    if (!this.used) this.sessionId = null;
+    this.start();
   }
 
   close() {
+    clearTimeout(this.giveUp);
+    if (this.turnStarted) this.endTurn("cancelled");
+    this.queue = [];
+    this.unlink();
     this.state = "closed";
-    this.permissions = [];
-    this.stop();
     this.touch();
   }
 
   save() { this.onSave({ key: this.key, agent: this.agent, cwd: this.cwd, sessionId: this.used ? this.sessionId : null, title: this.title, at: Date.now() }); }
-
-  // ---- JSON-RPC
-
-  write(msg) { this.proc?.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n"); }
-
-  request(method, params, timeout = 0) {
-    if (!this.proc) return Promise.reject(new Error("The agent isn't running"));
-    const id = ++this.rpcId;
-    return new Promise((resolve, reject) => {
-      const timer = timeout ? setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} timed out`)); }, timeout) : null;
-      this.pending.set(id, { resolve, reject, timer });
-      this.write({ id, method, params });
-    });
-  }
-
-  receive(msg) {
-    if (msg.method == null) {
-      const waiting = this.pending.get(msg.id);
-      if (!waiting) return;
-      this.pending.delete(msg.id);
-      clearTimeout(waiting.timer);
-      if (msg.error) waiting.reject(Object.assign(new Error(msg.error.data?.message ?? msg.error.data?.details ?? msg.error.message ?? "Failed"), { code: msg.error.code }));
-      else waiting.resolve(msg.result ?? {});
-      return;
-    }
-    const aside = msg.params?.sessionId && this.asides.find((a) => a.sessionId === msg.params.sessionId);
-    if (aside && msg.method === "session/update") return this.hear(aside, msg.params.update ?? {});
-    if (aside && msg.method === "session/request_permission") {
-      const no = (msg.params.options ?? []).find((o) => o.kind === "reject_once");
-      return this.write({ id: msg.id, result: { outcome: no ? { outcome: "selected", optionId: no.optionId } : { outcome: "cancelled" } } });
-    }
-    if (msg.method === "session/update") {
-      // A late update of a conversation this chat has left behind isn't ours.
-      if (this.sessionId && msg.params?.sessionId && msg.params.sessionId !== this.sessionId) return;
-      return this.update(msg.params?.update ?? {});
-    }
-    if (msg.method === "session/request_permission") return this.ask(msg);
-    if (msg.method === "quota/status_update") {
-      const meters = (msg.params?.pools ?? []).flatMap((p) => p.meters ?? []).filter((m) => typeof m.usedPercent === "number")
-        .map((m) => ({ label: m.label, used: m.usedPercent, resetsAt: m.resetsAt ?? null }));
-      if (meters.length) { this.quota = meters; this.touch(); }
-      return;
-    }
-    if (msg.method === "auth/status_update") {
-      this.account = msg.params?.accounts?.find((a) => a.active)?.label ?? null;
-      return this.touch();
-    }
-    if (msg.id != null) this.write({ id: msg.id, error: { code: -32601, message: `Not supported: ${msg.method}` } });
-  }
 
   // ---- the transcript
 
@@ -380,9 +517,9 @@ export class Chat {
       }
       case "available_commands_update":
         this.commands = (u.availableCommands ?? []).map((c) => ({ name: c.name, description: (c.description ?? "").slice(0, 200), hint: c.input?.hint ?? null }));
-        return this.touch();
+        return this.touchFixed();
       case "current_mode_update": return this.setValue("mode", u.currentModeId);
-      case "config_option_update": this.config = this.flat(u.configOptions ?? []); return this.touch();
+      case "config_option_update": this.config = this.flat(u.configOptions ?? []); return this.touchFixed();
       case "session_info_update":
         if (u.title) { this.title = u.title; this.save(); this.touch(); }
         return;
@@ -394,13 +531,13 @@ export class Chat {
 
   setValue(category, value) {
     const option = this.config.find((o) => o.category === category);
-    if (option) { option.value = value; this.touch(); }
+    if (option) { option.value = value; this.touchFixed(); }
   }
 
   stream(kind, text, messageId = null) {
     if (!text) return;
     const last = this.entries.at(-1);
-    if (last?.kind === kind && !last.sealed && (last.messageId ?? null) === messageId) { last.text += text; last.ended = Date.now(); return this.touch(last); }
+    if (last?.kind === kind && !last.sealed && (last.messageId ?? null) === messageId) { last.text += text; last.ended = Date.now(); this.touch(last); return this.sized(last, "text", true); }
     if (kind === "user" && this.loading) this.endTurn(null);
     this.add({ kind, text, messageId });
   }
@@ -408,6 +545,7 @@ export class Chat {
   tool(u) {
     let e = this.entries.findLast((x) => x.kind === "tool" && x.call === u.toolCallId);
     if (!e) e = this.add({ kind: "tool", call: u.toolCallId, title: "Tool", tool: "other", status: "pending", output: "", diffs: [], files: [] });
+    const before = e.output;
     if (u.title) e.title = String(u.title).replace(/\/(?=[A-Za-z]:[\\/])/g, "").slice(0, 600);
     if (u.kind) e.tool = u.kind;
     if (u.locations) e.files = u.locations.map((l) => ({ path: nativePath(l.path), line: l.line ?? null })).slice(0, 20);
@@ -431,6 +569,7 @@ export class Chat {
       if (u.status === "completed" || u.status === "failed") e.ended = Date.now();
     }
     this.touch(e);
+    if (e.output !== before) this.sized(e, "output", e.output.startsWith(before));
   }
 
   // ---- permission
@@ -453,7 +592,7 @@ export class Chat {
     const [p] = this.permissions.slice(i, i + 1);
     if (optionId != null && !p.options.some((o) => o.id === optionId)) throw new Error("Unknown option");
     this.permissions.splice(i, 1);
-    this.write({ id: p.rpc, result: { outcome: optionId == null ? { outcome: "cancelled" } : { outcome: "selected", optionId } } });
+    this.link?.write({ id: p.rpc, result: { outcome: optionId == null ? { outcome: "cancelled" } : { outcome: "selected", optionId } } });
     this.touch();
   }
 
@@ -462,8 +601,8 @@ export class Chat {
   btw(question) {
     question = String(question ?? "").trim();
     if (!question) throw new Error("질문을 입력하세요");
-    if (!this.proc || !this.sessionId || !["ready", "working"].includes(this.state)) throw new Error("아직 연결 중입니다");
-    if (!this.canFork) throw new Error("이 에이전트 버전은 BTW를 지원하지 않습니다");
+    if (!this.link || !this.sessionId || !["ready", "working"].includes(this.state)) throw new Error("아직 연결 중입니다");
+    if (!this.link.canFork) throw new Error("이 에이전트 버전은 BTW를 지원하지 않습니다");
     const a = { id: this.nextAside++, question, text: "", state: "working", error: null, at: Date.now(), took: null, sessionId: null };
     for (const old of this.asides.filter((x) => x.state !== "working").slice(0, Math.max(0, this.asides.length - 9))) this.asides.splice(this.asides.indexOf(old), 1);
     this.asides.push(a);
@@ -476,19 +615,27 @@ export class Chat {
 
   async answerAside(a) {
     let id = null;
+    const link = this.link;
     try {
       const params = { cwd: this.cwd, mcpServers: [] };
       // A conversation nobody has written in has nothing to copy.
-      const fork = this.used ? await this.request("session/fork", { ...params, sessionId: this.sessionId }, 60_000) : await this.request("session/new", params, 60_000);
+      const fork = this.used ? await link.request("session/fork", { ...params, sessionId: this.sessionId }, 60_000) : await link.request("session/new", params, 60_000);
       id = fork.sessionId;
       rememberFork(id);
       if (a.gone) return;
       // The copy has the chat's mode, which may let it act without asking.
       const mode = ASKING[this.agent];
-      if (mode && fork.modes?.currentModeId !== mode) await this.request("session/set_mode", { sessionId: id, modeId: mode }, 30_000);
+      if (mode && fork.modes?.currentModeId !== mode) await link.request("session/set_mode", { sessionId: id, modeId: mode }, 30_000);
       if (a.gone) return;
       a.sessionId = id;
-      const r = await this.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: sideQuestion(a.question) }] }, 300_000);
+      link.bind(id, a.ear = {
+        update: (u) => this.hear(a, u),
+        ask: (msg) => {
+          const no = (msg.params?.options ?? []).find((o) => o.kind === "reject_once");
+          link.write({ id: msg.id, result: { outcome: no ? { outcome: "selected", optionId: no.optionId } : { outcome: "cancelled" } } });
+        },
+      });
+      const r = await link.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: sideQuestion(a.question) }] }, 300_000);
       if (!a.text.trim()) throw new Error(r.stopReason === "refusal" ? "답변이 거절되었습니다" : "답변이 비어 있습니다");
       a.state = "done";
     } catch (e) {
@@ -497,7 +644,7 @@ export class Chat {
     } finally {
       a.took = Date.now() - a.at;
       if (!a.gone) this.touchAside();
-      if (id) this.dropFork(id);
+      if (id) this.dropFork(link, id);
     }
   }
 
@@ -511,9 +658,10 @@ export class Chat {
     this.touchAside();
   }
 
-  async dropFork(sessionId) {
-    await this.request("session/close", { sessionId }, 15_000).catch(() => {});
-    if (this.canDelete) await this.request("session/delete", { sessionId }, 15_000).catch(() => {});
+  async dropFork(link, sessionId) {
+    link.sessions.delete(sessionId);
+    await link.request("session/close", { sessionId }, 15_000).catch(() => {});
+    if (link.canDelete) await link.request("session/delete", { sessionId }, 15_000).catch(() => {});
   }
 
   /** Puts a side question away; one still being answered is stopped. */
@@ -521,7 +669,7 @@ export class Chat {
     const a = this.asides.find((x) => x.id === id);
     if (!a) return;
     a.gone = true;
-    if (a.state === "working" && a.sessionId) this.write({ method: "session/cancel", params: { sessionId: a.sessionId } });
+    if (a.state === "working" && a.sessionId) this.link?.write({ method: "session/cancel", params: { sessionId: a.sessionId } });
     this.asides.splice(this.asides.indexOf(a), 1);
     this.touchAside();
   }
@@ -548,12 +696,13 @@ export class Chat {
   unqueue(index) { const [q] = this.queue.splice(index, 1); this.touch(); return q?.text ?? ""; }
 
   async next() {
-    if (this.state !== "ready" || !this.queue.length) return;
-    const { text, attachments } = this.queue.shift();
+    const at = this.queue.findIndex((q) => !q.held);
+    if (this.state !== "ready" || at < 0) return;
+    const [{ text, attachments }] = this.queue.splice(at, 1);
     const blocks = text ? [{ type: "text", text }] : [];
     for (const a of attachments) {
-      if (a.image) { if (this.canImage) blocks.push({ type: "image", mimeType: a.mime ?? "image/png", data: a.image }); }
-      else if (this.canEmbed) blocks.push({ type: "resource", resource: { uri: a.uri, mimeType: "text/markdown", text: a.text } });
+      if (a.image) { if (this.link.canImage) blocks.push({ type: "image", mimeType: a.mime ?? "image/png", data: a.image }); }
+      else if (this.link.canEmbed) blocks.push({ type: "resource", resource: { uri: a.uri, mimeType: "text/markdown", text: a.text } });
       else blocks.push({ type: "text", text: `<context uri="${a.uri}">\n${a.text}\n</context>` });
     }
     this.state = "working";
@@ -562,12 +711,13 @@ export class Chat {
     if (!this.title) this.title = (text || attachments[0]?.name || "").split("\n")[0].slice(0, 80);
     this.add({ kind: "user", text, attachments: attachments.map((a) => ({ name: a.name, uri: a.uri })) });
     this.save();
-    const proc = this.proc;
+    const link = this.link;
     try {
-      const result = await this.request("session/prompt", { sessionId: this.sessionId, prompt: blocks });
+      const result = await link.request("session/prompt", { sessionId: this.sessionId, prompt: blocks });
+      if (link !== this.link) return;
       this.endTurn(result.stopReason);
     } catch (e) {
-      if (proc !== this.proc) return; // stopped or restarted: said elsewhere
+      if (link !== this.link) return; // stopped or restarted: said elsewhere
       this.endTurn("error");
       this.add({ kind: "note", tone: "error", text: e.message });
       if (this.isAuth(e)) return this.fail(e);
@@ -583,30 +733,54 @@ export class Chat {
     for (const e of this.entries) if (e.kind === "tool" && (e.status === "pending" || e.status === "in_progress")) { e.status = reason ? "cancelled" : "completed"; e.ended = Date.now(); this.touch(e); }
     if (this.turnStarted) this.add({ kind: "end", reason, took: Date.now() - this.turnStarted, sealed: true });
     this.turnStarted = null;
+    this.stopping = null;
+    clearTimeout(this.giveUp);
   }
 
+  /**
+   * Stop means stop, as Tern's stop_turn (app/tern-acpchat/src/app/prompts.rs): open questions are answered
+   * "cancelled", the agent is told, and nothing that waits in the queue follows by itself. An agent that
+   * doesn't listen, or a second press, gets another process that reads the conversation again.
+   */
   cancel() {
+    if (this.state === "starting") { this.hold(); return this.fail(new Error("연결을 중지했습니다")); }
     if (this.state !== "working") return;
+    this.hold();
+    if (this.stopping) return this.force();
+    this.stopping = Date.now();
     for (const p of [...this.permissions]) this.answer(p.id, null);
-    this.write({ method: "session/cancel", params: { sessionId: this.sessionId } });
-  }
-
-  async configure(id, value) {
-    const option = this.config.find((o) => o.id === id);
-    if (!option?.options.some((o) => o.value === value)) throw new Error("Unknown setting");
-    if (option.legacy) {
-      await this.request(option.legacy === "model" ? "session/set_model" : "session/set_mode", { sessionId: this.sessionId, [option.legacy === "model" ? "modelId" : "modeId"]: value }, 60_000);
-      option.value = value;
-    } else {
-      const result = await this.request("session/set_config_option", { sessionId: this.sessionId, configId: id, value }, 60_000);
-      if (result.configOptions) this.config = this.flat(result.configOptions); else option.value = value;
-    }
+    this.link?.write({ method: "session/cancel", params: { sessionId: this.sessionId } });
+    clearTimeout(this.giveUp);
+    this.giveUp = setTimeout(() => { if (this.stopping && this.state === "working") this.force(); }, STOP_WAIT);
     this.touch();
   }
 
+  force() { this.restart("cancelled"); }
+  hold() { for (const q of this.queue) q.held = true; this.touch(); }
+  /** Sends what a stop held back; `drop` throws it away. */
+  release(drop = false) {
+    if (drop) this.queue = this.queue.filter((q) => !q.held); else for (const q of this.queue) q.held = false;
+    this.touch();
+    this.next();
+  }
+
+  async configure(id, value) {
+    if (!this.link) throw new Error("The agent isn't running");
+    const option = this.config.find((o) => o.id === id);
+    if (!option?.options.some((o) => o.value === value)) throw new Error("Unknown setting");
+    if (option.legacy) {
+      await this.link.request(option.legacy === "model" ? "session/set_model" : "session/set_mode", { sessionId: this.sessionId, [option.legacy === "model" ? "modelId" : "modeId"]: value }, 60_000);
+      option.value = value;
+    } else {
+      const result = await this.link.request("session/set_config_option", { sessionId: this.sessionId, configId: id, value }, 60_000);
+      if (result.configOptions) this.config = this.flat(result.configOptions); else option.value = value;
+    }
+    this.touchFixed();
+  }
+
   async sessions(cursor) {
-    if (!this.canList) return { sessions: [], next: null };
-    const r = await this.request("session/list", { cwd: this.cwd, ...(cursor ? { cursor } : {}) }, 60_000);
+    if (!this.link?.canList) return { sessions: [], next: null };
+    const r = await this.link.request("session/list", { cwd: this.cwd, ...(cursor ? { cursor } : {}) }, 60_000);
     const hidden = new Set(forks());
     return { sessions: (r.sessions ?? []).filter((s) => !hidden.has(s.sessionId)).map((s) => ({ id: s.sessionId, title: s.title ?? "Untitled", at: s.updatedAt ?? null })), next: r.nextCursor ?? null };
   }
@@ -618,11 +792,13 @@ export class Chat {
     if (this.state === "starting") throw new Error("Still starting");
     if (this.state === "working") throw new Error("Stop the current turn first");
     this.queue = [];
-    if (!this.proc) { this.sessionId = sessionId; this.clear(); return this.start(); }
+    if (!this.link) { this.sessionId = sessionId; this.clear(); return this.start(); }
     this.state = "starting";
     this.clear();
+    this.link.release(this.sessionId, this);
     this.sessionId = null;
     this.touch();
-    try { await this.session(sessionId); } catch (e) { this.fail(e); }
+    const link = this.link;
+    try { await this.session(sessionId); } catch (e) { if (this.link === link || this.state === "starting") this.fail(e); }
   }
 }

@@ -4,7 +4,7 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView, ScrollHandle } from "gpui-base";
 import { theme, settings, appHome, shared, focused, panes, checking, setShared, run, window as win } from "herdr";
-import { announce, api, openChats, agentOf, ownPane } from "./api.js";
+import { announce, api, arrived, openChats, agentOf, ownPane } from "./api.js";
 import { button, iconButton, needs, spinner } from "./ui.js";
 
 export class PageView {
@@ -22,12 +22,21 @@ export class PageView {
     this.input.on("focus", (_e, cx) => cx.timer.after(60, () => this.claim(true)));
     this.handle = cx.focus_handle();
     if (checking()) return;
-    cx.timer.after(150, () => { this.claim(); if (this.pane && focused()?.pane === this.pane) this.handle.focus(); });
+    localStorage.setItem("key", this.key);
+    let tries = 0;
+    const settle = (cx) => {
+      if (this.gone) return;
+      this.claim();
+      if (!this.pane) { if (++tries < 40) cx.timer.after(tries < 10 ? 60 : 400, settle); return; }
+      if (focused()?.pane === this.pane) this.handle.focus();
+      arrived(this.key);
+    };
+    cx.timer.after(60, settle);
     if (p.url) this.open(p.url, cx);
     cx.timer.every(250, (cx) => this.turnPages(cx));
   }
 
-  close() { announce("tern.pages", this.key, null); }
+  close() { this.gone = true; announce("tern.pages", this.key, null); }
 
   claim(clicked = false) {
     const pane = ownPane(clicked);

@@ -3,6 +3,9 @@
 //   page   an HTML page or a PDF read without a web view: as text, or as it looks
 //   strip  the skin's sidebar row: start a chat, see the open ones
 //   widgets, meter   the skin's widget bar (CPU, memory, GPU, usage…) and the card a widget opens
+//   git    the focused pane's repository: graph, inspector, diff
+//   todo   the to-do list above Spaces
+//   machines   CPU, memory and GPU of each computer, in Spaces
 //   (none) the launcher dialog
 import { View } from "gpui-kit";
 import { props } from "herdr";
@@ -10,11 +13,14 @@ import { ChatView } from "./chat.js";
 import { PageView } from "./page.js";
 import { StripView, LaunchView } from "./launch.js";
 import { WidgetsView, MeterView } from "./widgets.js";
+import { GitView } from "./git.js";
+import { TodoView } from "./todo.js";
+import { MachinesView } from "./machines.js";
 
 export default class Tern extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    const Face = p.view === "chat" ? ChatView : p.view === "page" ? PageView : p.view === "strip" ? StripView
+    const Face = p.view === "chat" ? ChatView : p.view === "page" ? PageView : p.view === "strip" ? StripView : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "machines" ? MachinesView
       : p.view === "widgets" ? WidgetsView : p.view === "meter" ? MeterView : LaunchView;
     this.face = new Face(p, cx);
   }
