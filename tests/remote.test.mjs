@@ -12,7 +12,7 @@ test("resume: conversations that are only a command don't bury the others", asyn
   const c = new Chat({ key: "l", agent: "claude", cwd: tmp }, () => {}, () => ({ command: process.execPath, args: [fake], env: {} }));
   await c.start();
   assert.deepEqual((await c.sessions(null)).sessions.map((s) => s.title), ["Past talk", "/review the last change"]);
-  c.close();
+  const { link } = c; c.close(); link.stop();
 });
 
 test("a conversation a terminal holds is read in a copy, kept only when written in", async () => {

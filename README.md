@@ -31,6 +31,12 @@ You can also ask an agent in Herdr: *"Add the layout github.com/Thrillcrazyer/he
 - Web pages, HTML and PDF beside the chat.
 - A TODO board (Todo, Doing, Done) over the panes, Git, and a Resource panel for every computer that has a space.
 
+## Chats on another computer
+
+In a space of another computer, a chat runs there: its files, its commands, its past conversations. Herdr has to know the computer (`hc machine ls`), and it needs Linux or macOS, Node.js 20 or later, and the agent installed and signed in. The first chat offers to install the agent's adapter there with npm, in `~/.local/share/herdr-tern/agents`. The chat has an ssh connection of its own, so ssh must work without a password.
+
+`/resume` lists the conversations of the terminal too. One that Codex has open in a terminal is shown as a copy, which is deleted again unless you write in it.
+
 ## Keys in the chat
 
 | Key | What it does |
