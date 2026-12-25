@@ -11,7 +11,7 @@ export const messageArgs = (sha) => ["show", "-s", "--format=%an%x1f%ae%x1f%at%x
 const against = (c) => (c.parents[0] ? ["diff-tree", "-r", "--no-renames", c.parents[0], c.sha] : ["diff-tree", "-r", "--root", "--no-commit-id", "--no-renames", c.sha]);
 const kind = (args, ...flags) => [args[0], ...flags, ...args.slice(1)];
 export const filesArgs = (c) => [kind(against(c), "--name-status", "-z"), kind(against(c), "--numstat", "-z")];
-export const diffArgs = (c, file) => [...kind(against(c), "-p", "--no-color", "--no-ext-diff"), "--", file];
+export const diffArgs = (c, file, how = []) => [...kind(against(c), "-p", "--no-color", "--no-ext-diff", ...how), "--", file];
 
 export function parseStatus(text) {
   const out = { branch: null, oid: null, upstream: null, ahead: 0, behind: 0, staged: [], unstaged: [] };

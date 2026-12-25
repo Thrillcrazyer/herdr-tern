@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as g from "../mods/tern/gitdata.js";
 import { iconFor, iconTable, language, pieces } from "../mods/tern/code.js";
+import { arrange, cutPieces, marks, ready, words, wrap } from "../mods/tern/diffdata.js";
 
 test("git: what isn't pushed yet", () => {
   const c = (sha, ...parents) => ({ sha, parents });
@@ -22,4 +23,40 @@ test("git: a file's icon and its code's colors", () => {
   assert.equal(p.map((x) => x.text).join(""), line);
   assert.equal(pieces("a = b", "hash"), null);
   assert.deepEqual(pieces("port: 80 # note", "data").at(-1), { text: "# note", tone: "comment" });
+});
+
+test("git: a diff folds, unfolds and stands side by side", () => {
+  const same = (from, to, shift = 0) => Array.from({ length: to - from + 1 }, (_, i) => ` line ${from + i + shift}`);
+  const text = ["diff --git a/x b/x", "@@ -1,60 +1,61 @@", " function top() {", ...same(2, 29), "-const a = 1;", "+const a = 2;", "+more();", ...same(31, 60), ""].join("\n");
+  const d = g.parseDiff(text, 20000);
+  assert.equal(d.more, 0);
+  const rows = ready(d.rows.slice(1)), one = arrange(rows), folds = (x) => x.rows.filter((r) => "fold" in r).map((r) => r.n);
+  assert.deepEqual(folds(one), [26, 27]);
+  assert.equal(one.rows[0].s, "line 26"); // the last line at the margin
+  assert.deepEqual(one.stops, [4]);
+  assert.equal(one.rows.length, 1 + 3 + 3 + 3 + 1);
+  assert.deepEqual(folds(arrange(rows, { open: new Map([[1, { top: 20, bottom: 0 }]]) })), [6, 27]);
+  assert.equal(arrange(rows, { whole: true }).rows.length, rows.length);
+  const two = arrange(rows, { split: true }), at = two.rows[two.stops[0]];
+  assert.deepEqual([at.l.row.a, at.r.row.b, two.rows[two.stops[0] + 1].l], [30, 30, null]);
+  assert.deepEqual([marks(at.l.row), marks(at.r.row)], [[[10, 11]], [[10, 11]]]);
+});
+
+test("git: changed words, their colors, and long lines", () => {
+  assert.deepEqual(words("foo(a, b)", "foo(a, c, d)"), [[[7, 8]], [[7, 11]]]);
+  assert.equal(words("return null;", "import x from y"), null);
+  assert.deepEqual(cutPieces([{ text: "const", tone: "keyword" }, { text: " a = 1", tone: null }], [[3, 8]], 1, 10), [
+    { text: "on", tone: "keyword", on: false }, { text: "st", tone: "keyword", on: true }, { text: " a ", tone: null, on: true }, { text: "= ", tone: null, on: false }]);
+  assert.deepEqual(wrap("aaaa bbbb cccc", 10), [[0, 10], [10, 14]]);
+  assert.deepEqual(wrap("가나다라마", 4), [[0, 2], [2, 4], [4, 5]]);
+  const long = "x".repeat(95);
+  assert.equal(wrap(long, 30).map(([a, b]) => long.slice(a, b)).join(""), long);
+  assert.equal(ready([{ t: " ", s: "\ta\tb", a: 1, b: 1 }])[0].v, "    a   b");
+});
+
+test("git: a changed line stands beside the one it became", () => {
+  const at = (t, s, n) => ({ t, s, a: t === "-" ? n : null, b: t === "+" ? n : null });
+  const rows = ready([at("-", "drop();", 1), at("-", 'return { a, name: "x" };', 2), at("+", "if (a < 0) throw a;", 1), at("+", "log(1);", 2), at("+", 'return { a, name: "y" };', 3), at("+", "end;", 4)]);
+  assert.deepEqual(arrange(rows, { split: true }).rows.map((r) => [r.l?.row.a ?? 0, r.r?.row.b ?? 0]), [[1, 1], [0, 2], [2, 3], [0, 4]]);
+  assert.deepEqual(marks(rows[1]), [[19, 20]]);
 });

@@ -1,12 +1,14 @@
 // The repository of the focused pane, drawn as Tern draws it: a commit graph with its lanes, branch chips and
-// authors, an inspector for the commit or the working tree, and a file's diff. Colors are the theme's; only the
+// authors, an inspector for the commit or the working tree, and a file's diff (diff.js). Colors are the theme's; only the
 // lanes have their own ten, as in Tern.
 import { Background, div, image, PathBuilder, uniform_list } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, Input, InputState } from "gpui-base";
 import { appHome, readTextFile, theme, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
 import { MOD, baseName, newKey, openChats, ownPane, place } from "./api.js";
 import { button, glyph, iconButton, mono, spinner, tint } from "./ui.js";
-import { iconFor, iconTable, language, pieces } from "./code.js";
+import { iconFor, iconTable } from "./code.js";
+import { DiffView, look as diffLook } from "./diff.js";
+import { ready } from "./diffdata.js";
 import * as g from "./gitdata.js";
 import { colorsFor } from "./todos.js";
 
@@ -20,7 +22,6 @@ const ICONS = "mods/file-explorer/icons"; // Herdr's own
 let icons = null;
 if (!checking()) readTextFile(`${appHome()}/${ICONS}/map.js`).then((x) => { icons = iconTable(x); }, () => {});
 const fileMark = (path) => (icons ? image(`${ICONS}/${iconFor(icons, path, settings()?.dark !== false)}.svg`).size(15).flex_none() : null);
-const TONES = { keyword: "ansi5", string: "ansi2", number: "ansi6", comment: "dim" };
 
 const shapes = new Map();
 function shape(x1, y1, x2, y2, dashed) {
@@ -56,6 +57,7 @@ function visible(at, node = layout(), shown = true) {
 export class GitView {
   constructor(p, cx) {
     this.pin = p.cwd ? { cwd: p.cwd, on: p.on ?? null } : null; // a pane of its own keeps its repository
+    this.pick = p.pick ?? null; // the file a pane of its own was opened for
     this.at0 = p.at ?? null; // which of the layout's blocks this is: under Files, or the panel of its own
     this.width = 360;
     this.height = 700;
@@ -68,6 +70,7 @@ export class GitView {
     this.filter = InputState.new({ placeholder: "Find a branch, or name a new one" });
     this.filter.on("change", (_e, cx) => cx.notify());
     this.filter.on("submit", (_e, cx) => { const hit = this.branches()[0]; if (hit) this.checkout(hit, cx); else this.create(cx); });
+    this.file = new DiffView(this, cx);
     if (checking()) return;
     cx.spawn((cx) => this.look(cx));
     cx.timer.every(500, (cx) => {
@@ -122,7 +125,9 @@ export class GitView {
         if (root === this.root && place === JSON.stringify(this.where())) {
           const changed = log != null || status !== this.raw;
           if (log != null) { this.stamp = stamp; this.commits = g.parseLog(log); this.refs = g.parseRefs(refs); this.full = this.commits.length < this.count; }
-          if (changed) { this.raw = status; this.status = st; this.arrange(); if (this.selected === g.WORK && !this.diff) this.numbers(cx); cx.notify(); }
+          if (changed) { this.raw = status; this.status = st; this.arrange(); if (this.selected === g.WORK) this.numbers(cx); cx.notify(); }
+          if (this.pick && !this.selected) { const { sha } = this.pick; if (sha !== g.WORK || this.status.staged.length + this.status.unstaged.length) this.select(sha, cx); else this.pick = null; }
+          if (this.diff && this.diff.side !== "commit") this.reread(cx);
           this.failed = null;
         }
       }
@@ -165,37 +170,76 @@ export class GitView {
     this.detail = null;
     cx.notify();
     if (!this.selected) return;
-    if (sha === g.WORK) { cx.spawn((cx) => this.numbers(cx)); return; }
-    const c = this.commits.find((x) => x.sha === sha);
+    const picked = () => { const p = this.pick, hit = p && this.files().find((f) => f.file.path === p.path && f.side === p.side); this.pick = null; if (hit) this.show(hit.file, hit.side, cx); };
+    if (sha === g.WORK) { picked(); cx.spawn((cx) => this.numbers(cx)); return; }
+    const c = this.commits.find((x) => x.sha === sha) ?? this.pick?.commit;
     cx.spawn(async (cx) => {
       try {
         const [m, names, numbers] = await Promise.all([this.git(g.messageArgs(sha)), ...g.filesArgs(c).map((a) => this.git(a))]);
         if (this.selected !== sha) return;
         const [name, mail, time, committer, , ...body] = m.split("\x1f");
         this.detail = { sha, commit: c, name, mail, time: Number(time), committer, body: body.join("\x1f").trim(), files: g.parseFiles(names, numbers) };
+        picked();
       } catch (e) { this.problem = e.message; }
       cx.notify();
     });
   }
 
+  /** The files beside the one shown, in the inspector's order. */
+  files() {
+    if (this.selected !== g.WORK) return (this.detail?.files ?? []).map((file) => ({ file, side: "commit" }));
+    return ["staged", "unstaged"].flatMap((side) => (this.status?.[side] ?? []).map((file) => ({ file, side })));
+  }
+
+  step(by, cx) {
+    const all = this.files(), at = all.findIndex((f) => f.file.path === this.diff?.file.path && f.side === this.diff?.side), next = at < 0 ? all[0] : all[at + by];
+    if (next) this.show(next.file, next.side, cx);
+  }
+
+  back(cx) { this.diff = null; cx.notify(); }
+
+  enlarge() {
+    const { file, side } = this.diff;
+    place("tab", { view: "git", key: newKey(), cwd: this.root, on: this.on, pick: { sha: this.selected, commit: this.detail?.commit ?? null, path: file.path, side } }, `Diff · ${baseName(file.path)}`);
+  }
+
   show(file, side, cx) {
-    const c = this.detail?.commit, id = `${this.selected}\0${side}\0${file.path}`;
-    this.diff = { id, file, side };
+    this.diff = { id: `${this.selected}\0${side}\0${file.path}`, file, side, commit: this.detail?.commit, open: new Map(), fresh: true };
     cx.notify();
+    this.reread(cx, true);
+  }
+
+  /** Reads the shown file's diff, with the file's other lines too, to unfold. Working files change while they are looked at. */
+  reread(cx, now = false) {
+    const d = this.diff;
+    if (!d || (d.reading && !now)) return;
+    const turn = d.reading = {}, { space } = diffLook();
     cx.spawn(async (cx) => {
-      let text;
       try {
-        if (side === "commit") text = await this.git(g.diffArgs(c, file.path));
-        else if (file.mark === "U" && side === "unstaged") {
-          // `--no-index` ends with 1 when the two differ, which here is always.
-          const r = await exec("git", [...g.READ, "diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", file.path], { cwd: this.root, on: this.on, timeout: 20_000 });
-          if (r.code > 1) throw new Error(r.stderr.trim());
-          text = r.stdout;
-        } else text = await this.git(["diff", ...(side === "staged" ? ["--cached"] : []), "--no-color", "--no-ext-diff", "--no-renames", "--", file.path]);
-        if (this.diff?.id === id) Object.assign(this.diff, g.parseDiff(text));
-      } catch (e) { if (this.diff?.id === id) this.diff.error = e.message; }
-      cx.notify();
+        let text = await this.patch(d, 1_000_000, space).catch(() => null), parsed = text == null || text === d.raw ? null : g.parseDiff(text, 20_000);
+        // Too much for one answer: only the changes, then.
+        if (text == null || parsed?.more) { text = await this.patch(d, 3, space); parsed = text === d.raw ? null : g.parseDiff(text, 20_000); }
+        if (d.reading !== turn) return;
+        if (parsed) {
+          const n = (t) => parsed.rows.reduce((k, r) => k + (r.t === t), 0);
+          // One hunk from the first line on is the whole file; its header says nothing.
+          if (parsed.rows[0]?.t === "@" && parsed.rows.findLastIndex((r) => r.t === "@") === 0 && (parsed.rows[1]?.a ?? 1) <= 1 && (parsed.rows[1]?.b ?? 1) <= 1) parsed.rows.shift();
+          Object.assign(d, parsed, { rows: ready(parsed.rows), raw: text, added: n("+"), removed: n("-"), stop: null, error: null });
+        }
+      } catch (e) { if (d.reading === turn) d.error = e.message; }
+      if (d.reading === turn) d.reading = null;
+      if (this.diff === d) cx.notify();
     });
+  }
+
+  async patch({ file, side, commit }, around, space) {
+    const how = [`-U${around}`, ...(space ? ["-w"] : [])];
+    if (side === "commit") return this.git(g.diffArgs(commit, file.path, how));
+    if (file.mark !== "U") return this.git(["diff", ...(side === "staged" ? ["--cached"] : []), "--no-color", "--no-ext-diff", "--no-renames", ...how, "--", file.path]);
+    // `--no-index` ends with 1 when the two differ, which here is always.
+    const r = await exec("git", [...g.READ, "diff", "--no-color", "--no-ext-diff", "--no-index", ...how, "--", "/dev/null", file.path], { cwd: this.root, on: this.on, timeout: 20_000 });
+    if (r.code > 1) throw new Error(r.stderr.trim());
+    return r.stdout;
   }
 
   // ---- writing: only what a button says, and git's own words when it refuses
@@ -423,30 +467,7 @@ export class GitView {
   }
 
   diffView(t) {
-    const d = this.diff, cut = d.file.path.lastIndexOf("/");
-    const paint = { "+": [t.ansi2, tint(t.ansi2, "17")], "-": [t.ansi1, tint(t.ansi1, "17")], " ": [t.muted, "#00000000"] };
-    const digits = String(Math.max(1, ...(d.rows ?? []).slice(-3).map((r) => Math.max(r.a ?? 0, r.b ?? 0)))).length, num = Math.max(26, digits * 7 + 8);
-    const n = (v) => div().w(num).flex_none().pr(6).text_right().text_color(t.dim).opacity(0.7).child(v == null ? " " : String(v));
-    const narrow = this.width < 520, kind = language(d.file.path), icon = fileMark(d.file.path);
-    const fit = Math.floor((this.width - num * (narrow ? 1 : 2) - 30) / 8), plain = d.rows?.length > 1500 && d.all; // very long diffs stay plain, to stay quick
-    const text = (r) => {
-      const el = div().flex_1().min_w(0).pr(8).text_color(r.t === " " ? t.muted : t.foreground), s = r.s.slice(0, 2000);
-      if (r.kind !== kind) { r.kind = kind; r.p = s.length < 400 ? pieces(s, kind) : null; }
-      if (!r.p || plain) return el.whitespace_normal().child(s || " ");
-      // A line that has to wrap does so between words.
-      const cut = s.length > fit ? r.p.flatMap((p) => (p.text.match(/\s+|\S{1,40}/g) ?? []).map((text) => ({ text, tone: p.tone }))) : r.p;
-      return el.child(h_flex().flex_wrap().children(cut.map((p) => div().flex_none().whitespace_nowrap().when(Boolean(p.tone), (e) => e.text_color(t[TONES[p.tone]])).child(p.text.replace(/\t/g, "    ").replace(/ /g, "\u00a0")))));
-    };
-    return v_flex().flex_1().min_h(0)
-      .child(h_flex().h(34).flex_none().px(6).gap(6).items_center().border_b_1().border_color(t.border).child(iconButton(t, "diff-back", "back", "Back to the graph", (cx) => { this.diff = null; cx.notify(); })).when(Boolean(icon), (e) => e.child(icon))
-        .child(div().flex_none().max_w("60%").truncate().font_medium().child(d.file.path.slice(cut + 1))).child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(cut > 0 ? d.file.path.slice(0, cut) : ""))
-        .child(div().flex_none().pr(6).text_size(11.5).text_color(t.dim).child({ staged: "Staged", unstaged: "Changed", commit: this.selected?.slice(0, 7) }[d.side])))
-      .child(d.error ? div().p(12).whitespace_normal().text_color(t.blocked).child(d.error) : !d.rows ? h_flex().flex_1().items_center().justify_center().child(spinner(t.accent))
-        : !d.rows.length ? h_flex().flex_1().items_center().justify_center().text_color(t.dim).child(d.binary ? "Binary file" : "No difference in content")
-          : v_flex().id("git-diff").flex_1().min_h(0).overflow_y_scrollbar().pb(12).font_family(mono()).text_size(12).line_height(1.55)
-            .children(d.rows.slice(0, d.all ? 3000 : 600).map((r) => (r.t === "@" ? h_flex().w_full().px(10).py(3).my(2).bg(tint(lane(0), "14")).text_color(tint(lane(0), "d0")).text_size(11).child(div().truncate().child(r.s || "···"))
-              : h_flex().w_full().items_start().bg(paint[r.t][1]).when(!narrow, (e) => e.child(n(r.a))).child(n(narrow ? r.b ?? r.a : r.b)).child(div().w(14).flex_none().text_center().text_color(paint[r.t][0]).child(r.t)).child(text(r)))))
-            .when(!d.all && d.rows.length > 600, (e) => e.child(h_flex().justify_center().p(8).child(button(t, "diff-all", `Show ${d.rows.length - 600} more lines`, (cx) => { d.all = true; cx.notify(); }))))
-            .when(d.more > 0 && Boolean(d.all || d.rows.length <= 600), (e) => e.child(div().p(8).text_center().text_color(t.dim).child(`… ${d.more} lines left out`))));
+    const d = this.diff;
+    return this.file.render(t, { icon: fileMark(d.file.path), label: { staged: "Staged", unstaged: "Changed", commit: this.selected?.slice(0, 7) }[d.side] });
   }
 }
