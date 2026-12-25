@@ -29,7 +29,7 @@ You can also ask an agent in Herdr: *"Add the layout github.com/Thrillcrazyer/he
 - Chats with Claude Code, Codex and Antigravity: tools, diffs, permissions, model and mode, past conversations, several chats on one screen.
 - What the agents of an agent are doing, `/btw` for a side question, and bots you give a standing task.
 - Web pages, HTML and PDF beside the chat.
-- A TODO list, Git, and a Resource panel for every computer that has a space.
+- A TODO board (Todo, Doing, Done) over the panes, Git, and a Resource panel for every computer that has a space.
 
 ## Keys in the chat
 

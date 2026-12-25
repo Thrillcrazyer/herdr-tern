@@ -34,15 +34,19 @@
     },
     "todo": {
       "kind": "switch",
-      "label": "To-do list",
+      "label": "To-do board",
       "default": true,
       "set": {
         "off": {
           "tern-todo": {
             "hidden": true
+          },
+          "main": {
+            "hidden": false
           }
         }
-      }
+      },
+      "description": "Todo, Doing and Done over the panes."
     },
     "files_git": {
       "kind": "switch",
@@ -345,19 +349,6 @@
           }
         },
         {
-          "id": "tern-todo",
-          "type": "block",
-          "size": {
-            "px": 99
-          },
-          "content": {
-            "mod": "tern",
-            "props": {
-              "view": "todo"
-            }
-          }
-        },
-        {
           "id": "sidebar-lists",
           "type": "column",
           "divider": {
@@ -448,43 +439,71 @@
               "background": "chrome",
               "children": [
                 {
-                  "id": "main",
-                  "type": "block",
+                  "id": "main-column",
+                  "type": "column",
+                  "gap": 8,
+                  "resizable": true,
+                  "divider": {
+                    "width": 1,
+                    "color": "#00000000",
+                    "hover": "accent"
+                  },
                   "background": "chrome",
-                  "content": {
-                    "tab": "active",
-                    "pane": {
-                      "gap": 8,
-                      "background": "background",
-                      "border": {
-                        "width": 1,
-                        "color": "border"
+                  "children": [
+                    {
+                      "id": "tern-todo",
+                      "type": "block",
+                      "size": {
+                        "px": 264
                       },
-                      "focus": {
-                        "width": 1,
-                        "color": "accent"
-                      },
-                      "focus_lone": false,
-                      "veil": 0.12,
-                      "lone": true,
-                      "header": {
-                        "content": {
-                          "mod": "tern-pane"
-                        },
-                        "program_background": true,
-                        "height": 32
-                      },
-                      "corners": {
-                        "radii": [
-                          12,
-                          12,
-                          12,
-                          12
-                        ],
-                        "outside": "chrome"
+                      "min": 34,
+                      "content": {
+                        "mod": "tern",
+                        "props": {
+                          "view": "todo"
+                        }
+                      }
+                    },
+                    {
+                      "id": "main",
+                      "type": "block",
+                      "background": "chrome",
+                      "content": {
+                        "tab": "active",
+                        "pane": {
+                          "gap": 8,
+                          "background": "background",
+                          "border": {
+                            "width": 1,
+                            "color": "border"
+                          },
+                          "focus": {
+                            "width": 1,
+                            "color": "accent"
+                          },
+                          "focus_lone": false,
+                          "veil": 0.12,
+                          "lone": true,
+                          "header": {
+                            "content": {
+                              "mod": "tern-pane"
+                            },
+                            "program_background": true,
+                            "height": 32
+                          },
+                          "corners": {
+                            "radii": [
+                              12,
+                              12,
+                              12,
+                              12
+                            ],
+                            "outside": "chrome"
+                          }
+                        }
                       }
                     }
-                  }
+                  ]
                 },
                 {
                   "id": "panel",
