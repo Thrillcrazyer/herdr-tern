@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"; import { mkdtempSync, mkdirSync,
 const tmp = process.env.HERDR_TERN_HOME = mkdtempSync(join(tmpdir(), "tern-remote-"));
 const at = (f) => new URL(`../mods/tern/bridge/${f}`, import.meta.url);
 const { Chat, Agent } = await import(at("acp.mjs"));
-const { reach, shellLine, startScript, why, words } = await import(at("remote.mjs"));
+const { installScript, loginThere, reach, shellLine, startScript, why, words } = await import(at("remote.mjs"));
 const fake = fileURLToPath(new URL("fake-agent.mjs", import.meta.url));
 const until = async (f, ms = 8000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error("timeout"); await new Promise((r) => setTimeout(r, 15)); } };
 test.after(() => Agent.stopAll());
@@ -51,5 +51,13 @@ test("the start script: quoting survives, stdin stays, and it says what is missi
   assert.equal(spawnSync("sh", ["-c", shellLine(`read x; printf '%s' "$x \\"q\\" 'one'"`)], { input: "in\n", encoding: "utf8" }).stdout, `in "q" 'one'`);
   const home = join(tmp, "home"); mkdirSync(home, { recursive: true });
   const go = (agent, pack) => spawnSync("sh", ["-c", shellLine(startScript(agent, pack))], { env: { ...process.env, HOME: home }, encoding: "utf8" }).status;
-  assert.equal(go({ cli: "claude", adapter: "x" }, ["x", "1.0.0"]), 92); assert.equal(go({ cli: "no-such-agent" }), 93);
+  mkdirSync(join(home, ".local", "bin"), { recursive: true }); writeFileSync(join(home, ".local", "bin", "tern-test-cli"), "#!/bin/sh\n", { mode: 0o755 });
+  assert.equal(go({ cli: "tern-test-cli", adapter: "x" }, ["x", "1.0.0"]), 92); assert.equal(go({ cli: "no-such-agent" }), 93);
+});
+
+test("installing there: the scripts are sound, and signing in shows a code for Codex", { skip: !sh }, () => {
+  for (const [cli, pack] of [["claude", ["@a/b", "1.0.0"]], ["codex", ["@a/b", "1.0.0"]], ["agy", undefined]]) {
+    const r = spawnSync("sh", ["-n"], { input: installScript({ cli, name: "Agent" }, pack), encoding: "utf8" }); assert.equal(r.status, 0, r.stderr);
+  }
+  assert.match(loginThere({ cli: "codex", login: ["codex", "login"] })[2], /exec codex login --device-auth$/); assert.match(loginThere({ cli: "claude", login: ["claude", "/login"] })[2], /exec claude \/login$/);
 });

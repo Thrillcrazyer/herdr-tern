@@ -89,11 +89,12 @@ function serve() {
   const ops = {
     hello: () => ({ version: VERSION, busy: [...chats.values()].filter((c) => c.state === "working").length, agents: available(), needed: needed() }),
     install: ({ part }) => install(part).then(() => {}),
-    // The adapter of this chat's agent, on the chat's computer; then the chat starts.
+    // This chat's agent and what connects it, on the chat's computer; then the chat starts.
     async setup({ key }) {
-      const c = get(key), pack = PACKS[AGENTS[c.agent].adapter];
-      if (!c.machine || !pack) throw new Error("Nothing to install");
-      await installOn(c.machine, await machineOf(c.machine, which("hc")), pack, which("ssh") ?? "ssh");
+      const c = get(key), agent = AGENTS[c.agent];
+      if (!c.machine) throw new Error("Nothing to install");
+      await machineOf(c.machine, which("hc"));
+      await installOn(c.machine, agent, PACKS[agent.adapter], which("hc"));
       if (c.state === "failed") c.restart();
     },
     stats, processes,

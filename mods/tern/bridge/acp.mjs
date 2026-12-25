@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { join, delimiter, resolve } from "node:path";
 import { Subagents } from "./subagents.mjs";
 import { Activity } from "./activity.mjs";
-import { machineOf, reach, startScript, why } from "./remote.mjs";
+import { loginThere, machineOf, reach, startScript, why } from "./remote.mjs";
 
 export const DATA = process.env.HERDR_TERN_HOME || join(homedir(), ".local", "share", "herdr-tern");
 const ADAPTERS = join(DATA, "agents", "node_modules", "@agentclientprotocol");
@@ -503,7 +503,7 @@ export class Chat {
     this.need = e.need ?? null;
     this.loading = false;
     this.error = e.message ?? String(e);
-    this.login = this.isAuth(e) ? AGENTS[this.agent]?.login ?? null : null;
+    this.login = !this.isAuth(e) || !AGENTS[this.agent] ? null : this.machine ? loginThere(AGENTS[this.agent]) : AGENTS[this.agent].login;
     // An agent reads who is signed in when it starts.
     if (this.login) this.link?.retire();
     this.unlink();
