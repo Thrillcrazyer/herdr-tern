@@ -1,6 +1,6 @@
 # Tern for Herdr
 
-Claude Code, Codex and Antigravity as native chat panels inside [Herdr](https://herdr.dev), driven directly over the [Agent Client Protocol](https://agentclientprotocol.com) instead of through a terminal. A Herdr layout with one mod. The interface text is Korean.
+Claude Code, Codex and Antigravity as native chat panels inside [Herdr](https://herdr.dev), driven directly over the [Agent Client Protocol](https://agentclientprotocol.com) instead of through a terminal. A Herdr layout with two mods.
 
 ![Tern](preview.png)
 
@@ -22,7 +22,14 @@ The first launch offers a button that installs the Claude and Codex adapters fro
 
 You can also ask an agent in Herdr: *"Add the layout github.com/Thrillcrazyer/herdr-tern"*.
 
-**Remove it:** switch to another layout, then delete `mods/tern` and `layouts/tern.json` from the Herdr home (`~/.config/herdr-app`) and the folder `~/.local/share/herdr-tern`.
+**Remove it:** switch to another layout, then delete `mods/tern`, `mods/tern-tabs` and `layouts/tern.json` from the Herdr home (`~/.config/herdr-app`) and the folder `~/.local/share/herdr-tern`.
+
+## What is in it
+
+- Chats with Claude Code, Codex and Antigravity: tools, diffs, permissions, model and mode, past conversations, several chats on one screen.
+- What the agents of an agent are doing, `/btw` for a side question, and bots you give a standing task.
+- Web pages, HTML and PDF beside the chat.
+- A TODO list, Git, and a Resource panel for every computer that has a space.
 
 ## Keys in the chat
 
