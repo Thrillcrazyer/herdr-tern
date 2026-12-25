@@ -24,7 +24,7 @@ export function resumeCommand(view, cx, text) {
 
 export function startNew(view, cx) {
   view.menu = null;
-  if (view.head?.state === "working") return openChat(view.agent.id, "tab", view.cwd);
+  if (view.head?.state === "working") return openChat(view.agent.id, "tab", view);
   view.recent = undefined;
   view.ask(cx, "switch", { session: null });
 }
@@ -78,7 +78,7 @@ function pick(view, cx, s, apart = false) {
   if (s.id === view.head?.sessionId) return view.input.focus();
   const there = s.chat && openChats().find((c) => c.key === s.chat);
   if (there && panes().some((p) => p.pane === there.pane)) return run("pane.focus", { pane: there.pane });
-  if (apart || view.head?.state === "working") return openChat(view.agent.id, "tab", s.cwd ?? view.cwd, { session: s.id, title: s.title });
+  if (apart || view.head?.state === "working") return openChat(view.agent.id, "tab", { cwd: s.cwd ?? view.cwd, machine: view.machine }, { session: s.id, title: s.title });
   view.resumed();
   view.ask(cx, "switch", { session: s.id, cwd: s.cwd, title: s.title });
   view.input.focus();

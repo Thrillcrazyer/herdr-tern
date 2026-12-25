@@ -21,7 +21,8 @@ export class ChatView {
   constructor(p, cx) {
     this.key = p.key ?? "chat";
     this.agent = agentOf(p.agent ?? "claude");
-    this.cwd = p.cwd ?? home();
+    this.machine = p.machine ?? null; // the computer it runs on, null for this one
+    this.cwd = p.cwd ?? (this.machine ? "~" : home());
     this.first = { session: p.session ?? null, title: p.title ?? null }; // opened on a past conversation
     this.agentLogs = new Map(); // what the opened agents did (agents.js)
     this.opened = Date.now();
@@ -94,7 +95,7 @@ export class ChatView {
       try {
         if (!this.epoch) {
           const late = cx.sleep(15_000).then(() => { throw new Error("The bridge doesn't answer"); });
-          const r = await Promise.race([api("open", { key: this.key, agent: this.agent.id, cwd: this.cwd, ...this.first }), late]);
+          const r = await Promise.race([api("open", { key: this.key, agent: this.agent.id, cwd: this.cwd, machine: this.machine, ...this.first }), late]);
           if (this.gone) return;
           this.apply(r);
           this.draw(cx, r.entries);
@@ -149,7 +150,8 @@ export class ChatView {
     this.skew = Date.now() - r.now;
     if (end || r.full) this.stick = true;
     if (r.head.agent !== this.agent.id) this.agent = agentOf(r.head.agent);
-    this.cwd = r.head.cwd;
+    this.cwd = r.head.cwd ?? "~";
+    this.machine = r.head.machine ?? null;
     this.tell(before, r.head);
     this.present();
   }
@@ -180,7 +182,7 @@ export class ChatView {
     if (!this.pane || !this.head) return;
     const agents = this.head.agentsRunning ?? 0;
     const state = this.head.permissions.length ? "blocked" : agents && this.head.state === "ready" ? "working" : this.head.state;
-    announce("tern.chats", this.key, { key: this.key, lasting: Boolean(this.head.bot), pane: this.pane, agent: this.agent.id, title: this.head.title, cwd: this.cwd, state, agents, opened: this.opened, quota: this.head.quota?.slice(0, 4) ?? null });
+    announce("tern.chats", this.key, { key: this.key, lasting: Boolean(this.head.bot), pane: this.pane, agent: this.agent.id, title: this.head.title, cwd: this.cwd, machine: this.machine, state, agents, opened: this.opened, quota: this.head.quota?.slice(0, 4) ?? null });
   }
 
   ask(cx, op, body = {}) {
@@ -318,7 +320,7 @@ export class ChatView {
   resumed() { this.shown = SHOWN; this.stick = true; this.problem = null; this.agentLogs.clear(); }
 
   link(url, cx) {
-    if (/^https?:/i.test(url)) return openPage(url, { from: this.key, cwd: this.cwd });
+    if (/^https?:/i.test(url)) return openPage(url, { from: this.key, cwd: this.cwd, machine: this.machine });
     let path = url.replace(/^file:\/\/(localhost)?/i, "").replace(/^\/(?=[A-Za-z]:)/, "").replace(/#.*$/, "").replace(/:\d+(:\d+)?$/, "");
     try { path = decodeURIComponent(path); } catch {}
     this.file(path);
@@ -327,7 +329,8 @@ export class ChatView {
   // A file an agent names is shown, never run: HTML in the reader, others where they are.
   file(path) {
     const full = /^([A-Za-z]:[\\/]|\/)/.test(path) ? path : `${this.cwd}/${path}`;
-    if (isHtml(full)) return openPage(full, { from: this.key, cwd: this.cwd });
+    if (isHtml(full)) return openPage(full, { from: this.key, cwd: this.cwd, machine: this.machine });
+    if (this.machine) { this.problem = `${full} is on ${this.machine}`; return; }
     if (win()?.platform === "windows") exec("explorer.exe", [`/select,${full.replaceAll("/", "\\")}`]).catch(() => {});
     else exec(win()?.platform === "macos" ? "open" : "xdg-open", win()?.platform === "macos" ? ["-R", full] : [full.replace(/\/[^/]*$/, "")]).catch(() => {});
   }
@@ -373,11 +376,12 @@ export class ChatView {
       .when(Boolean(h?.bot), (e) => e.child(div().id("bot-page").cursor_pointer().tooltip(`${h.bot?.name}'s page`).on_click(() => openBot(h.bot.id, "right")).child(botFace(t, h.bot, 22))))
       .child(mark(t, this.agent, 15))
       .when(this.width >= 240, (e) => e.child(div().id("mode").flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "22")).text_color(t.accent).text_size(9.5).font_bold().tooltip("Chat mode · Ctrl+Shift+M switches to the terminal").child("CHAT")))
+      .when(Boolean(this.machine), (e) => e.child(div().flex_none().max_w(110).truncate().px(5).py(1).rounded(4).bg(tint(t.working, "22")).text_color(t.working).text_size(10.5).child(this.machine)))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(h?.title ?? baseName(this.cwd)))
       .when(Boolean(h?.canList), (e) => e.child(iconButton(t, "history", "history", "Past chats", (cx) => this.history(cx), { on: this.menu === "history" })))
       .child(iconButton(t, "new", "plus", "New chat", (cx) => startNew(this, cx), { disabled: h?.state === "starting" }))
       .child(iconButton(t, "beside", "columns", "Open a chat, terminal or PDF beside this", (cx) => { this.menu = this.menu === "beside" ? null : "beside"; cx.notify(); }, { on: this.menu === "beside" }))
-      .when(this.width >= 400, (e) => e.child(iconButton(t, "page", "globe", "Open HTML or PDF", () => openPage("", { from: newKey(), cwd: this.cwd }))))
+      .when(this.width >= 400, (e) => e.child(iconButton(t, "page", "globe", "Open HTML or PDF", () => openPage("", { from: newKey(), cwd: this.cwd, machine: this.machine }))))
       .child(iconButton(t, "end", "close", "End chat (it stays in Past chats)", (cx) => this.end(cx)));
   }
 
@@ -426,7 +430,7 @@ export class ChatView {
     const small = this.width < 460 || (this.room?.h ?? 700) < 420;
     return this.column(v_flex().w_full().mt(small ? 0 : 40).p(small ? 14 : 24).gap(small ? 8 : 16).rounded(16).bg(t.surface).border_1().border_color(t.border)
       .child(h_flex().gap(16).items_center().child(mark(t, this.agent, small ? 26 : 44))
-        .child(v_flex().min_w(0).child(div().text_size(small ? 15 : 20).font_semibold().child(this.agent.name)).child(div().truncate().text_size(12).text_color(t.dim).child(this.cwd))))
+        .child(v_flex().min_w(0).child(div().text_size(small ? 15 : 20).font_semibold().child(this.agent.name)).child(div().truncate().text_size(12).text_color(t.dim).child(this.machine ? `${this.machine} · ${this.cwd}` : this.cwd))))
       .child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.muted)
         .when(!failed && h?.state !== "ready", (e) => e.child(spinner(t.accent)))
         .child(div().flex_1().min_w(0).whitespace_normal().child(failed ? "Couldn't connect" : h?.state === "ready" ? "Enter to send · Shift+Enter for a new line · ↑↓ earlier messages · / commands · drop a file to insert its path" : h?.loading ? "Loading the past chat…" : "Connecting over ACP…")))
@@ -573,9 +577,21 @@ export class ChatView {
 
   failed(t, h) {
     return this.card(t, t.blocked, div().whitespace_normal().max_h(120).overflow_hidden().child(h.error ?? "The agent stopped"),
-      h_flex().gap(8).when(Boolean(h.login), (e) => e.child(button(t, "login", "Sign in from a terminal", () => run("terminal.open", { argv: h.login, folder: this.cwd, place: "down" }), { primary: true, iconName: "terminal" })))
+      h_flex().gap(8).when(h.need === "agent", (e) => e.child(this.setting ? h_flex().gap(7).items_center().text_color(t.muted).child(spinner(t.accent)).child(`Installing on ${this.machine}…`) : button(t, "setup", `Install on ${this.machine}`, (cx) => this.setup(cx), { primary: true })))
+        .when(Boolean(h.login), (e) => e.child(button(t, "login", "Sign in from a terminal", () => run("terminal.open", { argv: h.login, folder: this.cwd, place: "down" }), { primary: true, iconName: "terminal" })))
         .child(button(t, "restart", "Restart", (cx) => this.ask(cx, "restart"), { iconName: "reload" }))
         .when(Boolean(h.unopened), (e) => e.child(button(t, "fresh", "New chat", (cx) => startNew(this, cx), { iconName: "plus" }))));
+  }
+
+  /** Puts the agent's adapter on the chat's computer (npm, in the person's own folder there). */
+  setup(cx) {
+    this.setting = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { await api("setup", { key: this.key }); this.problem = null; } catch (e) { this.problem = e.message; }
+      this.setting = false;
+      cx.notify();
+    });
   }
 
   permission(t, p, count) {
@@ -599,7 +615,7 @@ export class ChatView {
   options(t, h) {
     if (this.menu === "beside") {
       const others = elsewhere().length;
-      return this.list(t, [...AGENTS.map((a) => ({ id: a.id, name: a.name, note: `New chat in ${baseName(this.cwd)}`, pick: (cx) => { this.menu = null; cx.notify(); openChat(a.id, "grid", this.cwd); } })),
+      return this.list(t, [...AGENTS.map((a) => ({ id: a.id, name: a.name, note: `New chat in ${baseName(this.cwd)}`, pick: (cx) => { this.menu = null; cx.notify(); openChat(a.id, "grid", this); } })),
         { id: "terminal", name: "Terminal", note: "New terminal beside this", pick: (cx) => { this.menu = null; cx.notify(); openTerminal("grid"); } },
         { id: "page", name: "PDF · HTML", note: "Choose a file to open beside this", pick: (cx) => { this.menu = null; cx.notify(); cx.spawn(async (cx) => { try { await pickPages("grid", this.key); } catch (e) { this.problem = e.message; cx.notify(); } }); } },
         ...(others ? [{ id: "gather", name: "Gather chats from other tabs", note: `${others}`, pick: (cx) => { this.menu = null; cx.notify(); gather(); } }] : [])]);

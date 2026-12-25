@@ -9,13 +9,14 @@ import { homedir } from "node:os";
 import { join, delimiter, resolve } from "node:path";
 import { Subagents } from "./subagents.mjs";
 import { Activity } from "./activity.mjs";
+import { machineOf, reach, startScript, why } from "./remote.mjs";
 
 export const DATA = process.env.HERDR_TERN_HOME || join(homedir(), ".local", "share", "herdr-tern");
 const ADAPTERS = join(DATA, "agents", "node_modules", "@agentclientprotocol");
 const isWin = process.platform === "win32";
 const MAX_OUTPUT = 24_000; // characters of one tool's output kept for the screen
 
-function which(name) {
+export function which(name) {
   const exts = isWin ? [".exe", ".cmd", ".bat"] : [""];
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!dir) continue;
@@ -33,10 +34,14 @@ export const AGENTS = {
   claude: { name: "Claude Code", cli: "claude", login: ["claude", "/login"], steer: true, adapter: "claude-agent-acp" },
 };
 
-/** The command that starts `id` speaking ACP. Throws with what's missing. */
-export function launch(id) {
+// The adapters at the versions this bridge was made for, here and on other computers.
+export const PACKS = { "claude-agent-acp": ["@agentclientprotocol/claude-agent-acp", "0.119.2"], "codex-acp": ["@agentclientprotocol/codex-acp", "2.18.0"] };
+
+/** The command that starts `id` speaking ACP, on `machine` if there is one. Throws with what's missing. */
+export function launch(id, machine = null) {
   const agent = AGENTS[id];
   if (!agent) throw new Error(`Unknown agent: ${id}`);
+  if (machine) return machineOf(machine, which("hc")).then((m) => reach(m, startScript(agent, PACKS[agent.adapter]), { ssh: which("ssh") ?? "ssh" }));
   const cli = which(agent.cli);
   if (!agent.adapter) {
     if (!cli) throw new Error(`${agent.cli} is not on PATH`);
@@ -131,18 +136,19 @@ const IDLE = 90_000;    // a process without a chat stays this long, for the nex
 
 /** One agent process and the sessions in it. */
 export class Agent {
-  static of(id, spec = launch) {
-    const now = live.get(id);
+  static of(id, spec = launch, machine = null) {
+    const slot = machine ? `${id} ${machine}` : id, now = live.get(slot);
     if (now && !now.dead && now.spec === spec) return now;
-    const a = new Agent(id, spec);
-    live.set(id, a);
+    const a = new Agent(id, spec, machine);
+    live.set(a.slot = slot, a);
     return a;
   }
 
   static stopAll() { for (const a of [...live.values()]) a.stop(); }
 
-  constructor(id, spec) {
-    Object.assign(this, { id, spec, name: AGENTS[id]?.name ?? id });
+  constructor(id, spec, machine = null) {
+    Object.assign(this, { id, spec, machine, slot: id, name: AGENTS[id]?.name ?? id });
+    this.home = machine ? null : homedir();
     this.pending = new Map(); // JSON-RPC requests we sent
     this.chats = new Set();
     this.sessions = new Map(); // session id -> chat
@@ -152,22 +158,28 @@ export class Agent {
   }
 
   /** New chats get another process; this one ends with its last chat. */
-  retire() { if (live.get(this.id) === this) live.delete(this.id); this.retired = true; if (!this.chats.size) this.stop(); }
+  retire() { if (live.get(this.slot) === this) live.delete(this.slot); this.retired = true; if (!this.chats.size) this.stop(); }
 
   ready() { return this.started ??= this.start(); }
 
   async start() {
-    const { command, args, env } = this.spec(this.id);
+    const { command, args, env } = await this.spec(this.id, this.machine);
+    if (this.dead) throw new Error("Stopped");
     // Every session says its own folder; the process itself stands in the person's home.
     const proc = this.proc = spawn(command, args, { cwd: homedir(), env: cleanEnv(env), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     let stderr = "";
     proc.stderr.on("data", (d) => { stderr = (stderr + d).slice(-2000); });
     proc.stdin.on("error", () => {});
     proc.on("error", (e) => this.gone(e.message));
-    proc.on("exit", (code) => this.gone(`${this.name} stopped (exit ${code}).${stderr ? "\n" + stderr.trim().split("\n").slice(-4).join("\n") : ""}`));
+    proc.on("exit", (code) => {
+      const known = this.machine && !this.home ? why(code, AGENTS[this.id], this.machine) : null;
+      const last = stderr ? "\n" + stderr.trim().split("\n").slice(-4).join("\n") : "";
+      this.gone(known ? known.message + (known.more ? last : "") : `${this.name} stopped (exit ${code}).${last}`, known?.need);
+    });
     createInterface({ input: proc.stdout }).on("line", (line) => {
       let msg;
       try { msg = JSON.parse(line); } catch { return; }
+      if (msg?.tern) { this.home = msg.tern.home; return; }
       try { this.receive(msg); } catch (e) { console.error("receive", e); }
     });
     const init = await this.request("initialize", {
@@ -211,12 +223,12 @@ export class Agent {
     this.idle = setTimeout(() => { if (!this.chats.size) this.stop(); }, this.retired ? 1500 : IDLE);
   }
 
-  gone(message) {
+  gone(message, need = null) {
     if (this.dead) return;
     this.dead = true;
     clearTimeout(this.idle);
-    if (live.get(this.id) === this) live.delete(this.id);
-    for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(new Error(message)); }
+    if (live.get(this.slot) === this) live.delete(this.slot);
+    for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(Object.assign(new Error(message), need ? { need } : {})); }
     this.pending.clear();
     for (const c of [...this.chats]) c.lost(this, message);
     this.chats.clear();
@@ -284,8 +296,8 @@ export class Agent {
 }
 
 export class Chat {
-  constructor({ key, agent, cwd, sessionId = null, title = null }, onSave = () => {}, spec = launch) {
-    Object.assign(this, { key, agent, cwd, sessionId, title, onSave, spec });
+  constructor({ key, agent, cwd, machine = null, sessionId = null, title = null }, onSave = () => {}, spec = launch) {
+    Object.assign(this, { key, agent, cwd, machine, sessionId, title, onSave, spec });
     this.rev = 1;
     this.nextEntry = 1;
     this.entries = [];
@@ -319,8 +331,8 @@ export class Chat {
 
   head(all = true) {
     return {
-      key: this.key, agent: this.agent, name: AGENTS[this.agent]?.name ?? this.agent, cwd: this.cwd,
-      sessionId: this.sessionId, title: this.title, state: this.state, error: this.error, login: this.login,
+      key: this.key, agent: this.agent, name: AGENTS[this.agent]?.name ?? this.agent, cwd: this.cwd, machine: this.machine, need: this.need ?? null,
+      sessionId: this.copy ?? this.sessionId, title: this.title, state: this.state, error: this.error, login: this.login,
       usage: this.usage, quota: this.quota, account: this.account,
       permissions: this.permissions.map(({ id, title, detail, options, by }) => ({ id, title, detail, options, by })),
       agentsRunning: this.agents.running, unopened: this.state === "failed" && this.unopened === true,
@@ -382,15 +394,16 @@ export class Chat {
 
   async start() {
     this.state = "starting";
-    this.error = this.login = null;
+    this.error = this.login = this.need = null;
     this.touch();
-    const link = this.link = Agent.of(this.agent, this.spec);
+    const link = this.link = Agent.of(this.agent, this.spec, this.machine);
     link.join(this);
     try {
       await link.ready();
       if (this.link !== link) return; // closed or restarted meanwhile
       this.quota = link.quota ?? this.quota;
       this.account = link.account ?? this.account;
+      if (this.machine) this.cwd = !this.cwd ? link.home : this.cwd.replace(/^~(?=$|\/)/, link.home);
       await this.session(this.sessionId);
     } catch (e) {
       if (this.link === link || (this.link === null && this.state === "starting")) this.fail(e);
@@ -406,18 +419,32 @@ export class Chat {
       this.clear();
       this.loading = true;
       this.sessionId = sessionId;
+      this.copy = null;
       this.used = true;
       link.early.delete(sessionId); // late words from before it was put away: the history has them
       link.bind(sessionId, this);
       this.touch();
       try {
-        result = await link.request("session/load", { ...params, sessionId }, 180_000);
+        try { result = await link.request("session/load", { ...params, sessionId }, 180_000); } catch (e) {
+          // Codex lets one program write a conversation, and a terminal has this one: a copy is read.
+          if (!/active writer/i.test(e.message ?? "") || !link.canFork || this.link !== link) throw e;
+          link.release(sessionId, this);
+          const { sessionId: id } = await link.request("session/fork", { ...params, sessionId }, 60_000);
+          this.sessionId = id;
+          this.copy = sessionId;
+          if (this.link !== link) return this.dropCopy(link);
+          link.early.delete(id);
+          link.bind(id, this);
+          result = await link.request("session/load", { ...params, sessionId: id }, 180_000);
+        }
         if (this.link !== link) return;
         this.endTurn(null);
+        if (this.copy) this.add({ kind: "note", text: "This chat is open in a terminal, so this is a copy of it up to now. What you write here goes on in the copy." });
       } catch (e) {
         this.loading = false;
         if (this.link !== link || link.dead || this.isAuth(e)) throw e;
-        link.release(sessionId, this);
+        link.release(this.sessionId, this);
+        this.dropCopy(link);
         // Its id stays: "Restart" tries again, and a new conversation is the person's choice.
         throw Object.assign(new Error(`Couldn't open the past chat: ${e.message}`), { unopened: true });
       }
@@ -458,11 +485,22 @@ export class Chat {
     }));
   }
 
+  /** A copy nobody wrote in isn't kept: the chat is the conversation it came from again. */
+  dropCopy(link) {
+    if (!this.copy) return;
+    const sessionId = this.sessionId;
+    this.sessionId = this.copy;
+    this.copy = null;
+    if (link && !link.dead && link.canDelete) link.request("session/delete", { sessionId }, 30_000).catch(() => rememberFork(sessionId));
+    else rememberFork(sessionId);
+  }
+
   isAuth(e) { return e.code === -32000 || /auth|sign.?in|log.?in|credential/i.test(e.message ?? ""); }
 
   fail(e) {
     this.state = "failed";
     this.unopened = e.unopened === true;
+    this.need = e.need ?? null;
     this.loading = false;
     this.error = e.message ?? String(e);
     this.login = this.isAuth(e) ? AGENTS[this.agent]?.login ?? null : null;
@@ -472,12 +510,13 @@ export class Chat {
     this.touch();
   }
 
-  unlink() { const link = this.link; this.agents.settle("cancelled"); this.link = null; this.permissions = []; link?.leave(this); }
+  unlink() { const link = this.link; this.agents.settle("cancelled"); this.link = null; this.permissions = []; link?.release(this.sessionId, this); this.dropCopy(link); link?.leave(this); }
 
   /** The process ended by itself. A chat at rest comes back in a new one, unless that just happened. */
   lost(link, message) {
     if (link !== this.link) return;
     this.link = null;
+    this.dropCopy(null);
     this.agents.settle("cancelled");
     this.permissions = [];
     for (const q of this.queue) q.held = true; // what a crash interrupted isn't followed by the next order
@@ -513,7 +552,7 @@ export class Chat {
     this.touch();
   }
 
-  save() { this.onSave({ key: this.key, agent: this.agent, cwd: this.cwd, sessionId: this.used ? this.sessionId : null, title: this.title, at: Date.now() }); }
+  save() { this.onSave({ key: this.key, agent: this.agent, cwd: this.cwd, ...(this.machine ? { machine: this.machine } : {}), sessionId: this.used ? this.copy ?? this.sessionId : null, title: this.title, at: Date.now() }); }
 
   // ---- the transcript
 
@@ -796,6 +835,7 @@ export class Chat {
     this.turnStarted = Date.now();
     if (!this.title) this.title = (text || attachments[0]?.name || "").split("\n")[0].slice(0, 80);
     this.said(q);
+    this.copy = null; // written in: from here it is a conversation of its own
     this.save();
     const link = this.link;
     try {
@@ -875,9 +915,16 @@ export class Chat {
   /** Past conversations of this folder, or (`all`) of every folder. */
   async sessions(cursor, all = false) {
     if (!this.link?.canList) return { sessions: [], next: null };
-    const r = await this.link.request("session/list", { ...(all ? {} : { cwd: resolve(this.cwd) }), ...(cursor ? { cursor } : {}) }, 60_000);
-    const hidden = new Set(forks());
-    return { sessions: (r.sessions ?? []).filter((s) => !hidden.has(s.sessionId)).map((s) => ({ id: s.sessionId, title: s.title || "Untitled", at: s.updatedAt ?? null, cwd: s.cwd ?? null })), next: r.nextCursor ?? null };
+    const hidden = new Set([...forks(), ...(this.copy ? [this.sessionId] : [])]), found = [], folder = all ? {} : { cwd: this.machine ? this.cwd : resolve(this.cwd) };
+    // Programs that ask `claude -p /usage` now and then leave a conversation each time, hundreds in all:
+    // one that is only such a command has nothing to read, and would bury those from the terminal.
+    for (let page = 0; page < 20; page++) {
+      const r = await this.link.request("session/list", { ...folder, ...(cursor ? { cursor } : {}) }, 60_000);
+      found.push(...(r.sessions ?? []).filter((s) => !hidden.has(s.sessionId) && !/^\s*\/[\w:-]+\s*$/.test(s.title ?? "")));
+      cursor = r.nextCursor ?? null;
+      if (!cursor || found.length >= 30) break;
+    }
+    return { sessions: found.map((s) => ({ id: s.sessionId, title: s.title || "Untitled", at: s.updatedAt ?? null, cwd: s.cwd ?? null })), next: cursor };
   }
 
   clear() { for (const a of [...this.asides]) this.dismiss(a.id); this.agents.reset(); this.activityFor.reset(); this.entries = []; this.usage = null; this.rev++; this.cleared = this.rev; }
@@ -893,6 +940,7 @@ export class Chat {
     this.state = "starting";
     this.clear();
     this.link.release(this.sessionId, this);
+    this.dropCopy(this.link);
     this.sessionId = null;
     this.touch();
     const link = this.link;

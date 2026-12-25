@@ -54,7 +54,7 @@ test("a message in the middle of an answer doesn't cut it", async () => {
   assert.equal(said(c)[0], "Rivers are long"); c.close();
 });
 test("history: by agent and folder, newest last, once each", () => {
-  for (const x of ["a", "b", "a"]) record("claude", home, x); record("codex", home, "z");
+  for (const x of ["a", "b", "a"]) record({ agent: "claude", cwd: home }, x); record({ agent: "codex", cwd: home }, "z"); record({ agent: "claude", cwd: home, machine: "box" }, "there");
   assert.deepEqual(recall({ agent: "claude", cwd: home + "/", entries: [{ kind: "user", text: "b" }, { kind: "user", text: "<command-name>/x</command-name>" }] }), ["a", "b"]);
 });
 test("recall walks and gives the draft back", () => {

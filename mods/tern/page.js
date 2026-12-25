@@ -12,6 +12,7 @@ export class PageView {
     this.key = p.key ?? "page";
     this.from = p.from ?? null;
     this.cwd = p.cwd ?? null;
+    this.machine = p.machine ?? null; // whose files a path names
     this.trail = [];
     this.mode = "reader";
     this.goto = shared("tern.goto")?.n ?? 0;
@@ -64,7 +65,7 @@ export class PageView {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const page = await api("page", { target, cwd: this.cwd, dark: settings()?.dark !== false, home: appHome() });
+        const page = await api("page", { target, cwd: this.cwd, machine: this.machine, dark: settings()?.dark !== false, home: appHome() });
         if (turn !== this.turn) return;
         if (this.page && !back && this.page.url !== page.url) this.trail.push(this.page.url);
         this.page = page;
@@ -139,7 +140,7 @@ export class PageView {
   render(cx) {
     const t = theme(), page = this.page;
     const go = shared("tern.goto");
-    if (go?.key === this.key && go.n > this.goto) { this.goto = go.n; if (go.cwd) this.cwd = go.cwd; cx.timer.after(0, (cx) => this.open(go.url, cx)); }
+    if (go?.key === this.key && go.n > this.goto) { this.goto = go.n; if (go.cwd) { this.cwd = go.cwd; this.machine = go.machine ?? null; } cx.timer.after(0, (cx) => this.open(go.url, cx)); }
     const target = openChats().find((c) => c.key === this.from) ?? openChats().find((c) => c.key === shared("tern.last")) ?? openChats()[0];
     // An agent has just finished: a page of this computer may be what it changed.
     const busy = target?.state === "working" || target?.state === "blocked";

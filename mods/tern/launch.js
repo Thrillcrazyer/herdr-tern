@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { theme, run, openOverlay, closeOverlay, settings, setShared, checking, nextCommand, notify } from "herdr";
-import { AGENTS, MOD, PLACES, agentOf, api, elsewhere, folderHere, gather, openChat, otherMode, reap, openChats, openPage, openTerminal, pickPages, placeNow, unstick } from "./api.js";
+import { AGENTS, MOD, PLACES, agentOf, api, elsewhere, gather, here, openChat, otherMode, reap, openChats, openPage, openTerminal, pickPages, placeNow, unstick } from "./api.js";
 import { gather as readMeters } from "./meters.js";
 import { helpers, refocus } from "./helpers.js";
 import { follow as followBots, botsHead, stripBots } from "./bots.js";
@@ -11,7 +11,8 @@ import { button, glyph, iconButton, mark, needs, tint } from "./ui.js";
 export class LaunchView {
   constructor(p, cx) {
     this.overlay = p.overlay;
-    this.cwd = p.cwd ?? folderHere();
+    this.spot = p.at ?? here();
+    this.cwd = this.spot.cwd ?? "~";
     this.where = placeNow();
     this.at = 0;
     this.counts = {};
@@ -35,11 +36,11 @@ export class LaunchView {
     });
   }
 
-  start(agent) { closeOverlay(this.overlay); openChat(agent.id, this.where, this.cwd); }
+  start(agent) { closeOverlay(this.overlay); openChat(agent.id, this.where, this.spot); }
   /** Several at once, on one screen. */
-  startAll() { closeOverlay(this.overlay); for (const a of AGENTS) for (let i = 0; i < (this.counts[a.id] ?? 0); i++) openChat(a.id, "grid", this.cwd); }
+  startAll() { closeOverlay(this.overlay); for (const a of AGENTS) for (let i = 0; i < (this.counts[a.id] ?? 0); i++) openChat(a.id, "grid", this.spot); }
   count(id, by, cx) { this.counts[id] = Math.max(0, Math.min(6, (this.counts[id] ?? 0) + by)); cx.notify(); }
-  page() { const url = this.url.value().trim(); if (!url) return; closeOverlay(this.overlay); openPage(url, { cwd: this.cwd, where: this.where === "grid" ? "right" : this.where }); }
+  page() { const url = this.url.value().trim(); if (!url) return; closeOverlay(this.overlay); openPage(url, { cwd: this.spot.cwd, machine: this.spot.machine, where: this.where === "grid" ? "right" : this.where }); }
 
   render() {
     const t = theme();
@@ -61,13 +62,13 @@ export class LaunchView {
           div().id(`place-${id}`).px(9).py(3).rounded(6).cursor_pointer().text_size(11.5).bg(this.where === id ? t.selected : "#00000000")
             .text_color(this.where === id ? t.foreground : t.muted)
             .on_click((_e, cx) => { this.where = id; setShared("tern.place", id); cx.notify(); }).child(label)))))
-      .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(glyph("terminal", 12, t.dim)).child(div().truncate().child(this.cwd)))
+      .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(glyph("terminal", 12, t.dim)).child(div().truncate().child(this.spot.machine ? `${this.spot.machine} · ${this.cwd}` : this.cwd)))
       .child(v_flex().gap(4).children(AGENTS.map((a, i) => h_flex().id(`agent-${a.id}`).h(54).px(12).gap(12).items_center().rounded(12).cursor_pointer()
         .border_1().border_color(i === this.at ? t.accent : t.border).bg(i === this.at ? tint(t.accent, "14") : t.surface).hover((s) => s.bg(t.hover))
         .on_click(() => this.start(a))
         .child(mark(t, a, 22))
         .child(v_flex().flex_1().min_w(0).child(div().font_medium().child(a.name))
-          .child(div().text_size(11.5).truncate().text_color(this.missing[a.id] ? t.blocked : t.dim).child(this.missing[a.id] ?? "Direct over ACP · this computer")))
+          .child(div().text_size(11.5).truncate().text_color(this.missing[a.id] && !this.spot.machine ? t.blocked : t.dim).child(this.spot.machine ? `Direct over ACP · ${this.spot.machine}` : this.missing[a.id] ?? "Direct over ACP · this computer")))
         .child(h_flex().flex_none().gap(2).items_center().text_size(12.5)
           .child(iconButton(t, `less-${a.id}`, "minus", "One fewer", (cx) => this.count(a.id, -1, cx), { disabled: !this.counts[a.id] }))
           .child(div().w(16).text_center().text_color(this.counts[a.id] ? t.foreground : t.dim).child(String(this.counts[a.id] ?? 0)))
@@ -110,7 +111,7 @@ export class StripView {
     if (narrow) return root.items_center().children([...starters, ...others].map((e) => e.w(30).flex_none()));
     return root
       .child(h_flex().gap(5).children(starters)
-        .child(iconButton(t, "launcher", "plus", "Open a chat, HTML or PDF…", () => openOverlay({ mod: MOD, kind: "dialog", width: 460, height: 470, props: { cwd: folderHere() } }))))
+        .child(iconButton(t, "launcher", "plus", "Open a chat, HTML or PDF…", () => openOverlay({ mod: MOD, kind: "dialog", width: 460, height: 470, props: { at: here() } }))))
       .child(h_flex().gap(5).children(others))
       .when(chats.length > 1 && apart > 0, (e) => e.child(h_flex().id("gather").h(26).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer().text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover))
         .tooltip("Moves the chats in other tabs to this tab").on_click(() => gather()).child(glyph("columns", 13, t.muted)).child("Gather on one screen")))

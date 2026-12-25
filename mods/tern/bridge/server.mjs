@@ -10,7 +10,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, openSy
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Agent, Chat, AGENTS, DATA, available } from "./acp.mjs";
+import { Agent, Chat, AGENTS, DATA, PACKS, available, which } from "./acp.mjs";
+import { fetchFile, installOn, machineOf } from "./remote.mjs";
 import { address, openPage, shotsIn, sweep } from "./page.mjs";
 import { isPdf, openPdf, paint } from "./pdf.mjs";
 import { Bots } from "./bots.mjs";
@@ -88,10 +89,17 @@ function serve() {
   const ops = {
     hello: () => ({ version: VERSION, busy: [...chats.values()].filter((c) => c.state === "working").length, agents: available(), needed: needed() }),
     install: ({ part }) => install(part).then(() => {}),
+    // The adapter of this chat's agent, on the chat's computer; then the chat starts.
+    async setup({ key }) {
+      const c = get(key), pack = PACKS[AGENTS[c.agent].adapter];
+      if (!c.machine || !pack) throw new Error("Nothing to install");
+      await installOn(c.machine, await machineOf(c.machine, which("hc")), pack, which("ssh") ?? "ssh");
+      if (c.state === "failed") c.restart();
+    },
     stats, processes,
     paint,
     math,
-    open({ key, agent, cwd, session = null, title = null }) {
+    open({ key, agent, cwd, machine = null, session = null, title = null }) {
       if (typeof key !== "string" || !key || key.length > 100) throw new Error("A chat needs a key");
       if (bots.has(key)) return bots.open(key).since(0, null);
       if (key.startsWith("bot-")) throw Object.assign(new Error("This bot chat was deleted"), { status: 410 });
@@ -100,8 +108,9 @@ function serve() {
         const old = Object.hasOwn(saved, key) ? saved[key] : null;
         const id = old?.agent ?? agent;
         if (!Object.hasOwn(AGENTS, id)) throw new Error(`Unknown agent: ${id}`);
-        const folder = [old?.cwd, cwd].find((d) => d && isDir(d)) ?? homedir();
-        chat = new Chat({ key, agent: id, cwd: folder, sessionId: old ? old.sessionId ?? null : session, title: old ? old.title ?? null : title }, remember);
+        const on = old ? old.machine ?? null : typeof machine === "string" && machine ? machine : null;
+        const folder = on ? old?.cwd ?? cwd ?? null : [old?.cwd, cwd].find((d) => d && isDir(d)) ?? homedir();
+        chat = new Chat({ key, agent: id, cwd: folder, machine: on, sessionId: old ? old.sessionId ?? null : session, title: old ? old.title ?? null : title }, remember);
         chats.set(key, chat);
         chat.start();
       }
@@ -137,7 +146,7 @@ function serve() {
       });
     },
     rewatch: () => { for (const done of [...watching]) done(); },
-    prompt: ({ key, text, now }) => { const c = get(key); c.prompt(text, now === true); try { record(c.agent, c.cwd, text); } catch (e) { console.error("history", e); } },
+    prompt: ({ key, text, now }) => { const c = get(key); c.prompt(text, now === true); try { record(c, text); } catch (e) { console.error("history", e); } },
     history: ({ key }) => ({ items: recall(get(key)) }),
     btw: ({ key, text }) => ({ id: get(key).btw(text) }),
     goalclear: ({ key }) => get(key).activityFor.clearGoal(),
@@ -161,14 +170,22 @@ function serve() {
     agent: ({ key, id }) => get(key).agents.detail(id),
     stopagent: ({ key, id }) => { get(key).stopAgent(id); },
     switch({ key, session, cwd, title }) {
-      if (cwd && !isDir(cwd)) throw new Error(`No such folder: ${cwd}`);
-      const c = get(key), other = session && [...chats.values()].find((o) => o !== c && o.agent === c.agent && o.sessionId === session && o.state !== "closed");
+      const c = get(key);
+      if (cwd && !c.machine && !isDir(cwd)) throw new Error(`No such folder: ${cwd}`);
+      const other = session && [...chats.values()].find((o) => o !== c && o.agent === c.agent && o.machine === c.machine && o.sessionId === session && o.state !== "closed");
       if (other) throw Object.assign(new Error("This chat is already open in another panel"), { status: 409 });
       return c.switchTo(session ?? null, { cwd, title }).then(() => {});
     },
     restart: ({ key }) => { get(key).restart(); },
     close: ({ key }) => { const c = chats.get(key); c?.close(); chats.delete(key); },
-    page({ target, cwd, dark, home }) {
+    async page({ target, cwd, dark, home, machine }) {
+      if (machine && !/^[a-z]+:\/\//i.test(target)) {
+        // A file of another computer: a copy of it is shown.
+        const path = /^\//.test(target) ? target : `${cwd ?? "."}/${target}`, dir = join(DATA, "pages", createHash("sha256").update(`${machine}:${path}`).digest("hex").slice(0, 16));
+        const bytes = await fetchFile(machine, path, which("hc"));
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(target = join(dir, path.split("/").pop().replace(/[<>:"|?*\\]/g, "_")), bytes, { mode: 0o600 });
+      }
       if (!swept) { swept = true; sweep(shotsIn(home)).catch(() => {}); }
       const url = address(target, cwd);
       return isPdf(url) ? openPdf(url) : openPage(url, { dark, home });

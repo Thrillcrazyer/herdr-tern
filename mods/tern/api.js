@@ -90,13 +90,15 @@ export async function next(key, cx) {
 export const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 export const baseName = (p) => String(p ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || String(p ?? "");
 
-/** The folder a new chat works in: the focused terminal's, on this computer. */
-export function folderHere() {
-  const f = focused(), space = spaces().find((s) => s.active);
-  if (space?.machine) return home();
-  const chat = openChats().find((c) => c.pane === f?.pane);
-  return chat?.cwd || f?.cwd || panes().find((p) => p.tab === f?.tab && p.cwd)?.cwd || space?.folder || home();
+/** Where a new chat works: the shown space's computer (null: this one), and there the focused pane's folder. */
+export function here() {
+  const f = focused(), space = spaces().find((s) => s.active), machine = space?.machine ?? null;
+  const chat = openChats().find((c) => c.pane === f?.pane && (c.machine ?? null) === machine);
+  const cwd = chat?.cwd || f?.cwd || panes().find((p) => p.tab === f?.tab && p.cwd)?.cwd || space?.folder || null;
+  return { machine, cwd: machine ? cwd : cwd || home() }; // the bridge knows another computer's home
 }
+/** The same for what only this computer can do. */
+export const folderHere = () => { const h = here(); return h.machine ? home() : h.cwd; };
 
 // ---- who is open: chats and pages say so in shared state, by key
 
@@ -149,7 +151,7 @@ export function otherMode() {
   if (other) return run("pane.focus", { pane: other.pane });
   if (isChat(now)) return run("terminal.open", { place: "right", folder: chats.find((c) => c.pane === now.pane).cwd });
   const app = /codex/i.test(now.app ?? now.program?.key ?? "") ? "codex" : /antigravity|agy/i.test(now.app ?? now.program?.key ?? "") ? "agy" : "claude";
-  openChat(app, "right", folderHere());
+  openChat(app, "right");
 }
 
 const LEAST = { w: 240, h: 240 };
@@ -220,8 +222,9 @@ export function more() {
 export function unstick() { if (making && Date.now() - making.at > 3000) more(); }
 export function arrived(key) { if (making?.key === key) more(); }
 
-export function openChat(agent, where = placeNow(), cwd = folderHere(), past = {}) {
-  place(where, { view: "chat", agent, cwd, key: newKey(), ...past }, agentOf(agent).short);
+/** `at`: {cwd, machine}, by default where the person is. */
+export function openChat(agent, where = placeNow(), at = here(), past = {}) {
+  place(where, { view: "chat", agent, cwd: at.cwd, ...(at.machine ? { machine: at.machine } : {}), key: newKey(), ...past }, agentOf(agent).short);
 }
 
 // Closing a chat's panel ends the chat, as closing a terminal pane ends its terminal. The window looks for
@@ -256,9 +259,9 @@ export function gather() {
 }
 
 /** Shows a page: in the page pane `from` opened before if it's still there, else in a new one. */
-export function openPage(url, { from = null, cwd = null, where = "right" } = {}) {
+export function openPage(url, { from = null, cwd = null, machine = null, where = "right" } = {}) {
   const pages = entries("tern.pages");
   const mine = Object.entries(pages).find(([, p]) => from && p.from === from && panes().some((x) => x.pane === p.pane));
-  if (mine) return setShared("tern.goto", { key: mine[0], url, cwd, n: Date.now() });
-  place(where, { view: "page", key: newKey(), url, cwd, from }, "Page");
+  if (mine) return setShared("tern.goto", { key: mine[0], url, cwd, machine, n: Date.now() });
+  place(where, { view: "page", key: newKey(), url, cwd, ...(machine ? { machine } : {}), from }, "Page");
 }
