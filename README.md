@@ -48,4 +48,4 @@ Built and tried on Windows 11. The macOS and Linux paths are written but not tri
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except `mods/tern-tabs`: a modified copy of Herdr's `sheet-tabs` mod under the [Apache License 2.0](licenses/Apache-2.0.txt). See [NOTICE](NOTICE).
