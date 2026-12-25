@@ -28,6 +28,14 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 - **Workers:** the agent in a terminal of its own, a tab in the chosen space, in a new git worktree when its folder is in a repository. Terminals labeled `tern.bot=<id>` are listed under the bot.
 - **Schedules:** hourly to weekly or five cron fields, at least 10 minutes apart; each run is a fresh conversation. A schedule the bot proposes stays off until the person turns it on. One missed while the computer was off is made up within 12 hours.
 - **Finished turns** fold to one line: how long, how many tools, lines added and removed. Click to open. An HTML or PDF file the agent wrote gets a button that opens it beside the chat.
+- **Stopping:** Esc or the stop button ends the turn, and what waited in the queue is held until the person sends or drops it. A second press, or 8 seconds without an answer from the agent, gives the chat another process and reads the conversation again. The × in the title row, or closing the pane, ends the chat; quitting Herdr doesn't.
+- **Copying:** a copy button under each message, the person's own too. Marked text is copied when the mouse lets go.
+- **One screen:** new chats, pages and terminals split a pane of the shown tab, the roomiest for chats and pages (a terminal's size comes from its columns and rows) and the focused one for terminals; the sidebar has a button for each (right click: a new tab), and so does the menu in a chat's title row; and a button gathers the space's chats into one tab. An agent that another starts with `hc run` gets a pane beside it, up to four, and typing stays where it was.
+- **Terminal and chat:** `tern.mode` in the command palette goes from a terminal to the tab's chat and back, or opens the missing one. For a key, bind `tern.mode` in `keys.json`, for example `ctrl-shift-m`.
+- **LaTeX:** MathJax draws it on this computer as pictures, in the size of the text.
+- **Git, under Files:** Tern's commit graph with lanes, branch and tag chips; the commit or the working tree below it; stage, commit, fetch, pull, push, branches and diffs.
+- **TODO, above Spaces:** a list to tick off.
+- **Resource, at the right beside Files:** every computer that has a space, compared by CPU, memory, GPU, VRAM or network, and for the chosen one graphs over 5 minutes to an hour, a cell for each core, disks and the busiest programs. The hour is kept while Herdr runs. The button is in `mods/tern-tabs`, a copy of Herdr's `sheet-tabs` with Resource in the place of Changes.
 - **Pages:** links work in both modes. A page from this computer is read again when the agent finishes. PDF pages are drawn as they scroll into view.
 - **Widgets:** click CPU, memory, GPU, disk or usage for a card with a graph and the busiest processes.
 - **Chats outlive the window:** closing or reloading Herdr doesn't end a turn, and a panel that comes back shows its conversation again.

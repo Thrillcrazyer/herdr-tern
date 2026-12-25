@@ -44,18 +44,6 @@
         }
       }
     },
-    "machine_meters": {
-      "kind": "switch",
-      "label": "Resources per computer",
-      "default": true,
-      "set": {
-        "off": {
-          "tern-machines": {
-            "hidden": true
-          }
-        }
-      }
-    },
     "files_git": {
       "kind": "switch",
       "label": "Git under Files",
@@ -370,19 +358,6 @@
           }
         },
         {
-          "id": "tern-machines",
-          "type": "block",
-          "size": {
-            "px": 58
-          },
-          "content": {
-            "mod": "tern",
-            "props": {
-              "view": "machines"
-            }
-          }
-        },
-        {
           "id": "sidebar-lists",
           "type": "column",
           "divider": {
@@ -450,7 +425,7 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "sheet-tabs"
+            "mod": "tern-tabs"
           }
         },
         {
@@ -568,12 +543,12 @@
                           ]
                         },
                         {
-                          "id": "changes",
+                          "id": "resources",
                           "type": "block",
                           "content": {
                             "mod": "tern",
                             "props": {
-                              "view": "git"
+                              "view": "machines"
                             }
                           }
                         }

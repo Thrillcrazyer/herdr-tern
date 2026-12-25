@@ -3,7 +3,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { theme, run, openOverlay, closeOverlay, focused, settings, setShared, checking, nextCommand } from "herdr";
 import { AGENTS, MOD, PLACES, agentOf, api, baseName, elsewhere, folderHere, gather, openChat, otherMode, reap, openChats, openPage, placeNow, unstick } from "./api.js";
-import { helpers } from "./helpers.js";
+import { gather as readMeters } from "./meters.js";
+import { helpers, refocus } from "./helpers.js";
 import { follow as followBots, stripBots, stripTab, stripTabs } from "./bots.js";
 import { button, glyph, iconButton, mark, needs, spinner, tint } from "./ui.js";
 
@@ -92,6 +93,8 @@ export class StripView {
     if (checking()) return;
     cx.timer.every(1000, (cx) => followBots(cx));
     cx.timer.every(700, () => { unstick(); helpers(); reap(); });
+    cx.timer.every(40, () => refocus());
+    cx.timer.every(2000, () => readMeters()); // the Resource panel's graphs go on while it is closed
     cx.spawn(async () => { for (;;) if (await nextCommand() === "mode") otherMode(); });
   }
 

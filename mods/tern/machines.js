@@ -1,116 +1,173 @@
-// What each computer with a space has left: CPU, memory and GPU, a row each, above the Spaces list.
-import { div } from "gpui-kit";
+// The Resource panel at the right: every computer beside the others, and the graphs of the one that is chosen.
+import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, exec, spaces, settings, shared, setShared, window as win, checking } from "herdr";
-import { api } from "./api.js";
-import { glyph, tint } from "./ui.js";
+import { theme, layout, spaces, settings, window as win, checking } from "herdr";
+import { MOD } from "./api.js";
+import { glyph, mono, spinner, tint } from "./ui.js";
 import { gb } from "./widgets.js";
+import { book, gather, names, programs, watching } from "./meters.js";
 
-const BLOCK = "tern-machines", FOLDED = 30, ROW = 24, MOST = 10;
-const NEAR = 4000, FAR = 15_000, SLOW = 60_000; // between looks: here, elsewhere, and where it failed
-const FOLD = "tern.machines.folded";
+const SPANS = [[5, "5분"], [15, "15분"], [60, "1시간"]];
+const KINDS = [["cpu", "CPU"], ["mem", "메모리"], ["gpu", "GPU"], ["vram", "VRAM"], ["down", "수신"], ["up", "송신"]];
+const pct = (v) => (v == null ? "–" : `${Math.round(v)}%`);
+const speed = (v) => (v == null ? "–" : v >= 1e9 ? `${(v / 1e9).toFixed(1)} GB/s` : v >= 1e6 ? `${(v / 1e6).toFixed(1)} MB/s` : v >= 1e3 ? `${Math.round(v / 1e3)} KB/s` : `${Math.round(v)} B/s`);
+const isRate = (k) => k === "down" || k === "up";
+const clean = (v) => { const p = 10 ** Math.floor(Math.log10(Math.max(v, 1))); return [1, 2, 5, 10].map((m) => m * p).find((m) => m >= v) ?? 10 * p; };
+const label = (name) => name || "This computer";
+const since = (s) => (s >= 86400 ? `${Math.floor(s / 86400)}일 ${Math.floor((s % 86400) / 3600)}시간` : s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.floor((s % 3600) / 60)}분` : `${Math.floor(s / 60)}분`);
+// Two series at most in one graph; checked for color blindness on Herdr's light and dark themes.
+const hues = () => (settings()?.dark === false ? ["#257de0", "#f47230"] : ["#338ced", "#e76624"]);
 
-// One look over the machine's connection. A container's own memory limit counts where it has one.
-const SH = `s(){ awk '/^cpu /{i=$5+$6;t=0;for(n=2;n<=9;n++)t+=$n;printf "%.0f %.0f\\n",i,t}' /proc/stat; }
-if [ -r /proc/stat ]; then
-a=$(s); sleep 0.5; b=$(s); echo "cpu $a $b"
-awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}END{print "mem",t,a}' /proc/meminfo
-for f in "/sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current" "/sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.usage_in_bytes"; do set -- $f; [ -r $1 ] && [ -r $2 ] && echo "cg $(cat $1) $(cat $2)" && break; done
-else n=$(sysctl -n hw.ncpu); ps -A -o %cpu= | awk -v n=$n '{s+=$1}END{print "pct",s/n}'; vm_stat | awk -v t=$(sysctl -n hw.memsize) '/page size of/{p=$8}/Pages free|Pages inactive|Pages speculative/{gsub("\\\\.","",$NF);f+=$NF}END{print "mem",t/1024,f*p/1024}'; fi
-df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print "disk",$2,$4}'
-command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,name --format=csv,noheader,nounits 2>/dev/null | sed 's/^/gpu /'
-exit 0`;
-const PS = `$o=Get-CimInstance Win32_OperatingSystem;$c=(Get-CimInstance Win32_Processor|Measure-Object LoadPercentage -Average).Average;"pct $c";"mem $($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)";$d=Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'";"disk $([math]::Floor($d.Size/1024)) $([math]::Floor($d.FreeSpace/1024))";if(Get-Command nvidia-smi -ErrorAction SilentlyContinue){nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,name --format=csv,noheader,nounits|%{"gpu $_"}}`;
-
-export function parseProbe(text) {
-  const out = { cpu: null, mem: null, disk: null, gpu: [] };
-  for (const line of text.split(/\r?\n/)) {
-    const [kind, ...v] = line.trim().split(" "), n = v.map(Number);
-    if (kind === "cpu" && n.length === 4 && n[3] > n[1]) out.cpu = 100 * (1 - (n[2] - n[0]) / (n[3] - n[1]));
-    else if (kind === "pct") out.cpu = n[0];
-    else if (kind === "mem" && n[0] > 0) out.mem = { total: n[0] * 1024, used: (n[0] - n[1]) * 1024 };
-    else if (kind === "cg" && n[0] > 0 && out.mem && n[0] < out.mem.total) out.mem = { total: n[0], used: Math.min(n[0], n[1]) };
-    else if (kind === "disk" && n[0] > 0) out.disk = { total: n[0] * 1024, free: n[1] * 1024 };
-    else if (kind === "gpu") { const [use, used, total, temp, ...name] = line.trim().slice(4).split(",").map((s) => s.trim()); if (Number(total) > 0) out.gpu.push({ use: Number(use) || 0, used: Number(used) * 1048576, total: Number(total) * 1048576, temp: Number(temp) || null, name: name.join(",") }); }
-  }
-  if (out.cpu != null) out.cpu = Math.max(0, Math.min(100, Math.round(out.cpu)));
-  return out;
+function shows(node = layout(), on = true) {
+  if (!node || typeof node !== "object") return false;
+  const here = on && !node.hidden;
+  if (node.content?.mod === MOD && node.content?.props?.view === "machines") return here;
+  return (node.children ?? []).some((c) => shows(c, here && (node.type !== "stack" || node.active === c.id)));
 }
 
-const windows = new Set(); // machines that answer to PowerShell, not sh
-async function probe(machine) {
-  if (machine == null) { const s = await api("stats"); return { cpu: s.cpu, mem: s.mem, disk: s.disk, gpu: s.gpu ?? [] }; }
-  let problem = "응답이 없습니다";
-  for (const ps of windows.has(machine) ? [true] : [false, true]) {
-    try {
-      const r = await exec(ps ? "powershell.exe" : "sh", ps ? ["-NoProfile", "-NonInteractive", "-Command", PS] : ["-c", SH], { on: machine, timeout: 12_000 });
-      const got = parseProbe(r.stdout);
-      if (got.mem) { if (ps) windows.add(machine); return got; }
-      problem = r.stderr.trim().split("\n")[0] || problem;
-    } catch (e) { problem = e.message; }
+/** A series as runs of [x, y]: one point for two pixels, broken where nobody looked. */
+function runs(points, get, from, to, w, h, max) {
+  const out = [];
+  let run = null, last = 0, bin = -1, sum = 0, n = 0;
+  const put = () => { if (n) run.push([bin * 2, h - 1 - (h - 2) * Math.min(1, sum / n / max)]); sum = n = 0; };
+  for (const p of points) {
+    const v = get(p);
+    if (v == null || p.at < from - 60_000) continue;
+    const b = Math.max(0, Math.floor((p.at - from) / (to - from) * w / 2));
+    if (!run || p.at - last > 100_000) { if (run) put(); run = []; out.push(run); bin = b; } else if (b !== bin) { put(); bin = b; }
+    sum += v; n++; last = p.at;
   }
-  throw new Error(problem);
+  if (run) put();
+  return out.filter((r) => r.length);
 }
 
 export class MachinesView {
   constructor(_p, cx) {
-    this.width = 260;
-    this.seen = new Map(); // machine ("" here) -> {value, error, at, asking}
+    this.width = 368;
+    this.span = 5;
+    this.kind = "cpu";
+    this.list = "cpu";
+    this.chosen = null; // null: the shown space's computer
+    this.hover = null; // {at}: the time under the pointer, on every graph at once
+    this.tops = new Map();
     if (checking()) return;
-    cx.timer.every(1000, (cx) => this.look(cx));
-    this.look(cx);
+    cx.timer.every(500, (cx) => {
+      if (!win()?.visible || !shows()) return;
+      const name = this.name();
+      watching(name);
+      gather();
+      const stamp = [...book].map(([k, b]) => `${k}${b.at}${b.error ?? ""}`).join() + name;
+      if (stamp !== this.stamp || Date.now() - (this.drawn ?? 0) > 5000) { this.stamp = stamp; this.drawn = Date.now(); cx.notify(); }
+      const top = this.tops.get(name) ?? { at: 0, asking: 0 };
+      this.tops.set(name, top);
+      if (book.get(name)?.now && Date.now() - top.at > Math.max(10_000, 8 * (top.took ?? 0)) && Date.now() - top.asking > 30_000) {
+        top.asking = Date.now();
+        cx.spawn(async (cx) => {
+          try { top.value = await programs(name); top.error = null; } catch (e) { top.error = e.message; }
+          top.took = Date.now() - top.asking; top.asking = 0; top.at = Date.now();
+          cx.notify();
+        });
+      }
+    });
   }
 
-  names() { return [...new Set(spaces().map((s) => s.machine ?? ""))]; }
+  name() { const all = names(), now = spaces().find((s) => s.active)?.machine ?? ""; return this.chosen != null && all.includes(this.chosen) ? this.chosen : all.includes(now) ? now : ""; }
+  near(points) { return this.hover ? points.reduce((a, p) => (!a || Math.abs(p.at - this.hover.at) < Math.abs(a.at - this.hover.at) ? p : a), null) : null; }
 
-  look(cx) {
-    const names = this.names(), px = shared(FOLD) === true ? FOLDED : FOLDED + Math.min(MOST, names.length) * ROW + 4;
-    if (names.length && this.px !== px) { this.px = px; run("layout.resize", { id: BLOCK, px }); }
-    if (!win()?.visible || shared(FOLD) === true || this.width < 130) return;
-    for (const name of names) {
-      const s = this.seen.get(name) ?? { at: 0 };
-      this.seen.set(name, s);
-      if (s.asking || Date.now() - s.at < (s.error ? SLOW : name ? FAR : NEAR)) continue;
-      s.asking = true;
-      cx.spawn(async (cx) => {
-        try { s.value = await probe(name || null); s.error = null; } catch (e) { s.error = e.message; }
-        s.asking = false;
-        s.at = Date.now();
-        cx.notify();
-      });
+  seg(t, id, list, value, pick) {
+    return h_flex().p(2).gap(1).flex_none().rounded(8).bg(t.background).children(list.map(([v, text]) => div().id(`${id}-${v}`).h(20).px(7).flex().items_center().rounded(6).cursor_pointer().text_size(11)
+      .bg(v === value ? t.selected : "#00000000").text_color(v === value ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { pick(v); cx.notify(); }).child(text)));
+  }
+
+  lines(points, series, from, to, w, h, max) {
+    const el = div().absolute().top(0).left(0).w(w).h(h);
+    series.forEach(([get, color]) => runs(points, get, from, to, w, h, max).forEach((r) => {
+      if (r.length === 1) return el.child(div().absolute().left(Math.max(0, r[0][0] - 2)).top(Math.max(0, r[0][1] - 2)).size(4).rounded(2).bg(color));
+      if (series.length === 1) {
+        const f = PathBuilder.fill().move_to(r[0][0], h);
+        r.forEach(([x, y]) => f.line_to(x, y));
+        el.child(window.paint_path(f.line_to(r.at(-1)[0], h).close().build(), tint(color, "24")).absolute().top(0).left(0).size_full());
+      }
+      const s = PathBuilder.stroke(w < 160 ? 1.5 : 2).move_to(r[0][0], r[0][1]);
+      r.slice(1).forEach(([x, y]) => s.line_to(x, y));
+      el.child(window.paint_path(s.build(), color).absolute().top(0).left(0).size_full());
+    }));
+    return el;
+  }
+
+  /** A graph with its title, the values now (or under the pointer), and what else there is to say. */
+  graph(t, id, title, points, series, { max = 100, fmt = pct, note = null, tip = null } = {}) {
+    const w = Math.max(120, this.width - 44), h = 66, to = Date.now(), from = to - this.span * 60_000, shown = points.filter((p) => p.at >= from);
+    const at = this.near(shown), p = at ?? points.at(-1), hue = hues();
+    const top = max ?? clean(Math.max(1000, ...shown.flatMap((x) => series.map(([, get]) => get(x) ?? 0))));
+    const x = at ? Math.max(0, Math.min(w - 1, (at.at - from) / (to - from) * w)) : null;
+    return v_flex().flex_none().p(10).gap(7).rounded(10).bg(t.surface).border_1().border_color(t.border)
+      .child(h_flex().gap(8).items_center().text_size(12).child(div().id(`t-${id}`).flex_1().min_w(0).truncate().font_medium().tooltip(tip ?? title).child(title))
+        .children(series.map(([name, get], i) => h_flex().gap(5).items_center().flex_none().when(series.length > 1, (e) => e.child(div().w(8).h(3).rounded(2).bg(hue[i])).child(div().text_size(11).text_color(t.dim).child(name)))
+          .child(div().font_medium().child(p ? fmt(get(p)) : "–")))))
+      .child(div().id(`g-${id}`).relative().w(w).h(h).overflow_hidden()
+        .on_mouse_move((e, cx) => { const px = e.local_position.x / (settings()?.zoom ?? 1); this.hover = { at: from + px / w * (to - from) }; cx.notify(); })
+        .on_hover((on, cx) => { if (!on) { this.hover = null; cx.notify(); } })
+        .children([0, 0.5, 1].map((k) => div().absolute().left(0).right(0).top(Math.min(h - 1, h * k)).h(1).bg(tint(t.foreground, "14"))))
+        .child(this.lines(shown, series.map(([, get], i) => [get, hue[i]]), from, to, w, h, top))
+        .when(x != null, (e) => e.child(div().absolute().left(x).top(0).w(1).h(h).bg(t.muted))))
+      .child(h_flex().w(w).text_size(10).text_color(t.dim).child(div().flex_1().child(`${this.span}분 전`)).child(at ? new Date(at.at).toLocaleTimeString() : max == null ? `맨 위 ${fmt(top)}` : "").child(div().flex_1().text_right().child("지금")))
+      .when(Boolean(note), (e) => e.child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(note)));
+  }
+
+  row(t, name, top) {
+    const b = book.get(name), p = b?.points.at(-1), on = this.name() === name, k = this.kind, to = Date.now(), from = to - this.span * 60_000, v = p?.[k], room = Math.max(50, this.width - 226), hot = !isRate(k) && v >= 90;
+    return h_flex().id(`m-${name}`).h(34).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(on ? t.selected : t.hover)).opacity(b?.error && p ? 0.5 : 1)
+      .on_click((_e, cx) => { this.chosen = name; this.hover = null; cx.notify(); })
+      .child(div().id(`mn-${name}`).w(100).flex_none().truncate().text_size(12.5).text_color(on ? t.foreground : t.muted).tooltip(b?.error ? `${label(name)}: ${b.error}` : label(name)).child(label(name)))
+      .child(div().relative().w(room).h(22).flex_none().overflow_hidden().child(div().absolute().left(0).right(0).bottom(0).h(1).bg(tint(t.foreground, "14"))).when(Boolean(p), (e) => e.child(this.lines(b.points.filter((x) => x.at >= from), [[(x) => x[k], hues()[0]]], from, to, room, 22, top))))
+      .child(div().flex_1().min_w(0).text_right().text_size(12).font_medium().text_color(hot ? t.blocked : p ? t.foreground : t.dim).child(!p ? (b?.error ? "연결 안 됨" : "…") : v == null ? "없음" : isRate(k) ? speed(v) : pct(v)));
+  }
+
+  bar(t, id, title, used, total, tip) {
+    const v = 100 * used / total;
+    return v_flex().id(id).gap(4).tooltip(tip ?? title).child(h_flex().gap(8).text_size(11.5).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(title)).child(div().flex_none().child(`${gb(used)} / ${gb(total)} · ${Math.round(v)}%`)))
+      .child(div().w_full().h(6).rounded(3).bg(tint(t.foreground, "18")).child(div().h(6).rounded(3).w(`${Math.max(1, Math.min(100, v)).toFixed(1)}%`).bg(v >= 90 ? t.blocked : hues()[0])));
+  }
+
+  card(t, title, side = null) { return v_flex().flex_none().p(10).gap(8).rounded(10).bg(t.surface).border_1().border_color(t.border).child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().child(title)).when(Boolean(side), (e) => e.child(side))); }
+
+  detail(t, name) {
+    const b = book.get(name), n = b?.now;
+    if (!n) return [h_flex().p(16).gap(8).justify_center().text_color(t.dim).child(b?.error ? `연결할 수 없습니다: ${b.error}` : spinner(t.accent))];
+    const facts = [n.count && `${n.count}코어`, n.load && `부하 ${n.load.map((x) => x.toFixed(1)).join(" · ")}`, n.up && `켜진 지 ${since(n.up)}`].filter(Boolean).join("  ·  ");
+    const out = [this.graph(t, "cpu", "CPU", b.points, [["CPU", (p) => p.cpu]], { note: facts, tip: n.model })];
+    if (n.cores.length > 1) {
+      const mean = Math.round(n.cores.reduce((a, c) => a + c, 0) / n.cores.length), most = Math.max(...n.cores), size = n.cores.length > 64 ? 11 : 15;
+      out.push(this.card(t, "코어별 사용률", div().flex_none().text_size(11).text_color(t.dim).child(`평균 ${mean}% · 최고 ${most}%`)).child(h_flex().flex_wrap().gap(2).children(n.cores.map((v, i) => div().id(`c-${i}`).size(size).rounded(3).bg(tint(hues()[0], Math.round(22 + 2.33 * v).toString(16).padStart(2, "0"))).tooltip(`코어 ${i}: ${v}%`)))));
     }
-  }
-
-  // A number over a thin bar: how full it is.
-  meter(t, id, label, share, tip) {
-    const color = share >= 90 ? t.blocked : share >= 70 ? t.working : t.accent;
-    return v_flex().id(id).w(this.width >= 240 ? 44 : 36).flex_none().gap(2).tooltip(tip)
-      .child(h_flex().w_full().justify_between().text_size(9.5).line_height("11px").child(div().text_color(t.dim).child(label)).child(div().text_color(share >= 90 ? t.blocked : t.muted).child(String(Math.round(share)))))
-      .child(div().w_full().h(3).rounded(2).bg(tint(t.foreground, "18")).child(div().h(3).rounded(2).w(`${Math.max(2, Math.min(100, share)).toFixed(0)}%`).bg(color)));
-  }
-
-  row(t, name) {
-    const s = this.seen.get(name), v = s?.value, list = spaces(), here = (list.find((x) => x.active)?.machine ?? "") === name;
-    const gpu = v?.gpu.length ? v.gpu.reduce((n, g) => n + g.use, 0) / v.gpu.length : null, label = name || "This computer";
-    const tip = !v ? s?.error ?? "확인하는 중…" : [label, v.cpu != null && `CPU ${v.cpu}%`, v.mem && `메모리 ${gb(v.mem.used)} / ${gb(v.mem.total)}`, ...v.gpu.map((g, i) => `GPU ${i} ${g.use}% · ${gb(g.used)} / ${gb(g.total)}${g.temp ? ` · ${g.temp}°C` : ""} · ${g.name}`), v.disk && `디스크 여유 ${gb(v.disk.free)} / ${gb(v.disk.total)}`, s.error && `지금은 연결되지 않습니다: ${s.error}`].filter(Boolean).join("\n");
-    return h_flex().id(`machine-${name}`).h(ROW).flex_none().px(8).gap(7).items_center().rounded(7).cursor_pointer().bg(here ? t.selected : "#00000000").hover((x) => x.bg(t.hover)).opacity(s?.error && v ? 0.5 : 1)
-      .on_click(() => { const first = list.find((x) => (x.machine ?? "") === name); if (first && !here) run("space.select", { id: first.id }); })
-      .child(div().id(`machine-name-${name}`).flex_1().min_w(0).truncate().text_size(12).text_color(here ? t.foreground : t.muted).tooltip(tip).child(label))
-      .when(Boolean(!v && s?.error), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child("연결 안 됨")))
-      .when(!v && !s?.error, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child("…")))
-      .when(v?.cpu != null, (e) => e.child(this.meter(t, `cpu-${name}`, "CPU", v.cpu, tip)))
-      .when(Boolean(v?.mem), (e) => e.child(this.meter(t, `mem-${name}`, "MEM", 100 * v.mem.used / v.mem.total, tip)))
-      .when(Boolean(v), (e) => e.child(gpu == null ? div().w(this.width >= 240 ? 44 : 36).flex_none() : this.meter(t, `gpu-${name}`, v.gpu.length > 1 ? `GPU×${v.gpu.length}` : "GPU", gpu, tip)));
+    if (n.mem) out.push(this.graph(t, "mem", "메모리", b.points, [["메모리", (p) => p.mem]], { note: `${gb(n.mem.used)} / ${gb(n.mem.total)}${n.swap ? `  ·  스왑 ${gb(n.swap.used)} / ${gb(n.swap.total)}` : ""}` }));
+    n.gpu.forEach((g, i) => out.push(this.graph(t, `gpu-${i}`, n.gpu.length > 1 ? `GPU ${i}` : "GPU", b.points, [["사용", (p) => p.each?.[i]?.[0]], ["VRAM", (p) => p.each?.[i]?.[1]]], { tip: g.name,
+      note: [g.name.replace(/^NVIDIA (GeForce )?/, ""), `${gb(g.used)} / ${gb(g.total)}`, g.temp && `${g.temp}°C`, g.watt && `${Math.round(g.watt)}${g.limit ? ` / ${Math.round(g.limit)}` : ""} W`].filter(Boolean).join("  ·  ") })));
+    if (b.points.some((p) => p.down != null)) out.push(this.graph(t, "net", "네트워크", b.points, [["수신", (p) => p.down], ["송신", (p) => p.up]], { max: null, fmt: speed }));
+    if (b.points.some((p) => p.read != null)) out.push(this.graph(t, "io", "디스크", b.points, [["읽기", (p) => p.read], ["쓰기", (p) => p.write]], { max: null, fmt: speed }));
+    if (n.disks.length) out.push(this.card(t, "디스크 용량").children(n.disks.map((d, i) => this.bar(t, `d-${i}`, d.at, d.total - d.free, d.total, `${d.at} · 여유 ${gb(d.free)}`))));
+    const top = this.tops.get(name), kinds = [["cpu", "CPU"], ["mem", "메모리"], ...(n.gpu.length && name ? [["gpu", "GPU"]] : [])], kind = kinds.some(([k]) => k === this.list) ? this.list : "cpu", rows = top?.value?.[kind]?.filter((x) => kind !== "cpu" || x.cores >= 0.05);
+    const most = Math.max(1e-9, ...(rows ?? []).map((r) => (kind === "cpu" ? r.cores : r.mem)));
+    out.push(this.card(t, "프로세스", this.seg(t, "top", kinds, kind, (v) => { this.list = v; }))
+      .children(!rows ? [h_flex().gap(8).text_size(12).text_color(t.dim).child(top?.error ?? spinner(t.accent))] : !rows.length ? [div().text_size(12).text_color(t.dim).child(kind === "gpu" ? "GPU를 쓰는 프로세스가 보이지 않습니다" : "없음")]
+        : rows.map((r, i) => v_flex().gap(3).id(`p-${i}`).tooltip([r.name, r.pid && `PID ${r.pid}`, r.user, `${r.cores.toFixed(2)}코어`, gb(r.mem)].filter(Boolean).join(" · "))
+          .child(h_flex().gap(8).items_center().text_size(12).child(div().flex_1().min_w(0).truncate().child(r.name)).when(Boolean(r.user), (e) => e.child(div().max_w(80).truncate().flex_none().text_size(11).text_color(t.dim).child(r.user)))
+            .child(div().flex_none().font_family(mono()).text_size(11.5).text_color(t.muted).child(kind === "cpu" ? `${r.cores.toFixed(1)}코어` : gb(r.mem))))
+          .child(div().w_full().h(3).rounded(2).bg(tint(t.foreground, "10")).child(div().h(3).rounded(2).w(`${Math.max(1, 100 * (kind === "cpu" ? r.cores : r.mem) / most).toFixed(1)}%`).bg(hues()[0]))))));
+    return out;
   }
 
   render() {
-    const t = theme(), names = this.names(), folded = shared(FOLD) === true;
-    const root = v_flex().id("tern-machines").size_full().px(8).text_color(t.foreground).overflow_hidden()
-      .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); });
-    if (this.width < 130) return root.px(0).items_center().pt(6).child(glyph("server", 15, t.dim));
-    return root
-      .child(h_flex().id("machines-head").h(FOLDED - 2).flex_none().pl(8).gap(6).items_center().cursor_pointer().text_size(11.5).font_medium().text_color(t.dim)
-        .on_click((_e, cx) => { setShared(FOLD, !folded); this.look(cx); cx.notify(); }).child(glyph(folded ? "right" : "down", 9, t.dim)).child("Resources").child(div().opacity(0.8).child(String(names.length))))
-      .when(!folded, (e) => e.child(v_flex().id("machines-list").flex_1().min_h(0).overflow_y_scrollbar().children(names.map((n) => this.row(t, n)))));
+    const t = theme(), all = names(), name = this.name(), from = Date.now() - this.span * 60_000, k = this.kind;
+    const top = isRate(k) ? clean(Math.max(1000, ...all.flatMap((n) => (book.get(n)?.points ?? []).filter((p) => p.at >= from).map((p) => p[k] ?? 0)))) : 100;
+    return v_flex().id("tern-resources").size_full().text_size(12.5).text_color(t.foreground)
+      .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); })
+      .child(h_flex().h(36).flex_none().pl(14).pr(10).gap(8).items_center().child(div().flex_1().font_semibold().child("Resource")).child(this.seg(t, "span", SPANS, this.span, (v) => { this.span = v; })))
+      .child(v_flex().id("res-body").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
+        .child(h_flex().flex_none().child(this.seg(t, "kind", KINDS, k, (v) => { this.kind = v; })))
+        .child(v_flex().flex_none().gap(1).children(all.map((n) => this.row(t, n, top))))
+        .child(h_flex().flex_none().pt(4).gap(7).items_center().text_size(13).font_semibold().child(glyph("server", 13, t.dim)).child(label(name)).when(Boolean(book.get(name)?.error && book.get(name)?.now), (e) => e.child(div().text_size(11).text_color(t.blocked).child("연결이 끊겼습니다"))))
+        .children(this.detail(t, name)));
   }
 }

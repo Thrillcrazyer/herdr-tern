@@ -1,0 +1,3 @@
+mods/tern-tabs is a modified copy of Herdr's `sheet-tabs` mod (version 0.1.21), licensed under the
+Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+Changed: the Changes button is a Resource button, which opens Tern's Resource panel.

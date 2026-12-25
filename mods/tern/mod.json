@@ -23,6 +23,12 @@
       "words": "acp claude codex agy antigravity chat launch html pdf page browser reader 에이전트 채팅"
     },
     {
+      "title": "Tern: Switch Terminal / Chat",
+      "command": "tern.mode",
+      "group": "Agents",
+      "words": "chat mode terminal toggle 채팅 터미널 전환 모드"
+    },
+    {
       "title": "Tern: Bots",
       "command": "tab.new",
       "args": {

@@ -6,7 +6,7 @@
 //   widgets, meter   the skin's widget bar (CPU, memory, GPU, usage…) and the card a widget opens
 //   git    the focused pane's repository: graph, inspector, diff
 //   todo   the to-do list above Spaces
-//   machines   CPU, memory and GPU of each computer, in Spaces
+//   machines   the Resource panel: graphs of each computer
 //   (none) the launcher dialog
 import { View } from "gpui-kit";
 import { props } from "herdr";
