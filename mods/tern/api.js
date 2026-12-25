@@ -32,7 +32,7 @@ export async function api(op, body = {}) {
     } catch (e) {
       if (bridge === b) bridge = null;
       // A prompt may have arrived before the connection broke: never send one twice.
-      if (attempt || op === "prompt" || op === "btw" || op === "bot_start" || op === "bot_run") throw e;
+      if (attempt || op === "prompt" || op === "btw" || op === "unqueue" || op === "bot_start" || op === "bot_run") throw e;
       continue;
     }
     if (r.status === 403 && !attempt) { if (bridge === b) bridge = null; continue; }

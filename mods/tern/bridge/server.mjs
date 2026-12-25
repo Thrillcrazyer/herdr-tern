@@ -16,6 +16,7 @@ import { isPdf, openPdf, paint } from "./pdf.mjs";
 import { Bots } from "./bots.mjs";
 import { stats, processes } from "./stats.mjs";
 import { install, needed } from "./setup.mjs";
+import { recall, record } from "./history.mjs";
 import { math } from "./math.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -136,7 +137,8 @@ function serve() {
       });
     },
     rewatch: () => { for (const done of [...watching]) done(); },
-    prompt: ({ key, text }) => { get(key).prompt(text); },
+    prompt: ({ key, text, now }) => { const c = get(key); c.prompt(text, now === true); try { record(c.agent, c.cwd, text); } catch (e) { console.error("history", e); } },
+    history: ({ key }) => ({ items: recall(get(key)) }),
     btw: ({ key, text }) => ({ id: get(key).btw(text) }),
     dismiss: ({ key, id }) => { get(key).dismiss(id); },
     release: ({ key, drop }) => { get(key).release(drop === true); },
@@ -146,7 +148,8 @@ function serve() {
     },
     detach: ({ key, index }) => { get(key).detach(Number(index) || 0); },
     cancel: ({ key }) => { get(key).cancel(); },
-    unqueue: ({ key, index }) => ({ text: get(key).unqueue(Number(index) || 0) }),
+    unqueue: ({ key, id, drop }) => ({ text: get(key).unqueue(id, drop === true) }),
+    sendNow: ({ key, id }) => { get(key).sendNow(id); },
     answer: ({ key, id, option }) => { get(key).answer(id, option ?? null); },
     config: ({ key, id, value }) => get(key).configure(id, value).then(() => {}),
     sessions: ({ key, cursor }) => get(key).sessions(cursor),

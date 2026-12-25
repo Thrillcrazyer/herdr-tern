@@ -17,7 +17,8 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 ## How it behaves
 
 - **Status:** working is a turning ring, waiting for an answer is a red dot, failed is also red, idle is a gray dot. Waiting chats come first in the sidebar list. A toast tells when a chat you aren't looking at finishes.
-- **Sending:** Enter sends, Shift+Enter breaks the line, `/` lists the agent's commands. A message sent while the agent works waits in a queue.
+- **Sending:** Enter sends, Shift+Enter breaks the line, `/` lists the agent's commands (Up, Down, Tab, Enter choose). Up and Down on the first and last row walk through earlier messages, kept by agent and folder in `history.json`; Down past the newest gives the draft back.
+- **Queue:** a message sent while the agent works waits in a row above the composer, with buttons to hand it over now, change it or drop it; Up in an empty field takes the last one back. Claude Code and Codex get it when the running tool ends (`_session/steering`, `idleBehavior: "promptRequired"`), else when the turn does. Ctrl+Enter hands it over at once. Antigravity has no steering, and a second `session/prompt` ends its turn: there Ctrl+Enter stops the turn first. `/` commands always wait for the end. Stop holds what waits.
 - **BTW:** `/btw question` (or the BTW chip) asks beside the work without stopping it, with all three agents. The answer comes in its own purple card over the composer: question, Markdown answer, copy, put into the composer, fold, and arrows between up to ten. It runs in a `session/fork` in a mode that asks before acting, every request is refused, and the fork is closed and deleted, so the main conversation never holds it. Antigravity can't delete a fork: it's only left out of the history list (`btw.json`).
 - **Approvals:** the command or change is shown in a card with the agent's own choices as buttons.
 - **Bots** are agents with a name, a purpose, a memory and schedules, after [Orca](https://orca.dev/docs/bots)'s. One holds many conversations at once: a home chat and side sessions, opened as Herdr panes on one screen, in tabs, or left to run behind. They share the purpose and memory, not their transcripts.
@@ -42,6 +43,8 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 
 ## Watch out
 
+- A key bound with `cx.bind_keys` is lost to the text field, and `cx.propagate()` doesn't give it back: bind under a `key_context` that is there only while the key is yours. Old bindings stay until Herdr restarts.
+- `keys()` takes about 10 ms: never call it from `render`. Build only the rows shown: a chat of 1,200 entries took 60 ms a frame when all were built, 3 to 4 ms now.
 - **Needs** Node.js with npm, and each agent installed and signed in on this computer. The first time, the launcher shows an install button for the npm packages (about 900 MB for the Claude and Codex adapters); nothing is installed before it is pressed. Versions are pinned in `bridge/setup.mjs`.
 - **What it can do:** it runs programs, reads the files you open and loads the web addresses you give it. An agent has the same powers as in a terminal; check the mode chip.
 - **Schedules** run while the bridge does: from when Herdr was last opened until the computer goes off. A step that needs approval waits for the person. The permission mode picked in one of a bot's chats is used elsewhere only if the dialog's switch is on.

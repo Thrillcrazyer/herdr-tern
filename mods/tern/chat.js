@@ -8,6 +8,7 @@ import { botFace, openBot } from "./bots.js";
 import { button, chip, compact, duration, glyph, iconButton, mark, mono, needs, spinner, tint } from "./ui.js";
 import { body, prepare } from "./math.js";
 import { BTW_COMMAND, askAside, asideCard, btwColor, btwOf, dismissAside } from "./btw.js";
+import { Recall, bindKeys, context, edges } from "./history.js";
 
 const SHOWN = 50; // entries drawn at first; "earlier" shows more
 const TOOL_ICON = { read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", execute: "terminal", think: "think", fetch: "globe" };
@@ -36,8 +37,15 @@ export class ChatView {
     this.input.set_auto_grow(1, 10);
     localStorage.setItem("key", this.key);
     if (drafts.has(this.key)) { this.input.set_value(drafts.get(this.key)); drafts.delete(this.key); }
-    this.input.on("change", (_e, cx) => { this.menu = null; cx.notify(); });
-    this.input.on("submit", (e, cx) => { if (!e?.shift) this.entered(cx); });
+    this.recall = new Recall();
+    this.picked = 0; // in the list of commands
+    this.input.on("change", (_e, cx) => { const typed = this.input.value().trimEnd(); // Enter puts a line break in before it submits
+      if (typed !== this.typed) this.picked = 0;
+      this.typed = typed;
+      this.menu = null;
+      cx.notify();
+    });
+    this.input.on("submit", (e, cx) => { if (!e?.shift) this.entered(cx, e?.secondary === true); });
     this.input.on("focus", (_e, cx) => {
       this.typing = true;
       this.menu = null;
@@ -46,6 +54,7 @@ export class ChatView {
     });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
     if (checking()) return;
+    bindKeys(cx);
     // A pane that comes back beside others must not take the keyboard from them.
     let tries = 0;
     const settle = (cx) => {
@@ -57,6 +66,7 @@ export class ChatView {
     };
     cx.timer.after(60, settle);
     cx.spawn((cx) => this.follow(cx));
+    cx.timer.every(3000, (cx) => { if (win()?.visible) bindKeys(cx); });
     cx.timer.every(1000, (cx) => { if ((this.head?.state === "working" || this.asides.some((a) => a.state === "working")) && win()?.visible) cx.notify(); });
   }
 
@@ -81,6 +91,7 @@ export class ChatView {
           this.draw(cx, r.entries);
           await join(this.key, r);
         } else { const r = await next(this.key, cx); this.apply(r); this.draw(cx, r.entries); }
+        if (this.stale) { this.stale = false; this.remember(cx); }
         this.offline = null;
         wait = 500;
       } catch (e) {
@@ -120,6 +131,7 @@ export class ChatView {
     }
     if (r.asides) this.asides = r.asides;
     this.head = { ...this.head, ...r.head };
+    if (r.full || before?.sessionId !== this.head.sessionId || (before?.state === "starting" && this.head.state === "ready")) this.stale = true;
     this.rev = r.rev;
     this.epoch = r.epoch;
     this.skew = Date.now() - r.now;
@@ -203,23 +215,74 @@ export class ChatView {
   // ---- composing
 
   // Enter sends. The field has already put its line break in: take that one out.
-  entered(cx) {
+  entered(cx, now = false) {
     const at = this.input.selected_range().start, text = this.input.value();
-    this.submit(cx, text[at - 1] === "\n" ? text.slice(0, at - 1) + text.slice(at) : text);
+    this.submit(cx, text[at - 1] === "\n" ? text.slice(0, at - 1) + text.slice(at) : text, now);
   }
 
-  submit(cx, text = this.input.value()) {
+  // ---- the arrow keys: the list of commands, a waiting message, earlier messages
+
+  remember(cx) {
+    cx.spawn(async () => { try { this.recall.set((await api("history", { key: this.key })).items); } catch {} });
+  }
+
+  write(text, cx) {
+    this.input.set_value(text);
+    this.input.set_selected_range({ start: text.length, end: text.length });
+    cx.notify();
+  }
+
+  /** What the arrow keys, Escape and Tab do now; what isn't here is the text field's own. */
+  keysNow() {
+    const value = this.input.value(), list = this.commands(value).length > 0, browsing = this.recall.on(value), sel = this.input.selected_range();
+    const escape = browsing; // the panel itself takes the other ones
+    if (list && !browsing) return { list, up: true, down: true, tab: true, escape };
+    if (sel.start !== sel.end) return { escape };
+    const at = browsing && sel.start === value.length ? { first: true, last: true } : edges(value, sel.start, (Math.min(784, this.width - 24) - 30) / 13.5);
+    return { up: at.first, down: at.last && browsing, escape };
+  }
+
+  // The cursor moved without a change of the text: the keys may mean something else now.
+  moved(cx) { if (context(this.keysNow()) !== this.keysDrawn) cx.notify(); }
+
+  /** Up (-1) or Down (1). */
+  arrow(by, cx) {
+    const value = this.input.value(), on = this.keysNow();
+    if (on.list) { const n = this.commands(value).length; this.picked = (this.picked + by + n) % n; return cx.notify(); }
+    const waiting = by < 0 && !value ? this.head?.queue.findLast((q) => !q.sending) : null;
+    if (waiting) return this.takeBack(waiting.id, cx);
+    const text = this.recall.step(by, value);
+    if (text != null) this.write(text, cx);
+  }
+
+  escape(cx) { if (this.recall.on(this.input.value())) this.write(this.recall.leave(), cx); }
+
+  tab(cx) {
+    const c = this.commands(this.input.value())[this.picked];
+    if (c) this.write(`/${c.name} `, cx);
+  }
+
+  takeBack(id, cx) {
+    cx.spawn(async (cx) => {
+      try { const r = await api("unqueue", { key: this.key, id }); this.write([r.text, this.input.value()].filter(Boolean).join("\n"), cx); this.input.focus(); }
+      catch (e) { this.problem = e.message; }
+      cx.notify();
+    });
+  }
+
+  submit(cx, text = this.input.value(), now = false) {
     const aside = btwOf(text);
     if (aside != null) { if (aside) askAside(this, cx, aside); else this.input.set_value("/btw "); return cx.notify(); }
     const pick = this.commands(text.trimEnd());
-    if (pick.length && !pick.some((c) => `/${c.name}` === text.trim())) { this.input.set_value(`/${pick[0].name} `); return cx.notify(); }
+    if (pick.length && !pick.some((c) => `/${c.name}` === text.trim())) { return this.write(`/${(pick[this.picked] ?? pick[0]).name} `, cx); }
     text = text.trim();
     if (!text && !this.head?.attachments.length) { this.input.set_value(""); return; }
     this.input.set_value("");
+    this.recall.add(text);
     this.stick = true;
     this.menu = null;
     cx.spawn(async (cx) => {
-      try { await api("prompt", { key: this.key, text }); this.problem = null; }
+      try { await api("prompt", { key: this.key, text, now }); this.problem = null; }
       catch (e) { this.problem = e.message; if (!this.input.value()) this.input.set_value(text); }
       cx.notify();
     });
@@ -314,8 +377,10 @@ export class ChatView {
     // Turns: a prompt, its work, its answer. Work of a finished turn folds under one head.
     const turns = [];
     for (const e of all) { if (e.kind === "user" || !turns.length) turns.push([]); turns.at(-1).push(e); }
-    const out = [];
-    turns.forEach((turn, i) => {
+    // From the end, and only as many as are shown: a long chat is drawn again with every word that comes.
+    let shown = [], i = turns.length;
+    while (i > 0 && shown.length < this.shown) {
+      const turn = turns[--i], out = [];
       const live = i === turns.length - 1 && h?.state === "working";
       const end = turn.find((e) => e.kind === "end");
       let last = turn.findLastIndex((e) => e.kind === "tool" || e.kind === "thought");
@@ -339,11 +404,11 @@ export class ChatView {
         for (const e of turn.slice(last + 1)) if (e.kind !== "end") out.push(this.entry(t, e, false));
       }
       if (end) out.push(this.foot(t, turn, end));
-    });
-    const hidden = out.length - this.shown;
-    if (hidden <= 0) return out;
+      shown = [...out, ...shown];
+    }
+    if (i === 0 && shown.length <= this.shown) return shown;
     return [this.column(div().id("earlier").self_center().px(12).py(5).rounded(8).cursor_pointer().text_size(12).text_color(t.muted).bg(t.surface).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { this.shown += SHOWN * 2; cx.notify(); }).child(`이전 ${hidden}개 더 보기`)), ...out.slice(-this.shown)];
+      .on_click((_e, cx) => { this.shown += SHOWN * 2; cx.notify(); }).child("이전 대화 더 보기")), ...shown.slice(-this.shown)];
   }
 
   welcome(t, h) {
@@ -354,7 +419,7 @@ export class ChatView {
         .child(v_flex().min_w(0).child(div().text_size(small ? 15 : 20).font_semibold().child(this.agent.name)).child(div().truncate().text_size(12).text_color(t.dim).child(this.cwd))))
       .child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.muted)
         .when(!failed && h?.state !== "ready", (e) => e.child(spinner(t.accent)))
-        .child(div().flex_1().min_w(0).whitespace_normal().child(failed ? "연결하지 못했습니다" : h?.state === "ready" ? "Enter 전송 · Shift+Enter 줄바꿈 · / 명령 · 파일을 끌어다 놓으면 경로가 들어갑니다" : h?.loading ? "지난 대화를 불러오는 중…" : "ACP로 연결하는 중…"))));
+        .child(div().flex_1().min_w(0).whitespace_normal().child(failed ? "연결하지 못했습니다" : h?.state === "ready" ? "Enter 전송 · Shift+Enter 줄바꿈 · ↑↓ 이전 메시지 · / 명령 · 파일을 끌어다 놓으면 경로가 들어갑니다" : h?.loading ? "지난 대화를 불러오는 중…" : "ACP로 연결하는 중…"))));
   }
 
   user(t, e) {
@@ -463,12 +528,12 @@ export class ChatView {
     if (this.need) parts.push(needs(t, this, this.need, "LaTeX 수식", (cx) => { this.need = null; this.draw(cx, [...this.entries.values()]); }));
     if (h?.state === "failed") parts.push(this.failed(t, h));
     for (const p of (h?.permissions ?? []).slice(0, 1)) parts.push(this.permission(t, p, h.permissions.length));
-    (h?.queue ?? []).forEach((q, i) => parts.push(h_flex().px(14).h(28).gap(8).items_center().rounded(9).bg(t.surface).text_size(12).text_color(t.muted)
-      .child(div().flex_none().text_color(t.dim).child("대기")).child(div().flex_1().min_w(0).truncate().child(q))
-      .child(iconButton(t, `unqueue-${i}`, "edit", "다시 편집", (cx) => cx.spawn(async (cx) => {
-        try { const r = await api("unqueue", { key: this.key, index: i }); this.input.set_value([r.text, this.input.value()].filter(Boolean).join("\n")); this.input.focus(); } catch (e) { this.problem = e.message; }
-        cx.notify();
-      })))));
+    (h?.queue ?? []).forEach((q) => parts.push(h_flex().px(14).h(28).gap(8).items_center().rounded(9).bg(t.surface).text_size(12).text_color(t.muted)
+      .child(div().flex_none().text_color(t.dim).child(q.sending ? "전달 중" : q.held ? "보류" : "대기")).child(div().flex_1().min_w(0).truncate().child(q.text || "첨부"))
+      .when(!q.sending, (e) => e
+        .when(working || q.held, (e) => e.child(iconButton(t, `now-${q.id}`, "send", !working ? "보내기" : h.canSteer && !q.text.startsWith("/") ? "지금 전달 (Ctrl+Enter)" : "멈추고 지금 보내기 (Ctrl+Enter)", (cx) => this.ask(cx, "sendNow", { id: q.id }))))
+        .child(iconButton(t, `unqueue-${q.id}`, "edit", "다시 편집 (빈 입력창에서 ↑)", (cx) => this.takeBack(q.id, cx)))
+        .child(iconButton(t, `drop-${q.id}`, "close", "빼기", (cx) => this.ask(cx, "unqueue", { id: q.id, drop: true }))))));
     if (h?.held > 0) parts.push(h_flex().px(14).h(30).gap(8).items_center().rounded(9).bg(tint(t.working, "16")).text_size(12).text_color(t.muted)
       .child(div().flex_1().min_w(0).truncate().child(`중지해서 보류한 메시지 ${h.held}개`))
       .child(button(t, "held-go", "보내기", (cx) => this.ask(cx, "release")).h(22)).child(button(t, "held-drop", "버리기", (cx) => this.ask(cx, "release", { drop: true })).h(22)));
@@ -477,7 +542,7 @@ export class ChatView {
     if (working) parts.push(h_flex().px(14).h(22).gap(8).items_center().text_size(12).text_color(t.muted).child(spinner(t.working))
       .child(h.stopping ? "중지하는 중… 한 번 더 누르면 강제로 끝냅니다" : h.permissions.length ? "승인을 기다리는 중" : "작업 중").child(div().text_color(t.dim).child(duration(Date.now() - (this.skew ?? 0) - h.turnStarted))));
     if (this.menu) parts.push(this.options(t, h));
-    else if (found.length) parts.push(this.list(t, found.map((c, i) => ({ id: c.name, name: `/${c.name}`, note: c.description, on: i === 0, pick: (cx) => { this.input.set_value(`/${c.name} `); this.input.focus(); cx.notify(); } }))));
+    else if (found.length) parts.push(this.list(t, found.map((c, i) => ({ id: c.name, name: `/${c.name}`, note: c.description, on: i === this.picked, pick: (cx) => { this.write(`/${c.name} `, cx); this.input.focus(); } }))));
     parts.push(this.composer(t, h, working, ready));
     return h_flex().w_full().flex_none().justify_center().px(12).pb(10).pt(4).child(v_flex().w_full().max_w(784).min_w(0).gap(6).children(parts));
   }
@@ -538,7 +603,11 @@ export class ChatView {
       // The context window, as a hairline along the top edge.
       .child(div().mx(16).h(2).rounded(1).flex_none().bg(t.border).child(div().h(2).w(`${(share * 100).toFixed(1)}%`).bg(share > 0.85 ? t.blocked : t.accent)))
       .when(Boolean(h?.attachments.length), (e) => e.child(h_flex().flex_wrap().gap(6).px(12).pt(10).children(h.attachments.map((a, i) => this.attachment(t, `draft-${i}`, a, (cx) => this.ask(cx, "detach", { index: i }))))))
-      .child(div().w_full().px(14).pt(10).pb(4).child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
+      .child(div().w_full().px(14).pt(10).pb(4).key_context(this.keysDrawn = context(this.keysNow()))
+        .on_action("tern.up", (_e, cx) => this.arrow(-1, cx)).on_action("tern.down", (_e, cx) => this.arrow(1, cx))
+        .on_action("tern.escape", (_e, cx) => this.escape(cx)).on_action("tern.tab", (_e, cx) => this.tab(cx))
+        .on_key_up((_e, cx) => this.moved(cx)).on_mouse_up("left", (_e, cx) => this.moved(cx))
+        .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
       .child(h_flex().w_full().h(38).px(8).gap(2).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden()
           .children(["model", "thought_level", "mode"].map(now).filter(Boolean).map((o) => chip(t, `chip-${o.id}`, name(o), flip(o.id), { on: this.menu === o.id, tip: o.name }).min_w(0)))
@@ -552,7 +621,7 @@ export class ChatView {
         .when(Boolean(wide && quota), (e) => e.child(div().px(6).text_size(11).text_color(quota.used > 85 ? t.blocked : t.dim).tooltip(h.quota.map((q) => `${q.label}: ${Math.round(q.used)}%`).join("\n")).id("quota").child(`한도 ${Math.round(quota.used)}%`)))
         .when(Boolean(wide && usage), (e) => e.child(div().id("context").px(6).text_size(11).text_color(t.dim).tooltip(`컨텍스트 ${compact(usage.used)} / ${compact(usage.size)}${usage.cost ? `\n비용 $${usage.cost.amount.toFixed(2)}` : ""}`).child(`${compact(usage.used)} / ${compact(usage.size)}`)))
         .when(working, (e) => e.child(iconButton(t, "stop", "stop", h.stopping ? "강제로 끝내기" : "중지 (Esc)", (cx) => this.stop(cx), { color: t.blocked, on: Boolean(h.stopping) })))
-        .child(div().id("send").size(28).ml(4).flex().flex_none().items_center().justify_center().rounded(14).tooltip(side ? "곁질문 보내기 (Enter)" : working ? "끝나면 보내기 (Enter)" : "보내기 (Enter)")
+        .child(div().id("send").size(28).ml(4).flex().flex_none().items_center().justify_center().rounded(14).tooltip(side ? "곁질문 보내기 (Enter)" : working ? (h.canSteer ? "대기열에 넣기 (Enter): 실행 중인 도구가 끝나면 전달 · 지금 전달 (Ctrl+Enter)" : "대기열에 넣기 (Enter): 끝나면 전달 · 멈추고 지금 보내기 (Ctrl+Enter)") : "보내기 (Enter)")
           .bg(ready ? hue : t.raised).when(ready, (e) => e.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => this.submit(cx)))
           .child(glyph("send", 15, ready ? t.accent_foreground : t.dim))));
   }
