@@ -77,3 +77,12 @@ test("board: subtasks and notes keep apart", () => {
   assert.deepEqual(c.body, ["  - [x] Collect merged PRs", "  - [x] Group by area", "  - [ ] Third", "  a", "", "  b"]);
   assert.equal(t.notes(c), "a\n\nb"); t.dropSub(c, 0); assert.equal(t.subs(c).length, 2);
 });
+
+test("a category keeps its color, and new ones get different ones", () => {
+  const board = t.parse("## Todo\n\n- [ ] a #LLM #Web\n- [ ] b #Docs #llm\n\n## Done\n");
+  assert.deepEqual(t.tagsOf(board), ["LLM", "Web", "Docs", "llm"]);
+  const first = t.colorsFor({}, t.tagsOf(board), 4);
+  assert.deepEqual(first, { llm: 0, web: 1, docs: 2 });
+  assert.equal(t.colorsFor(first, ["Docs"], 4), first);
+  assert.deepEqual(t.colorsFor(first, ["new", "Docs", "Web", "x", "constructor"], 4), { ...first, new: 0, x: 3, constructor: 0 });
+});

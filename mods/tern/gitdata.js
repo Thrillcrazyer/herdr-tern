@@ -106,6 +106,15 @@ export function lanes(commits) {
   return { rows, width };
 }
 
+/** The loaded commits no remote branch leads to: not pushed yet. Without a remote there is nothing to say. */
+export function unpushed(commits, remotes) {
+  if (!remotes.length) return new Set();
+  const there = new Set(remotes.map((r) => r.sha)), out = new Set();
+  // Children come before their parents, so one pass is enough.
+  for (const c of commits) if (there.has(c.sha)) for (const p of c.parents) there.add(p); else out.add(c.sha);
+  return out;
+}
+
 export function ago(seconds) {
   const s = Math.max(0, Date.now() / 1000 - seconds);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : s < 86400 * 30 ? `${Math.floor(s / 86400)}d` : s < 86400 * 365 ? `${Math.floor(s / 2592000)}mo` : `${Math.floor(s / 31536000)}y`;

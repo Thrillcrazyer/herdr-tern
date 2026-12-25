@@ -42,6 +42,18 @@ export function meta(text) {
 }
 export const compose = ({ plain, tags, due }) => [plain, ...tags.map((t) => `#${t}`), ...(due ? [`due:${due}`] : [])].filter(Boolean).join(" ");
 export const tagOf = (text) => text.trim().replace(/^#+/, "").replace(/\s+/g, "-").replace(/[^\p{L}\p{N}_/-]/gu, "").slice(0, 40);
+/** Every category on the board, in the order it shows. */
+export const tagsOf = (board) => [...new Set(board.lanes.flatMap((l) => l.cards.flatMap((c) => meta(c.text).tags)))];
+/** Which of `n` colors each category has. One keeps its color for good, also while no card has it; a new one takes the color the
+ *  board uses least. The same map comes back when nothing is new. */
+export function colorsFor(had, tags, n) {
+  const keys = [...new Set(tags.map((x) => x.toLowerCase()))], used = Array(n).fill(0), fresh = keys.filter((k) => !Object.hasOwn(had, k));
+  if (!fresh.length) return had;
+  for (const k of keys) if (Object.hasOwn(had, k)) used[had[k] % n]++;
+  const out = { ...had };
+  for (const k of fresh) { const at = used.indexOf(Math.min(...used)); out[k] = at; used[at]++; }
+  return out;
+}
 /** A typed line: "@fri" becomes the day it means. */
 export const typed = (line, today) => line.replace(/\s+/g, " ").trim().split(" ").map((w) => { const d = w.length > 1 && w[0] === "@" ? dayFrom(w.slice(1), today) : null; return d ? `due:${d}` : w; }).join(" ").slice(0, 1000);
 

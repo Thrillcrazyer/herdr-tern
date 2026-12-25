@@ -12,6 +12,10 @@ const prefs = () => ({ folded: false, zoomed: false, height: HEIGHT, view: "boar
 const save = (v) => setShared(PREFS, { ...prefs(), ...v });
 const today = () => t9.dayOf(new Date());
 const zoom = () => settings()?.zoom ?? 1;
+// The categories' colors, on a dark theme and on a light one. Red is last: it is also what a late date wears.
+const HUES = [["#60a5fa", "#1d4ed8"], ["#fb923c", "#c2410c"], ["#4ade80", "#15803d"], ["#f472b6", "#be185d"], ["#a78bfa", "#6d28d9"], ["#22d3ee", "#0e7490"], ["#facc15", "#854d0e"], ["#f87171", "#b91c1c"]];
+const bright = (c) => { const n = parseInt(/^#([0-9a-f]{6})/i.exec(c ?? "")?.[1] ?? "0", 16); return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 128; };
+const hue = (t, tag) => { const at = prefs().colors?.[tag.toLowerCase()]; return at == null ? t.muted : HUES[at % HUES.length][bright(t.background) ? 1 : 0]; };
 
 export class TodoView {
   constructor(_p, cx) {
@@ -49,6 +53,8 @@ export class TodoView {
   take(text) {
     this.text = text;
     this.board = t9.parse(text ?? t9.NEW);
+    const had = prefs().colors ?? {}, colors = t9.colorsFor(had, t9.tagsOf(this.board), HUES.length);
+    if (colors !== had) save({ colors });
     if (this.open && !t9.find(this.board, this.open)) this.close();
   }
 
@@ -194,11 +200,11 @@ export class TodoView {
   // ---- drawing
 
   chips(t, card, m, take = null) {
-    const s = t9.subs(card), n = s.filter((x) => x.done).length, base = (id) => h_flex().id(id).h(18).px(6).gap(3).items_center().flex_none().max_w(170).rounded(9).text_size(11);
+    const s = t9.subs(card), n = s.filter((x) => x.done).length, base = (id) => h_flex().id(id).h(16).px(6).gap(3).items_center().flex_none().max_w(170).rounded(8).text_size(10);
     const off = (id, act) => div().id(id).cursor_pointer().child(glyph("close", 9, t.dim)).on_click((_e, cx) => { cx.stop_propagation(); act(cx); });
     const l = m.due ? t9.dueLabel(m.due, today()) : null, near = l && !t9.done(card) ? l.near : "none", ink = { late: t.blocked, today: t.working, soon: t.foreground, none: t.muted }[near];
     return [
-      ...m.tags.map((x) => base(`tag-${card.id}-${x}`).bg(tint(t.foreground, "14")).text_color(t.muted).font_medium().tooltip(`#${x}`).child(div().min_w(0).truncate().child(x)).when(Boolean(take), (e) => e.child(off(`untag-${x}`, (cx) => this.edit(cx, card.id, (_b, c) => c && this.text4(c, { tags: t9.meta(c.text).tags.filter((y) => y !== x) })))))),
+      ...m.tags.map((x) => base(`tag-${card.id}-${x}`).bg(tint(hue(t, x), "2e")).text_color(hue(t, x)).font_medium().tooltip(`#${x}`).child(div().min_w(0).truncate().child(x)).when(Boolean(take), (e) => e.child(off(`untag-${x}`, (cx) => this.edit(cx, card.id, (_b, c) => c && this.text4(c, { tags: t9.meta(c.text).tags.filter((y) => y !== x) })))))),
       l && base(`due-${card.id}`).bg(near === "late" || near === "today" ? tint(ink, "26") : tint(t.foreground, "14")).text_color(ink).tooltip(`Due ${m.due}`).child(glyph("calendar", 10, ink)).child(l.text).when(Boolean(take), (e) => e.child(off("undue", (cx) => this.due(cx, card.id, null)))),
       !take && s.length > 0 && base(`subs-${card.id}`).bg(n === s.length ? tint(t.ansi2, "26") : tint(t.foreground, "14")).text_color(n === s.length ? t.ansi2 : t.muted).tooltip(`${n} of ${s.length} subtasks done`).child(glyph("check", 10, n === s.length ? t.ansi2 : t.dim)).child(`${n}/${s.length}`),
       !take && t9.notes(card) && base(`notes-${card.id}`).px(2).tooltip("Has notes").child(glyph("list", 11, t.dim)),
@@ -213,13 +219,13 @@ export class TodoView {
 
   card(t, c, lane, slot, list) {
     const m = t9.meta(c.text), on = t9.done(c), open = this.open === c.id, d = this.drag, held = d?.moving && d.id === c.id, chips = this.chips(t, c, m);
-    const el = h_flex().id(`card-${c.id}`).relative().w_full().flex_none().gap(8).items_start().rounded(list ? 7 : 6).cursor_pointer().text_size(13).text_color(on ? t.dim : t.foreground).opacity(held ? 0.35 : 1)
+    const el = h_flex().id(`card-${c.id}`).relative().w_full().flex_none().gap(8).items_start().rounded(list ? 7 : 6).cursor_pointer().text_size(12).text_color(on ? t.dim : t.foreground).opacity(held ? 0.35 : 1)
       .bg(open ? t.selected : list ? "#00000000" : t.raised).hover((s) => s.bg(t.hover))
       .when(!list, (e) => e.py(7).pl(8).pr(10).border_1().border_color(open ? t.accent : t.border)).when(list, (e) => e.py(5).px(8).items_center())
       .on_mouse_down("left", (e) => { this.drag = { id: c.id, x: e.position.x, y: e.position.y }; })
       .on_mouse_move((e, cx) => this.aim(cx, lane, slot + (e.local_position.y > e.bounds.height / 2 ? 1 : 0)))
       .on_click((_e, cx) => { if (Date.now() - (this.dropped ?? 0) > 300) this.show(cx, c); })
-      .child(div().pt(1).child(this.tick(t, `tick-${c.id}`, on, 16, (cx) => this.edit(cx, c.id, (b) => t9.check(b, c.id, !on)))));
+      .child(div().pt(1).child(this.tick(t, `tick-${c.id}`, on, 15, (cx) => this.edit(cx, c.id, (b) => t9.check(b, c.id, !on)))));
     const title = div().min_w(0).child(m.plain || "Untitled").when(list, (e) => e.truncate()).when(!list, (e) => e.whitespace_normal().line_height(1.4)).when(on && list, (e) => e.line_through());
     if (list) el.child(title).child(div().flex_1()).children(chips);
     else el.child(v_flex().flex_1().min_w(0).gap(5).child(title).when(chips.length > 0, (e) => e.child(h_flex().flex_wrap().gap(4).children(chips))));
@@ -232,14 +238,14 @@ export class TodoView {
     const q = this.filter.value().trim().toLowerCase(), p = prefs(), all = l.cards.map((c, slot) => ({ c, slot })).filter(({ c }) => (!p.hideDone || !t9.done(c)) && (!q || c.text.toLowerCase().includes(q)));
     this.last[i] = all.at(-1)?.slot;
     const aimed = this.drag?.moving && this.drag.at?.lane === i;
-    const head = h_flex().h(34).flex_none().pl(12).pr(6).gap(6).items_center().child(div().min_w(0).truncate().text_size(12.5).font_semibold().child(l.title || "Untitled"))
-      .child(div().text_size(11).text_color(t.dim).child(String(all.length))).when(isDone, (e) => e.child(glyph("check", 12, t.ansi2))).child(div().flex_1()).child(iconButton(t, `add-${i}`, "plus", `Add to ${l.title}`, (cx) => this.start(cx, i, true), { color: t.dim }));
+    const head = h_flex().h(34).flex_none().pl(12).pr(6).gap(6).items_center().child(div().min_w(0).truncate().text_size(11.5).font_semibold().child(l.title || "Untitled"))
+      .child(div().text_size(10).text_color(t.dim).child(String(all.length))).when(isDone, (e) => e.child(glyph("check", 12, t.ansi2))).child(div().flex_1()).child(iconButton(t, `add-${i}`, "plus", `Add to ${l.title}`, (cx) => this.start(cx, i, true), { color: t.dim }));
     const draft = this.draft?.lane === i ? h_flex().w_full().flex_none().gap(8).py(6).pl(8).pr(10).items_center().rounded(6).bg(t.raised).border_1().border_color(t.accent)
       .on_key_down((e, cx) => { if (e.keystroke !== "escape") return; this.draft = null; cx.stop_propagation(); cx.notify(); })
-      .child(div().size(16).flex_none().rounded(8).border(1.5).border_color(tint(t.foreground, "33"))).child(Input.new(this.draft.input).flex_1().min_w(0).text_size(13).text_color(t.foreground)) : null;
+      .child(div().size(15).flex_none().rounded(8).border(1.5).border_color(tint(t.foreground, "33"))).child(Input.new(this.draft.input).flex_1().min_w(0).text_size(12).text_color(t.foreground)) : null;
     const cards = all.map(({ c, slot }) => this.card(t, c, i, slot, list));
     if (draft) this.draft.top ? cards.unshift(draft) : cards.push(draft);
-    const add = h_flex().id(`new-${i}`).h(28).flex_none().px(8).gap(6).items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.start(cx, i)).child(glyph("plus", 12, t.dim)).child("Add card");
+    const add = h_flex().id(`new-${i}`).h(28).flex_none().px(8).gap(6).items_center().rounded(8).cursor_pointer().text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.start(cx, i)).child(glyph("plus", 12, t.dim)).child("Add card");
     const el = v_flex().id(`lane-${i}`).min_w(0).rounded(10).bg(list ? "#00000000" : tint(t.foreground, "0a")).border_1().border_color(aimed && !list ? tint(t.accent, "80") : "#00000000")
       .on_mouse_move((_e, cx) => { if (this.drag?.moving && this.drag.at?.lane !== i) this.aim(cx, i, all.length ? this.last[i] + 1 : 0); });
     if (list) return el.w_full().flex_none().child(head).child(v_flex().gap(1).children(cards)).when(!draft, (e) => e.child(add));
@@ -249,35 +255,35 @@ export class TodoView {
   calendar(t, id, due) {
     const c = this.cal, turn = (n) => (cx) => { const d = new Date(c.y, c.m + n, 1); this.cal = { y: d.getFullYear(), m: d.getMonth() }; cx.notify(); }, now = today();
     return v_flex().p(8).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border)
-      .child(h_flex().items_center().child(iconButton(t, "cal-prev", "back", "Previous month", turn(-1))).child(div().flex_1().text_center().text_size(12).font_medium().child(t9.monthName(c.y, c.m))).child(iconButton(t, "cal-next", "right", "Next month", turn(1))))
+      .child(h_flex().items_center().child(iconButton(t, "cal-prev", "back", "Previous month", turn(-1))).child(div().flex_1().text_center().text_size(11).font_medium().child(t9.monthName(c.y, c.m))).child(iconButton(t, "cal-next", "right", "Next month", turn(1))))
       .child(h_flex().children(["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) => div().flex_1().text_center().text_size(10).text_color(t.dim).child(d))))
-      .children(t9.weeks(c.y, c.m).map((w) => h_flex().children(w.map((d) => { const mine = Number(d.slice(5, 7)) === c.m + 1; return div().id(`day-${d}`).flex_1().h(24).flex().items_center().justify_center().rounded(6).cursor_pointer().text_size(11.5).bg(d === due ? t.accent : "#00000000").text_color(d === due ? t.accent_foreground : d === now ? t.accent : mine ? t.foreground : t.dim).when(d !== due, (e) => e.hover((s) => s.bg(t.hover)))
+      .children(t9.weeks(c.y, c.m).map((w) => h_flex().children(w.map((d) => { const mine = Number(d.slice(5, 7)) === c.m + 1; return div().id(`day-${d}`).flex_1().h(24).flex().items_center().justify_center().rounded(6).cursor_pointer().text_size(10.5).bg(d === due ? t.accent : "#00000000").text_color(d === due ? t.accent_foreground : d === now ? t.accent : mine ? t.foreground : t.dim).when(d !== due, (e) => e.hover((s) => s.bg(t.hover)))
         .on_click((_e, cx) => { this.cal = null; this.due(cx, id, d); }).child(String(Number(d.slice(8)))); }))));
   }
 
   sheet(t, f, full) {
     const { card, lane } = f, id = card.id, m = t9.meta(card.text), i = this.fields, on = t9.done(card), subs = t9.subs(card), now = today();
     const known = [...new Set(this.board.lanes.flatMap((l) => l.cards.flatMap((c) => t9.meta(c.text).tags)))].filter((x) => !m.tags.includes(x)).slice(0, 8);
-    const label = (s) => div().text_size(11).font_medium().text_color(t.dim).child(s), well = (e) => e.w_full().min_h(28).px(8).items_center().rounded(8).bg(t.background).border_1().border_color(t.border);
-    const pick = (k, text, act, hot = false) => h_flex().id(k).h(22).px(8).items_center().flex_none().rounded(11).cursor_pointer().text_size(11).bg(hot ? t.selected : tint(t.foreground, "14")).text_color(hot ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).on_click((_e, cx) => act(cx)).child(text);
+    const label = (s) => div().text_size(10).font_medium().text_color(t.dim).child(s), well = (e) => e.w_full().min_h(28).px(8).items_center().rounded(8).bg(t.background).border_1().border_color(t.border);
+    const pick = (k, text, act, hot = false) => h_flex().id(k).h(22).px(8).items_center().flex_none().rounded(11).cursor_pointer().text_size(10).bg(hot ? t.selected : tint(t.foreground, "14")).text_color(hot ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).on_click((_e, cx) => act(cx)).child(text);
     return v_flex().id("todo-sheet").min_h(0).bg(t.surface).when(!full, (e) => e.w(SHEET).flex_none().border_l_1().border_color(t.border)).when(full, (e) => e.flex_1())
       .on_key_down((e, cx) => { if (e.keystroke === "escape") { this.close(); cx.stop_propagation(); cx.notify(); } })
       .child(h_flex().h(36).flex_none().pl(12).pr(6).gap(4).items_center().children(this.board.lanes.slice(0, 5).map((l, n) => pick(`to-${n}`, l.title || "Untitled", (cx) => { if (n !== lane) this.edit(cx, id, (b) => t9.move(b, id, n)); }, n === lane).max_w(90)))
         .child(div().flex_1()).child(iconButton(t, "sheet-close", "close", "Close (Esc)", (cx) => { this.close(); cx.notify(); })))
       .child(v_flex().id("sheet-body").flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(12).gap(9)
-        .child(h_flex().gap(9).items_center().child(this.tick(t, "sheet-tick", on, 18, (cx) => this.edit(cx, id, (b) => t9.check(b, id, !on)))).child(Input.new(i.title).flex_1().min_w(0).text_size(14).font_medium().text_color(t.foreground)))
+        .child(h_flex().gap(9).items_center().child(this.tick(t, "sheet-tick", on, 18, (cx) => this.edit(cx, id, (b) => t9.check(b, id, !on)))).child(Input.new(i.title).flex_1().min_w(0).text_size(13).font_medium().text_color(t.foreground)))
         .child(label("Category"))
-        .child(h_flex().flex_wrap().gap(4).items_center().children(this.chips(t, card, { ...m, due: null }, true)).child(h_flex().h(22).w(96).px(8).items_center().rounded(11).bg(t.background).border_1().border_color(t.border).child(Input.new(i.tag).w_full().text_size(11.5).text_color(t.foreground))))
-        .when(known.length > 0, (e) => e.child(h_flex().flex_wrap().gap(4).children(known.map((x) => pick(`known-${x}`, `+ ${x}`, (cx) => this.tag(cx, id, x))))))
+        .child(h_flex().flex_wrap().gap(4).items_center().children(this.chips(t, card, { ...m, due: null }, true)).child(h_flex().h(22).w(96).px(8).items_center().rounded(11).bg(t.background).border_1().border_color(t.border).child(Input.new(i.tag).w_full().text_size(10.5).text_color(t.foreground))))
+        .when(known.length > 0, (e) => e.child(h_flex().flex_wrap().gap(4).children(known.map((x) => pick(`known-${x}`, `+ ${x}`, (cx) => this.tag(cx, id, x)).bg(tint(hue(t, x), "1f")).text_color(hue(t, x))))))
         .child(label("Due date"))
         .child(h_flex().flex_wrap().gap(5).items_center().child(h_flex().h(26).w(126).pl(4).pr(8).gap(4).items_center().rounded(8).bg(t.background).border_1().border_color(t.border)
-          .child(iconButton(t, "cal", "calendar", "Pick a day", (cx) => { const d = t9.dateOf(m.due ?? now); this.cal = this.cal ? null : { y: d.getFullYear(), m: d.getMonth() }; this.fit(); cx.notify(); }).size(20)).child(Input.new(i.due).flex_1().min_w(0).text_size(12).text_color(t.foreground)))
+          .child(iconButton(t, "cal", "calendar", "Pick a day", (cx) => { const d = t9.dateOf(m.due ?? now); this.cal = this.cal ? null : { y: d.getFullYear(), m: d.getMonth() }; this.fit(); cx.notify(); }).size(20)).child(Input.new(i.due).flex_1().min_w(0).text_size(11).text_color(t.foreground)))
           .children([[0, "Today"], [1, "Tomorrow"], [7, "In a week"]].map(([n, s]) => pick(`in-${n}`, s, (cx) => this.due(cx, id, t9.plus(now, n)), m.due === t9.plus(now, n)))).when(Boolean(m.due), (e) => e.child(pick("no-due", "No date", (cx) => this.due(cx, id, null)))))
         .when(Boolean(this.cal), (e) => e.child(this.calendar(t, id, m.due)))
         .child(label(subs.length ? `Subtasks ${subs.filter((s) => s.done).length}/${subs.length}` : "Subtasks"))
-        .children(subs.map((s) => h_flex().id(`sub-${s.at}`).gap(8).items_center().text_size(12.5).text_color(s.done ? t.dim : t.foreground).child(this.tick(t, `st-${s.at}`, s.done, 15, (cx) => this.edit(cx, id, (_b, c) => c && t9.checkSub(c, s.at)))).child(div().flex_1().min_w(0).whitespace_normal().child(s.text)).child(iconButton(t, `sd-${s.at}`, "close", "Remove", (cx) => this.edit(cx, id, (_b, c) => c && t9.dropSub(c, s.at)), { color: t.dim }).size(20))))
-        .child(well(h_flex()).h(28).gap(6).child(glyph("plus", 11, t.dim)).child(Input.new(i.sub).flex_1().min_w(0).text_size(12.5).text_color(t.foreground)))
-        .child(label("Notes")).child(well(div()).py(6).child(Textarea.new(i.notes).w_full().text_size(12.5).text_color(t.foreground)))
+        .children(subs.map((s) => h_flex().id(`sub-${s.at}`).gap(8).items_center().text_size(11.5).text_color(s.done ? t.dim : t.foreground).child(this.tick(t, `st-${s.at}`, s.done, 15, (cx) => this.edit(cx, id, (_b, c) => c && t9.checkSub(c, s.at)))).child(div().flex_1().min_w(0).whitespace_normal().child(s.text)).child(iconButton(t, `sd-${s.at}`, "close", "Remove", (cx) => this.edit(cx, id, (_b, c) => c && t9.dropSub(c, s.at)), { color: t.dim }).size(20))))
+        .child(well(h_flex()).h(28).gap(6).child(glyph("plus", 11, t.dim)).child(Input.new(i.sub).flex_1().min_w(0).text_size(11.5).text_color(t.foreground)))
+        .child(label("Notes")).child(well(div()).py(6).child(Textarea.new(i.notes).w_full().text_size(11.5).text_color(t.foreground)))
         .child(h_flex().justify_end().child(button(t, "todo-delete", "Delete", (cx) => { this.close(); cx.spawn((cx) => this.change(cx, (b) => t9.remove(b, id))); cx.notify(); }, { danger: true, iconName: "trash" }))));
   }
 
@@ -289,13 +295,13 @@ export class TodoView {
       .on_mouse_down("left", (e, cx) => { if (e.click_count === 2) this.zoom(cx, !prefs().zoomed); })
       .child(h_flex().id("todo-fold").h(26).px(6).gap(7).flex_none().items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(folded ? "Show the board" : "Fold").on_click((_e, cx) => this.fold(cx, !folded))
         .child(glyph(folded ? "right" : "down", 9, t.dim)).child(glyph("kanban", 14, t.muted)).child(div().font_semibold().child("TODO")))
-      .when(!wide || folded, (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${all.length - n} open`)))
-      .child(h_flex().flex_1().min_w(0).gap(6).overflow_hidden().children(next.map((c) => { const m = t9.meta(c.text); return h_flex().id(`next-${c.id}`).h(24).min_w(0).max_w(300).px(8).gap(6).items_center().rounded(7).cursor_pointer().bg(tint(t.foreground, "0c")).hover((s) => s.bg(t.hover)).text_size(12)
+      .when(!wide || folded, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${all.length - n} open`)))
+      .child(h_flex().flex_1().min_w(0).gap(6).overflow_hidden().children(next.map((c) => { const m = t9.meta(c.text); return h_flex().id(`next-${c.id}`).h(24).min_w(0).max_w(300).px(8).gap(6).items_center().rounded(7).cursor_pointer().bg(tint(t.foreground, "0c")).hover((s) => s.bg(t.hover)).text_size(11)
         .on_click((_e, cx) => { this.fold(cx, false); if (this.open !== c.id) this.show(cx, c); }).child(div().min_w(0).truncate().child(m.plain)).children(this.chips(t, { ...c, body: [] }, m)); })))
-      .when(!folded && wide, (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${all.length - n} open · ${n} done${p.hideDone && n ? " hidden" : ""}`))
-        .child(h_flex().h(24).w(140).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(12).text_color(t.foreground))))
+      .when(!folded && wide, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${all.length - n} open · ${n} done${p.hideDone && n ? " hidden" : ""}`))
+        .child(h_flex().h(24).w(140).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(11).text_color(t.foreground))))
       .when(!folded, (e) => e.child(iconButton(t, "todo-hide", "eye-off", p.hideDone ? "Show done" : "Hide done", (cx) => { save({ hideDone: !p.hideDone }); cx.notify(); }, { on: p.hideDone }))
-        .child(h_flex().p(2).gap(1).flex_none().rounded(8).bg(t.background).children([["board", "Board"], ["list", "List"]].map(([v, s]) => div().id(`view-${v}`).h(20).px(8).flex().items_center().rounded(6).cursor_pointer().text_size(11.5).bg(view === v ? t.selected : "#00000000").text_color(view === v ? t.foreground : t.dim).on_click((_e, cx) => { save({ view: v }); cx.notify(); }).child(s))))
+        .child(h_flex().p(2).gap(1).flex_none().rounded(8).bg(t.background).children([["board", "Board"], ["list", "List"]].map(([v, s]) => div().id(`view-${v}`).h(20).px(8).flex().items_center().rounded(6).cursor_pointer().text_size(10.5).bg(view === v ? t.selected : "#00000000").text_color(view === v ? t.foreground : t.dim).on_click((_e, cx) => { save({ view: v }); cx.notify(); }).child(s))))
         .when(n > 0 && last >= 0, (x) => x.child(iconButton(t, "todo-clear", "trash", `Delete the ${this.board.lanes[last].cards.length} cards in ${this.board.lanes[last].title}`, (cx) => this.clear(cx, last), { color: this.sure ? t.blocked : null, on: Boolean(this.sure) }))))
       .child(iconButton(t, "todo-new", "plus", "New card", (cx) => this.start(cx, 0, true)))
       .child(iconButton(t, "todo-zoom", p.zoomed ? "shrink" : "expand", p.zoomed ? "Back to its size" : "Fill the main area", (cx) => this.zoom(cx, !p.zoomed), { on: p.zoomed }));
@@ -311,7 +317,7 @@ export class TodoView {
   render() {
     const t = theme(), p = prefs(), folded = p.folded, list = p.view === "list", found = this.open ? t9.find(this.board, this.open) : null, full = Boolean(found) && this.width < SHEET + 420, narrow = this.width < 480 && !list, last = t9.doneLane(this.board), d = this.drag;
     this.last = [];
-    const root = v_flex().id("tern-todo").relative().size_full().overflow_hidden().rounded(12).bg(t.background).border_1().border_color(t.border).text_size(12.5).text_color(t.foreground)
+    const root = v_flex().id("tern-todo").relative().size_full().overflow_hidden().rounded(12).bg(t.background).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground)
       .on_size_change((s, cx) => this.resized(s, cx))
       .on_mouse_move((e, cx) => {
         const h = this.drag;
@@ -327,9 +333,9 @@ export class TodoView {
     const only = Math.min(this.tab ?? 0, this.board.lanes.length - 1);
     const lanes = !this.board.lanes.length ? v_flex().flex_1().items_center().justify_center().gap(10).text_color(t.dim).child("No lanes yet").child(button(t, "todo-lanes", "Todo, Doing, Done", (cx) => cx.spawn((cx) => this.change(cx, null, `${(this.text ?? "").trimEnd()}\n\n${t9.NEW.slice(8)}`.trimStart()))))
       : list ? v_flex().id("todo-list").flex_1().min_w(0).min_h(0).overflow_y_scrollbar().px(10).pb(10).children(this.board.lanes.map((l, i) => this.lane(t, l, i, i === last, true)))
-        : narrow ? v_flex().flex_1().min_w(0).min_h(0).p(8).gap(6).child(h_flex().gap(4).children(this.board.lanes.map((l, i) => div().id(`tab-${i}`).h(24).px(10).flex().items_center().rounded(8).cursor_pointer().text_size(12).bg(i === only ? t.selected : "#00000000").text_color(i === only ? t.foreground : t.dim).on_click((_e, cx) => { this.tab = i; cx.notify(); }).child(`${l.title} ${l.cards.length}`)))).child(this.lane(t, this.board.lanes[only], only, only === last, false, true))
+        : narrow ? v_flex().flex_1().min_w(0).min_h(0).p(8).gap(6).child(h_flex().gap(4).children(this.board.lanes.map((l, i) => div().id(`tab-${i}`).h(24).px(10).flex().items_center().rounded(8).cursor_pointer().text_size(11).bg(i === only ? t.selected : "#00000000").text_color(i === only ? t.foreground : t.dim).on_click((_e, cx) => { this.tab = i; cx.notify(); }).child(`${l.title} ${l.cards.length}`)))).child(this.lane(t, this.board.lanes[only], only, only === last, false, true))
           : h_flex().id("todo-lanes").flex_1().min_w(0).min_h(0).items_stretch().p(8).gap(8).children(this.board.lanes.map((l, i) => this.lane(t, l, i, i === last, false)));
-    root.child(div().h(1).w_full().flex_none().bg(t.border)).when(Boolean(this.problem), (e) => e.child(div().px(12).py(4).text_size(11.5).text_color(t.blocked).child(this.problem)))
+    root.child(div().h(1).w_full().flex_none().bg(t.border)).when(Boolean(this.problem), (e) => e.child(div().px(12).py(4).text_size(10.5).text_color(t.blocked).child(this.problem)))
       .child(h_flex().flex_1().min_h(0).items_stretch().when(!full, (e) => e.child(lanes)).when(Boolean(found), (e) => e.child(this.sheet(t, found, full))));
     // The lower edge sets the height, like the edge between two panes. A double click: the usual height.
     if (!p.zoomed) root.child(div().id("todo-edge").absolute().left(0).right(0).bottom(0).h(6).cursor_row_resize().hover((s) => s.bg(tint(t.accent, "80"))).when(Boolean(this.edge), (e) => e.bg(tint(t.accent, "80")))
