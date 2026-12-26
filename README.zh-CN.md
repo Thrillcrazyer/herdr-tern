@@ -46,7 +46,7 @@
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **左侧边栏**：**Claude Code、Codex、Antigravity** 快捷启动栏、**Bots** 列表、Herdr **Spaces**，以及整合了终端 Agent、助手、原生聊天和已打开网页/PDF 的统一 **Agents 列表**。
+- **左侧边栏**：**Bots** 列表、Herdr **Spaces**，以及整合了终端 Agent、助手、原生聊天和已打开网页/PDF 的统一 **Agents 列表**。
 - **主工作区**：支持调整间距（4 / 8 / 12 px）的圆角卡片分屏窗格、位于窗格上方的可折叠**看板 TODO**，以及在标题栏按钮与右键菜单中内置 **Chatting** 快捷入口的终端窗格。
 - **右侧面板**：在 **Files + Git**（提交图、工作区变更、增强 Diff 视图）与 **Resource**（多机 CPU/内存/GPU/VRAM/网络监控）之间一键切换。
 - **底部状态栏（32 px）**：展示当前目录/分支，以及可点击展开详细曲线与进程列表的用量、CPU、内存、GPU、磁盘与时钟小组件。
@@ -73,7 +73,7 @@
 ## 🧩 布局内置核心功能
 
 ### 💬 原生多 Agent 聊天窗格
-- **三大 Agent 统一入口**：可通过侧边栏快捷按钮、启动器（`Ctrl+P`），或终端标题栏按钮与右键菜单（`mods/tern-pane`），随时开启 **Claude Code**、**Codex**、**Antigravity** 对话。
+- **三大 Agent 统一入口**：可通过启动器（`Ctrl+P`），或终端标题栏按钮与右键菜单（`mods/tern-pane`），随时开启 **Claude Code**、**Codex**、**Antigravity** 对话。
 - **结构化对话流**：已完成的轮次自动折叠为单行摘要（耗时、工具调用数、代码增删行数），点击即可展开。权限审批以及 Agent 的交互式提问（`AskUserQuestion`、`request_user_input`、`ask_question` 及 MCP 表单）均以卡片形式呈现在输入框上方。
 - **增强型输入框（Composer）**：内置顶部上下文进度条、模型 / 推理强度（Effort）/ 权限模式切换标签、用量限额与 Token 计数、图片粘贴/拖拽/附件、本地与远程 `@` 文件补全、基于 MathJax 的 **LaTeX 数学公式渲染**、`Ctrl+F` 会话搜索与 Markdown 导出、重命名、删除以及对话回溯（Claude Code `session/rewind`）。
 - **统一历史记录（`/resume`）**：支持在当前目录或所有目录中搜索历史会话，连同终端里发起过的会话也会一并列出。对于 Codex 正在终端中打开的会话，会自动以临时副本（fork）安全打开，未写入时自动清理。
@@ -109,7 +109,7 @@
 
 | 选项 | 可选值 / 开关 | 说明 |
 |---|---|---|
-| **Agent chats open** | `One screen` · `New tab` · `Right` · `Below` | 点击侧边栏按钮时聊天面板的打开方式 |
+| **Agent chats open** | `One screen` · `New tab` · `Right` · `Below` | 新聊天面板的打开方式 |
 | **Helper panes** | 开 / 关 | 自动为 Agent 通过 `hc run` 启动的助手分配旁侧窗格 |
 | **To-do board** | 开 / 关 | 显示或隐藏主工作区上方的看板 TODO |
 | **Git under Files** | 开 / 关 | 显示或隐藏文件树下方的 Git 面板 |

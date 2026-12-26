@@ -1,11 +1,8 @@
-// The launcher dialog and the skin's sidebar strip.
+// The launcher dialog.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { theme, run, openOverlay, closeOverlay, settings, setShared, checking, nextCommand, notify } from "herdr";
-import { AGENTS, MOD, PLACES, agentOf, api, elsewhere, gather, here, openChat, otherMode, reap, openChats, openPage, openTerminal, pickPages, placeNow, unstick } from "./api.js";
-import { gather as readMeters } from "./meters.js";
-import { helpers, refocus } from "./helpers.js";
-import { follow as followBots, botsHead, stripBots } from "./bots.js";
+import { theme, closeOverlay, setShared, checking } from "herdr";
+import { AGENTS, PLACES, api, here, openChat, openPage, placeNow } from "./api.js";
 import { button, glyph, iconButton, mark, needs, tint } from "./ui.js";
 
 export class LaunchView {
@@ -80,42 +77,5 @@ export class LaunchView {
       .child(h_flex().gap(8).items_center().h(36).px(10).rounded(10).bg(t.background).border_1().border_color(t.border)
         .child(glyph("globe", 14, t.muted)).child(Input.new(this.url).flex_1().min_w(0).text_size(12.5).text_color(t.foreground))
         .child(iconButton(t, "open-page", "right", "Open page", () => this.page())));
-  }
-}
-
-export class StripView {
-  constructor(_p, cx) {
-    this.width = 300;
-    if (checking()) return;
-    cx.timer.every(1000, (cx) => followBots(cx));
-    cx.timer.every(700, () => { unstick(); helpers(); reap(); });
-    cx.timer.every(40, () => refocus());
-    cx.timer.every(2000, () => readMeters()); // the Resource panel's graphs go on while it is closed
-    cx.spawn(async () => { for (;;) if (await nextCommand() === "mode") otherMode(); });
-  }
-
-  render() {
-    const t = theme(), chats = openChats();
-    const narrow = this.width < 130, apart = elsewhere().length;
-    const root = v_flex().id("tern-strip").size_full().px(8).py(6).gap(4).text_size(12.5).text_color(t.foreground)
-      .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); });
-    const starters = AGENTS.map((a) => h_flex().id(`new-${a.id}`).h(30).flex_1().min_w(0).gap(6).items_center().justify_center().rounded(9).cursor_pointer()
-      .bg(t.raised).border_1().border_color(t.border).hover((s) => s.bg(t.hover)).tooltip(`New ${a.name} chat (right-click: new tab)`)
-      .on_click(() => openChat(a.id, placeNow())).on_mouse_down("right", () => openChat(a.id, "tab"))
-      .child(mark(t, a, 16)));
-    const other = (id, icon, label, tip, go) => h_flex().id(`new-${id}`).h(28).flex_1().min_w(0).gap(6).items_center().justify_center().rounded(9).cursor_pointer().text_size(12).text_color(t.muted)
-      .border_1().border_color(t.border).hover((s) => s.bg(t.hover)).tooltip(`${tip} (right-click: new tab)`).on_click(() => go(placeNow())).on_mouse_down("right", () => go("tab"))
-      .child(glyph(icon, 13, t.muted)).when(this.width >= 130, (e) => e.child(div().truncate().child(label)));
-    const others = [other("terminal", "terminal", "Terminal", "Open a terminal beside this", (where) => openTerminal(where)),
-      other("page", "read", "PDF · HTML", "Choose a PDF or HTML file to open beside this", (where) => pickPages(where).catch((e) => notify({ title: "Couldn't open the file", body: e.message, level: "error" })))];
-    if (narrow) return root.items_center().children([...starters, ...others].map((e) => e.w(30).flex_none()));
-    return root
-      .child(h_flex().gap(5).children(starters)
-        .child(iconButton(t, "launcher", "plus", "Open a chat, HTML or PDF…", () => openOverlay({ mod: MOD, kind: "dialog", width: 460, height: 470, props: { at: here() } }))))
-      .child(h_flex().gap(5).children(others))
-      .when(chats.length > 1 && apart > 0, (e) => e.child(h_flex().id("gather").h(26).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer().text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover))
-        .tooltip("Moves the chats in other tabs to this tab").on_click(() => gather()).child(glyph("columns", 13, t.muted)).child("Gather on one screen")))
-      .child(botsHead(t))
-      .child(v_flex().id("tern-bots").flex_1().min_h(0).gap(1).overflow_y_scrollbar().children(stripBots(t)));
   }
 }

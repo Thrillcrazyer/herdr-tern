@@ -2,7 +2,7 @@
 //   chat   an agent (Claude Code, Codex, Antigravity) over the Agent Client Protocol, drawn natively
 //   page   an HTML page or a PDF read without a web view: as text, or as it looks
 //   bot, bot-edit   a bot's page (no id: all of them), and the dialog that makes or changes one
-//   strip  the skin's sidebar row: start a chat, a terminal or a page, and the bots
+//   bots   the sidebar's Bots list
 //   agents the sidebar's Agents list: agents in terminals, chats and pages together
 //   widgets, meter   the skin's widget bar (CPU, memory, GPU, usage…) and the card a widget opens
 //   stack  stage 0 of a card's stack: machine, folder, agent and details
@@ -14,9 +14,9 @@ import { View } from "gpui-kit";
 import { props } from "herdr";
 import { ChatView } from "./chat.js";
 import { PageView } from "./page.js";
-import { StripView, LaunchView } from "./launch.js";
+import { LaunchView } from "./launch.js";
 import { RosterView } from "./roster.js";
-import { BotEdit, BotView } from "./bots.js";
+import { BotEdit, BotList, BotView } from "./bots.js";
 import { WidgetsView, MeterView } from "./widgets.js";
 import { GitView } from "./git.js";
 import { TodoView } from "./todo.js";
@@ -26,7 +26,7 @@ import { MachinesView } from "./machines.js";
 export default class Tern extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    const Face = p.view === "agents" ? RosterView : p.view === "chat" ? ChatView : p.view === "page" ? PageView : p.view === "strip" ? StripView : p.view === "bot" ? BotView : p.view === "bot-edit" ? BotEdit : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "machines" ? MachinesView : p.view === "stack" ? SetupView
+    const Face = p.view === "agents" ? RosterView : p.view === "chat" ? ChatView : p.view === "page" ? PageView : p.view === "bots" ? BotList : p.view === "bot" ? BotView : p.view === "bot-edit" ? BotEdit : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "machines" ? MachinesView : p.view === "stack" ? SetupView
       : p.view === "widgets" ? WidgetsView : p.view === "meter" ? MeterView : LaunchView;
     this.face = new Face(p, cx);
   }

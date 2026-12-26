@@ -168,14 +168,14 @@ const spaceName = (bot, id) => { const s = bot.spaces.find((x) => x.id === id); 
 
 // ---- the sidebar
 
-/** The name over the strip's bots, with how many there are and whether one needs you. */
-export function botsHead(t) {
+/** The name over the list, with how many there are and whether one needs you. */
+function botsHead(t) {
   const need = bots().reduce((n, b) => n + needsYou(b), 0);
   return h_flex().h(24).flex_none().px(8).gap(6).items_center().text_size(11.5).font_medium().text_color(t.dim).child("Bots")
     .when(bots().length > 0, (e) => e.child(String(bots().length))).when(need > 0, (e) => e.child(div().size(6).rounded(3).bg(t.blocked)));
 }
 
-export function stripBots(t) {
+function botRows(t) {
   const folds = shared("tern.bots.open") ?? {}, here = focused()?.pane, open = new Map(openChats().map((c) => [c.key, c.pane]));
   const rows = [];
   for (const b of bots()) {
@@ -199,6 +199,23 @@ export function stripBots(t) {
   rows.push(h_flex().id("bot-new").h(28).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer().text_size(12).text_color(failed ? t.blocked : t.dim).hover((s) => s.bg(t.hover)).on_click(() => editBot())
     .child(glyph("plus", 13, t.dim)).child(div().min_w(0).truncate().child(failed ?? "New bot")));
   return rows;
+}
+
+/** The sidebar's Bots block; folded to a rail it shows faces only. */
+export class BotList {
+  constructor(_p, cx) {
+    this.width = 268;
+    if (checking()) return;
+    cx.timer.every(1000, (cx) => follow(cx));
+  }
+
+  render() {
+    const t = theme(), narrow = this.width < 130;
+    const root = v_flex().id("tern-bots").size_full().px(8).py(6).gap(4).text_size(12.5).text_color(t.foreground)
+      .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); });
+    if (narrow) return root.items_center().overflow_y_scrollbar().children(bots().map((b) => div().id(`bot-${b.id}`).flex_none().cursor_pointer().tooltip(b.name).on_click(() => openHome(b)).on_mouse_down("right", () => openBot(b.id)).child(face(t, b, 22))));
+    return root.child(botsHead(t)).child(v_flex().id("tern-bot-rows").flex_1().min_h(0).gap(1).overflow_y_scrollbar().children(botRows(t)));
+  }
 }
 
 // ---- a bot's page

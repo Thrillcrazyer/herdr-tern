@@ -6,7 +6,7 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 
 ## What you see
 
-- **Sidebar, top:** the shipped search row (42 px), then a 164 px block: three equal buttons (Claude, Codex, AGY), a plus for the launcher, and the open chats, 28 px a row: icon, title, folder, status dot. Below it are the shipped Spaces and Agents lists.
+- **Sidebar, top:** the shipped search row (42 px), then the Bots list (150 px), the shipped Spaces list and Tern's Agents list, which also runs the layout's background work.
 - **Main area:** the shipped tabs (42 px) over panes drawn as cards: 8 px gaps, 12 px corners, a 1 px border.
 - **Chat panel:** a title row with past chats, new chat and web page buttons; the transcript in a centered column; the composer, a rounded box with a thin context meter on its top edge, chips for model, effort and mode, the usage limit, the token count and a round send button.
 - **Page panel:** back, reload, an address field, a two-way switch (Reader, Page), open in the browser, attach to a chat. A PDF adds its title, zoom and page count.
@@ -56,11 +56,11 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 
 ## Built from
 
-- `layouts/tern.json`: the shipped `main` layout with two more blocks, `tern-strip` in the sidebar (first of `sidebar-lists`, so its lower edge can be dragged) and `tern-widgets` at the foot, and `link_handlers: ["tern"]`. Every other mod it names ships with Herdr. Themes: `paper` and `atom-one-dark`.
-- `mods/tern`: one mod; `props().view` picks its face: `chat` {agent, cwd, key}, `page` {url, cwd, key}, `strip`, `widgets`, `meter` {kind}, or none for the launcher.
+- `layouts/tern.json`: the shipped `main` layout with two more blocks, `tern-bots` in the sidebar (first of `sidebar-lists`, so its lower edge can be dragged) and `tern-widgets` at the foot, and `link_handlers: ["tern"]`. Every other mod it names ships with Herdr. Themes: `paper` and `atom-one-dark`.
+- `mods/tern`: one mod; `props().view` picks its face: `chat` {agent, cwd, key}, `page` {url, cwd, key}, `bots`, `widgets`, `meter` {kind}, or none for the launcher.
 - Herdr functions: `exec`, `shared`/`setShared` (who is open, by key), `panes`, `focused`, `openOverlay`, `layoutOptions`, `notify`, `run` with `tab.new`, `pane.split` and `pane.rename`; `localStorage` keeps each copy's pane.
 - **The bridge**, `mods/tern/bridge/server.mjs`: a Node process on 127.0.0.1 with a random port and token. It holds the conversations and speaks ACP (JSON-RPC on stdio) to `agy acp`, `@agentclientprotocol/claude-agent-acp` and `@agentclientprotocol/codex-acp`. One long request, `watch`, follows every chat. It quits after it has been idle for a while.
-- **Bots:** `bots.js` (views `bot` {id, key} and `bot-edit` {id}, and the strip's list) and `bridge/bots.mjs`, whose `BotChat` extends the bridge's chat: it puts who the bot is before a conversation's first message, and carries out `<remember>`, `<forget>` and `<schedule>` tags in a reply. Files: `bots/<id>/bot.json`, `SOUL.md` and `MEMORY.md` in the data folder; a deleted bot goes to `bots/.removed`.
+- **Bots:** `bots.js` (views `bot` {id, key} and `bot-edit` {id}) and `bridge/bots.mjs`, whose `BotChat` extends the bridge's chat: it puts who the bot is before a conversation's first message, and carries out `<remember>`, `<forget>` and `<schedule>` tags in a reply. Files: `bots/<id>/bot.json`, `SOUL.md` and `MEMORY.md` in the data folder; a deleted bot goes to `bots/.removed`.
 - **HTML:** Edge or Chrome, headless, over the DevTools protocol, for the picture and the links; Readability, linkedom and Turndown for the text. **PDF:** pdf.js with @napi-rs/canvas.
 - **Files outside the mod:** npm packages, chat ids and the log in `~/.local/share/herdr-tern`; page pictures in Herdr's `data/tern/shots`. Conversations stay in each agent's own history.
 

@@ -46,7 +46,7 @@ Instead of replacing Herdr or forcing you into a separate app, **Tern** extends 
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left Sidebar**: Quick launch buttons for **Claude Code**, **Codex**, and **Antigravity**, a **Bots** list, Herdr's **Spaces**, and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
+- **Left Sidebar**: A **Bots** list, Herdr's **Spaces**, and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
 - **Main Stage**: Card-styled split panes with customizable gaps (4 / 8 / 12 px), a collapsible **Kanban TODO board** above the panes, and terminal headers/menus upgraded with instant **Chatting** buttons.
 - **Right Side Panel**: Toggle between **Files + Git** (commit graph, working tree, rich diff viewer) and **Resource** (multi-machine CPU/RAM/GPU/VRAM/network monitor).
 - **Bottom Footer (32 px)**: Active folder/branch plus clickable live widgets for agent usage, CPU, memory, GPU, disk, and clock.
@@ -73,7 +73,7 @@ Running AI coding agents inside raw terminal panes means scrolling past walls of
 ## 🧩 Features Built Into the Layout
 
 ### 💬 Native Multi-Agent Chat Panes
-- **Three Agents, One Layout**: Start **Claude Code**, **Codex**, and **Antigravity** from the sidebar strip, launcher (`Ctrl+P`), or directly from a terminal pane's header button and right-click menu (`mods/tern-pane`).
+- **Three Agents, One Layout**: Start **Claude Code**, **Codex**, and **Antigravity** from the launcher (`Ctrl+P`), or directly from a terminal pane's header button and right-click menu (`mods/tern-pane`).
 - **Structured Transcripts**: Finished turns fold into a single summary line (elapsed time, tool count, +/- lines) that expands on click. Tool approvals and interactive questions (`AskUserQuestion`, `request_user_input`, `ask_question`, MCP form elicitation) appear as clean cards right above the composer.
 - **Power Composer**: Thin context meter, model/effort/mode chips, usage limits, token counts, image paste/drop/attach, `@` file picker (local & remote), **LaTeX math** via MathJax, `Ctrl+F` search & Markdown copy, inline rename, delete, and rewind (`session/rewind` on Claude Code).
 - **Unified History (`/resume`)**: Search past conversations in the current folder or across all folders — including conversations started in terminals. Open Codex terminal sessions are safely inspected via a temporary fork that deletes itself unless you write in it.
@@ -109,7 +109,7 @@ Because Tern is a native Herdr Layout, you can tailor its appearance and behavio
 
 | Option | Choices / Toggle | Description |
 |---|---|---|
-| **Agent chats open** | `One screen` · `New tab` · `Right` · `Below` | Where sidebar clicks open Claude, Codex, and AGY |
+| **Agent chats open** | `One screen` · `New tab` · `Right` · `Below` | Where new Claude, Codex, and AGY chats open |
 | **Helper panes** | On / Off | Automatically open a pane beside an agent for helpers started with `hc run` |
 | **To-do board** | On / Off | Show or hide the Kanban board above the main panes |
 | **Git under Files** | On / Off | Show or hide the Git panel under the Files tree |

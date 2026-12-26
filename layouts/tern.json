@@ -5,7 +5,7 @@
     "chat_place": {
       "kind": "choice",
       "label": "Agent chats open",
-      "description": "Where the sidebar buttons open Claude, Codex and AGY.",
+      "description": "Where new Claude, Codex and AGY chats open.",
       "default": "grid",
       "choices": [
         {
@@ -346,16 +346,16 @@
           },
           "children": [
             {
-              "id": "tern-strip",
+              "id": "tern-bots",
               "type": "block",
               "size": {
-                "px": 260
+                "px": 150
               },
-              "min": 110,
+              "min": 64,
               "content": {
                 "mod": "tern",
                 "props": {
-                  "view": "strip"
+                  "view": "bots"
                 }
               }
             },

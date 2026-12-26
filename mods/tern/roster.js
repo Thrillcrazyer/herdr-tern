@@ -2,8 +2,10 @@
 // in its place, has those (with their helpers), Tern's chats, and the pages and PDFs that are open.
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, focused, layoutOptions, openOverlay, panes, run, setAgentOrder, setShared, shared, spaces, terminals, theme, settings, window as win } from "herdr";
-import { agentOf, baseName, openChats, openPages } from "./api.js";
+import { agents, checking, focused, layoutOptions, nextCommand, openOverlay, panes, run, setAgentOrder, setShared, shared, spaces, terminals, theme, settings, window as win } from "herdr";
+import { agentOf, baseName, openChats, openPages, otherMode, reap, unstick } from "./api.js";
+import { helpers, refocus } from "./helpers.js";
+import { gather as readMeters } from "./meters.js";
 import { glyph, iconButton, mark, spinner, tint } from "./ui.js";
 
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -38,6 +40,11 @@ export class RosterView {
     this.since = kept("roster.since"); // id -> {s: status, at, done}: chats don't say when they changed
     if (checking()) return;
     cx.timer.every(30_000, (cx) => { if (win()?.visible) cx.notify(); });
+    // This list is always on screen, so the layout's background work runs from here.
+    cx.timer.every(700, () => { unstick(); helpers(); reap(); });
+    cx.timer.every(40, () => refocus());
+    cx.timer.every(2000, () => readMeters()); // the Resource panel's graphs go on while it is closed
+    cx.spawn(async () => { for (;;) if (await nextCommand() === "mode") otherMode(); });
   }
 
   /** Idle agents marked unread are drawn as done until they're looked at again. A terminal's mark is the
