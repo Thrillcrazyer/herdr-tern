@@ -54,7 +54,7 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 
 ## Built from
 
-- `layouts/tern.json`: the shipped `main` layout with two more blocks, `tern-strip` in the sidebar and `tern-widgets` at the foot, and `link_handlers: ["tern"]`. Every other mod it names ships with Herdr. Themes: `paper` and `atom-one-dark`.
+- `layouts/tern.json`: the shipped `main` layout with two more blocks, `tern-strip` in the sidebar (first of `sidebar-lists`, so its lower edge can be dragged) and `tern-widgets` at the foot, and `link_handlers: ["tern"]`. Every other mod it names ships with Herdr. Themes: `paper` and `atom-one-dark`.
 - `mods/tern`: one mod; `props().view` picks its face: `chat` {agent, cwd, key}, `page` {url, cwd, key}, `strip`, `widgets`, `meter` {kind}, or none for the launcher.
 - Herdr functions: `exec`, `shared`/`setShared` (who is open, by key), `panes`, `focused`, `openOverlay`, `layoutOptions`, `notify`, `run` with `tab.new`, `pane.split` and `pane.rename`; `localStorage` keeps each copy's pane.
 - **The bridge**, `mods/tern/bridge/server.mjs`: a Node process on 127.0.0.1 with a random port and token. It holds the conversations and speaks ACP (JSON-RPC on stdio) to `agy acp`, `@agentclientprotocol/claude-agent-acp` and `@agentclientprotocol/codex-acp`. One long request, `watch`, follows every chat. It quits after it has been idle for a while.

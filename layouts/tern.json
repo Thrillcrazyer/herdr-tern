@@ -336,19 +336,6 @@
           }
         },
         {
-          "id": "tern-strip",
-          "type": "block",
-          "size": {
-            "px": 160
-          },
-          "content": {
-            "mod": "tern",
-            "props": {
-              "view": "strip"
-            }
-          }
-        },
-        {
           "id": "sidebar-lists",
           "type": "column",
           "divider": {
@@ -358,6 +345,20 @@
             "active": "accent"
           },
           "children": [
+            {
+              "id": "tern-strip",
+              "type": "block",
+              "size": {
+                "px": 260
+              },
+              "min": 110,
+              "content": {
+                "mod": "tern",
+                "props": {
+                  "view": "strip"
+                }
+              }
+            },
             {
               "id": "spaces",
               "type": "block",
