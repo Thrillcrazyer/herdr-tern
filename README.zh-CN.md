@@ -2,8 +2,9 @@
 
 # Tern for Herdr
 
-**将 Claude Code、Codex 与 Antigravity 以原生聊天面板形式集成到 [Herdr](https://herdr.dev) 中 —— 基于 [Agent Client Protocol (ACP)](https://agentclientprotocol.com) 直接驱动，而非终端套壳。**
+**一款将 [Herdr](https://herdr.dev) 升级为原生多 Agent 工作空间的自定义 Herdr 布局（Layout）—— 基于 [Agent Client Protocol (ACP)](https://agentclientprotocol.com) 直接驱动 Claude Code、Codex 与 Antigravity，而非终端套壳。**
 
+[![Type](https://img.shields.io/badge/Herdr-Custom%20Layout-8b5cf6?style=flat-square)](https://herdr.dev)
 [![Herdr](https://img.shields.io/badge/Herdr-%E2%89%A5%200.1.21-6366f1?style=flat-square)](https://herdr.dev)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2020-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Protocol](https://img.shields.io/badge/Protocol-ACP-0ea5e9?style=flat-square)](https://agentclientprotocol.com)
@@ -13,37 +14,66 @@
 
 <br />
 
-<img src="preview.png" alt="Tern for Herdr 工作区预览" width="100%" />
+<img src="preview.png" alt="Tern 布局工作区预览" width="100%" />
 
 </div>
 
 <br />
 
 > [!NOTE]
-> 灵感源自 [Tern](https://github.com/stencil-hq/tern)，代码完全从零重写，以 1 个 Herdr 布局与 3 个 Mod（`tern`、`tern-tabs`、`tern-pane`）构成。本项目为独立开源项目，与 Tern、Herdr 及各 AI Agent 厂商无隶属关系。
+> **Tern for Herdr** 是一个即装即用的 **Herdr 自定义布局（`layouts/tern.json`）**，由三个配套 Mod（`tern`、`tern-tabs`、`tern-pane`）驱动，沿用 Herdr 原生的 **Atom One Dark** 与 **Paper** 主题。它不会破坏你原有的任何布局，随时可按 `Ctrl+Shift+L` 切回默认布局。
+>
+> 灵感源自 [Tern](https://github.com/stencil-hq/tern)，代码完全从零重写；本项目为独立开源项目，与 Tern、Herdr 及各 AI Agent 厂商无隶属关系。
 
 ---
 
-## ✨ 为什么选择 Tern for Herdr？
+## 🗺️ 布局结构一览
 
-在传统终端里使用 AI 编程 Agent，意味着不断翻找刷屏的 ANSI 日志、干等当前轮次结束才能输入下一条指令，还要在代码 Diff、文档浏览和任务看板之间来回切换窗口。**Tern for Herdr** 将 Herdr 打造成开箱即用的原生多 Agent 一体化开发驾驶舱：
+无需替换 Herdr 或打开额外应用，**Tern** 在 Herdr 默认 `main` 布局的基础上，将原生聊天面板、机器人、TODO 看板、Git/Diff、HTML/PDF 阅读器与实时监控直接编排进 Herdr 的原生布局区块中：
+
+```text
+┌───────────────┬─────────────────────────────────────────┬──────────────────┐
+│ Search / Run  │  Tabs                  Files │ Resource │                  │
+├───────────────┼─────────────────────────────────────────┤   Files Tree     │
+│ Claude│Codex│A│  ▼ TODO 看板 (Todo │ Doing │ Done)      │ ──────────────── │
+│ Bots          ├────────────────────┬────────────────────┤   Git & Graph    │
+│ ───────────── │                    │                    │   (或多机资源    │
+│ Spaces        │   原生 ACP 聊天     │   终端 / 聊天       │    监控面板)     │
+│ ───────────── │   / Bot 窗格        │   / HTML·PDF·Diff  │                  │
+│ Agents Roster │                    │                    │                  │
+├───────────────┴────────────────────┴────────────────────┴──────────────────┤
+│ 机器 · 分支              用量 · CPU · 内存 · GPU · 磁盘 · 时钟 (32 px)       │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **左侧边栏**：**Claude Code、Codex、Antigravity** 快捷启动栏、**Bots** 列表、Herdr **Spaces**，以及整合了终端 Agent、助手、原生聊天和已打开网页/PDF 的统一 **Agents 列表**。
+- **主工作区**：支持调整间距（4 / 8 / 12 px）的圆角卡片分屏窗格、位于窗格上方的可折叠**看板 TODO**，以及在标题栏按钮与右键菜单中内置 **Chatting** 快捷入口的终端窗格。
+- **右侧面板**：在 **Files + Git**（提交图、工作区变更、增强 Diff 视图）与 **Resource**（多机 CPU/内存/GPU/VRAM/网络监控）之间一键切换。
+- **底部状态栏（32 px）**：展示当前目录/分支，以及可点击展开详细曲线与进程列表的用量、CPU、内存、GPU、磁盘与时钟小组件。
+
+---
+
+## ✨ 为什么选择 Tern 布局？
+
+在传统终端窗格里使用 AI 编程 Agent，意味着不断翻找刷屏的 ANSI 日志、干等当前轮次结束才能输入下一条指令，还要在代码 Diff、文档浏览和任务看板之间来回切换窗口。切换到 **Tern 布局** 后即可获得：
 
 | 核心优势 | 实际体验提升 |
 |---|---|
+| **无侵入式 Herdr 布局** | 以可切换的 Herdr 布局（`layouts/tern.json`）优雅接入，完整保留现有 Space、终端与布局，随时按 `Ctrl+Shift+L` 切回。 |
 | **原生 ACP，而非终端套壳** | 通过 [ACP](https://agentclientprotocol.com) 协议直接通信，以原生 UI 呈现结构化工具卡片、内联 Diff、一键审批卡片、多选交互问答表单、实时上下文进度条与用量额度。 |
-| **多 Agent 同屏指挥中心** | 在同一屏幕内并行运行 **Claude Code**、**Codex** 和 **Antigravity**。支持终端与聊天无缝切换（`tern.mode`），也可直接在任意终端旁一键开启聊天面板。 |
-| **零等待工作流（队列 + `/btw`）** | Agent 运行时可继续发送消息进入队列 —— Claude Code 与 Codex 会在当前工具完成后立即中途接入（Steering）。使用 `/btw` 随时提支线问题，既不中断主任务，也不污染对话记录。 |
-| **跨 Space 的自主机器人（Bots）** | 为 Bot 配置专属人设（`SOUL.md`）、长期记忆（`MEMORY.md`）和 Cron 定时任务，可跨本地与远程多个 Space 同时派发并行会话或独立的 git worktree 终端 Worker。 |
+| **多 Agent 同屏指挥中心** | 在卡片分屏内并行运行 **Claude Code**、**Codex** 和 **Antigravity**；支持终端与聊天无缝切换（`tern.mode`），也可在任意终端旁一键开启聊天。 |
+| **零等待工作流（队列 + `/btw`）** | Agent 运行时可继续发送消息进入队列 —— Claude Code 与 Codex 会在当前工具完成后立即中途接入（Steering）。使用 `/btw` 随时提支线问题，既不中断主任务，也不污染主对话。 |
+| **跨 Space 的自主机器人（Bots）** | 为 Bot 配置人设（`SOUL.md`）、长期记忆（`MEMORY.md`）和 Cron 定时任务，可跨本地与远程多个 Space 派发并行会话或独立的 git worktree 终端 Worker。 |
 | **无缝远程机器聊天** | 在 SSH 连接的远程 Linux / macOS Space 中直接发起原生聊天，直访远程文件、命令与 `@` 文件补全，并内置一键远程安装缺失组件的能力。 |
-| **一站式开发工具箱** | 内置可一键发送给 Agent 的**看板 TODO**、**Git 提交图与增强 Diff 视图**、改完即刷新的 **HTML / PDF 并排阅读器**、**LaTeX 数学公式渲染**以及**多机资源监控面板**。 |
+| **区块联动的一站式驾驶舱** | TODO 卡片一键发送给 Agent，Agent 修改本地 HTML 后旁侧视图自动刷新，词级 Diff 与多机资源监控尽收眼底。 |
 | **关闭窗口不中断会话** | 关闭或重载 Herdr 不会终止正在执行的轮次，重新打开即可恢复完整对话；搭配附带的 `herdr-chats` 技能，终端 Agent 也能读取聊天面板记录。 |
 
 ---
 
-## 🧩 核心功能一览
+## 🧩 布局内置核心功能
 
-### 💬 原生多 Agent 聊天面板
-- **三大 Agent 统一体验**：可通过侧边栏快捷按钮、启动器（`Ctrl+P`），或终端标题栏按钮与右键菜单，随时开启 **Claude Code**、**Codex**、**Antigravity** 对话。
+### 💬 原生多 Agent 聊天窗格
+- **三大 Agent 统一入口**：可通过侧边栏快捷按钮、启动器（`Ctrl+P`），或终端标题栏按钮与右键菜单（`mods/tern-pane`），随时开启 **Claude Code**、**Codex**、**Antigravity** 对话。
 - **结构化对话流**：已完成的轮次自动折叠为单行摘要（耗时、工具调用数、代码增删行数），点击即可展开。权限审批以及 Agent 的交互式提问（`AskUserQuestion`、`request_user_input`、`ask_question` 及 MCP 表单）均以卡片形式呈现在输入框上方。
 - **增强型输入框（Composer）**：内置顶部上下文进度条、模型 / 推理强度（Effort）/ 权限模式切换标签、用量限额与 Token 计数、图片粘贴/拖拽/附件、本地与远程 `@` 文件补全、基于 MathJax 的 **LaTeX 数学公式渲染**、`Ctrl+F` 会话搜索与 Markdown 导出、重命名、删除以及对话回溯（Claude Code `session/rewind`）。
 - **统一历史记录（`/resume`）**：支持在当前目录或所有目录中搜索历史会话，连同终端里发起过的会话也会一并列出。对于 Codex 正在终端中打开的会话，会自动以临时副本（fork）安全打开，未写入时自动清理。
@@ -64,12 +94,28 @@
 - **一键远程部署**：若远程机器缺少 Agent、Node.js 20 或 ACP 适配器，聊天面板会提供 **Install** 按钮，仅将缺失组件安装到远程用户目录的 `~/.local/share/herdr-tern`（最高约 1.4 GB），随后引导在远程终端完成登录。
 - 每个远程聊天使用独立的 SSH 连接，请确保已配置免密 SSH 登录。
 
-### 🛠️ 内置开发与效率工具
-- **Web、HTML 与 PDF 并排视图**：在聊天旁边直接打开网页、本地 HTML 和高清 PDF。支持 **Reader（阅读模式）** 与 **Page（渲染页面）** 切换及一键附加到聊天；当 Agent 修改本地 HTML 文件后，视图会自动刷新。
-- **看板 TODO 面板**：位于工作区上方的可折叠 `Todo / Doing / Done` 看板，以纯 Markdown（`data/tern/TODO.md`）存储。支持 `#分类` 彩色标签、截止日期（`@fri`、`@+3` 或日历选择）、子任务、备注、拖拽流转，以及**一键复制或直接发送给当前聊天 / 终端（`hc send`）中的 Agent**。
-- **Git 与增强 Diff 视图**：集成在 Files 面板下方，展示 HEAD 状态、领先/落后提交数、未提交文件列表与多分支轨道提交图，支持 stage、commit、fetch、pull、push 与分支操作。点击任意文件即可打开实时同步的**左右分栏 / 上下合并词级 Diff 视图**。
-- **多机资源监控面板与底部小组件**：跨机器对比所有关联 Space 电脑的 CPU、内存、GPU、VRAM 与网络，支持 5 分钟至 1 小时历史曲线、单核网格、磁盘与高占用进程列表，并在底部 32 px 状态栏常驻紧凑监控组件。
+### 🛠️ 集成工作区模块
+- **Web、HTML 与 PDF 并排窗格**：在聊天旁边直接打开网页、本地 HTML 和高清 PDF。支持 **Reader（阅读模式）** 与 **Page（渲染页面）** 切换及一键附加到聊天；当 Agent 修改本地 HTML 文件后，视图会自动刷新。
+- **看板 TODO 区块**：位于主工作区上方的可折叠 `Todo / Doing / Done` 看板，以纯 Markdown（`data/tern/TODO.md`）存储。支持 `#分类` 彩色标签、截止日期（`@fri`、`@+3` 或日历选择）、子任务、备注、拖拽流转，以及**一键复制或直接发送给当前聊天 / 终端（`hc send`）中的 Agent**。
+- **Git 与增强 Diff 视图**：集成在右侧 Files 面板下方，展示 HEAD 状态、领先/落后提交数、未提交文件列表与多分支轨道提交图，支持 stage、commit、fetch、pull、push 与分支操作。点击任意文件即可打开实时同步的**左右分栏 / 上下合并词级 Diff 视图**。
+- **多机资源监控面板与底部小组件**：通过 `mods/tern-tabs` 集成至顶部标签栏。跨机器对比所有关联 Space 电脑的 CPU、内存、GPU、VRAM 与网络，支持 5 分钟至 1 小时历史曲线、单核网格、磁盘与高占用进程列表。
 - **让终端 Agent 读取聊天记录（`herdr-chats` 技能）**：将 `skills/herdr-chats` 复制到 `~/.claude/skills`、`~/.agents/skills` 或 `~/.gemini/skills`，终端中的 Agent 即可通过 `mods/tern/read-chats.mjs` 只读查看 Tern 聊天面板内容。
+
+---
+
+## 🎛️ 内置布局选项（Layout Options）
+
+作为原生 Herdr 布局，你可以直接在 Herdr 的 **Layout Options** 中按需定制界面与交互：
+
+| 选项 | 可选值 / 开关 | 说明 |
+|---|---|---|
+| **Agent chats open** | `One screen` · `New tab` · `Right` · `Below` | 点击侧边栏按钮时聊天面板的打开方式 |
+| **Helper panes** | 开 / 关 | 自动为 Agent 通过 `hc run` 启动的助手分配旁侧窗格 |
+| **To-do board** | 开 / 关 | 显示或隐藏主工作区上方的看板 TODO |
+| **Git under Files** | 开 / 关 | 显示或隐藏文件树下方的 Git 面板 |
+| **Widget bar 与各小组件** | 开 / 关 *（状态栏 + CPU / 内存 / GPU / 磁盘 / 用量 / 时钟）* | 独立控制底部 32 px 状态栏及各监控项 |
+| **Pane gaps** | `4` · `8` · `12` px | 调整卡片式分屏窗格之间的间距 |
+| **Sidebar / Space / Helpers** | Rail 或 Hide · Color 或 Letter · Show 或 Folded | 自定义侧边栏折叠方式、Space 标记样式与助手默认折叠状态 |
 
 ---
 
@@ -80,7 +126,7 @@
 - **Node.js** `20` 或更高版本（含 `npm`）
 - 已安装并完成登录的对应 Agent（**Claude Code**、**Codex** 和/或 **Antigravity**）
 
-### 安装步骤
+### 安装布局
 
 ```sh
 git clone https://github.com/Thrillcrazyer/herdr-tern.git
@@ -92,12 +138,12 @@ node install.mjs --switch
 > 你也可以直接在 Herdr 里对任意 Agent 说：
 > *"Add the layout github.com/Thrillcrazyer/herdr-tern"*
 
-- **切回原有布局**：按 `Ctrl+Shift+L`。
-- **后续更新**：运行 `git pull && node install.mjs`。被替换的文件会自动备份到 `~/.local/share/herdr-tern/backup`，且绝不会覆盖你自己创建的同名 Mod 或布局。
+- **随时切换布局**：按 `Ctrl+Shift+L` 即可在 Tern 与原有布局之间自由切换（也可运行 `herdr-app do layout.switch '{"name":"tern"}'`）。
+- **后续更新**：运行 `git pull && node install.mjs`。被替换的 Tern 文件会自动备份到 `~/.local/share/herdr-tern/backup`，且绝不会覆盖你自己创建的同名 Mod 或布局。
 - **首次启动下载说明**：首次启动时界面会提供按钮，用于从 npm 安装 Claude Code 与 Codex 的 ACP 适配器（约 900 MB）。**在你点击之前不会自动下载任何内容。** HTML/PDF 阅读器与 LaTeX 数学组件同样按需安装。
 
 <details>
-<summary><b>卸载方法</b></summary>
+<summary><b>卸载布局</b></summary>
 
 1. 先切换到其他布局（`Ctrl+Shift+L`）。
 2. 从 Herdr 配置目录（`~/.config/herdr-app`）中删除 `mods/tern`、`mods/tern-tabs`、`mods/tern-pane` 以及 `layouts/tern.json`。
@@ -124,7 +170,7 @@ node install.mjs --switch
 
 > **队列机制说明：** Claude Code 和 Codex 会在当前正在执行的工具结束后立刻接收排队消息（否则在轮次结束时接收）。Antigravity 不支持轮次中途接入，排队消息将作为下一轮执行，按 `Ctrl+Enter` 会先停止当前轮次。点击**停止（Stop）**后，队列中的消息会暂存，等待你手动发送或移除。
 
-### Diff 视图与全局布局
+### Diff 视图与布局切换
 
 | 快捷键 / 命令 | 功能 |
 |---|---|
@@ -160,7 +206,7 @@ node install.mjs --switch
 
 ## 🛠️ 架构与测试
 
-- **[RECIPE.md](RECIPE.md)** 完整记录了布局结构、各视图模块、桥接机制及注意事项，方便开发者或 AI Agent 快速理解与二次开发。
+- **[RECIPE.md](RECIPE.md)** 完整记录了布局规范、各视图模块、桥接机制及注意事项，方便开发者或 AI Agent 快速理解与扩展此布局。
 - **运行测试**：
   ```sh
   cd tests && node --test

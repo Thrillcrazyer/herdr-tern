@@ -2,8 +2,9 @@
 
 # Tern for Herdr
 
-**Claude Code, Codex, Antigravity를 터미널 래핑이 아닌 [Agent Client Protocol (ACP)](https://agentclientprotocol.com) 기반의 네이티브 채팅 패널로 [Herdr](https://herdr.dev) 안에서 바로 실행하세요.**
+**[Herdr](https://herdr.dev)를 네이티브 멀티 에이전트 작업실로 바꿔주는 커스텀 Herdr 레이아웃(Layout) — Claude Code, Codex, Antigravity를 터미널 래핑 없이 [Agent Client Protocol (ACP)](https://agentclientprotocol.com)로 직접 실행합니다.**
 
+[![Type](https://img.shields.io/badge/Herdr-Custom%20Layout-8b5cf6?style=flat-square)](https://herdr.dev)
 [![Herdr](https://img.shields.io/badge/Herdr-%E2%89%A5%200.1.21-6366f1?style=flat-square)](https://herdr.dev)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2020-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Protocol](https://img.shields.io/badge/Protocol-ACP-0ea5e9?style=flat-square)](https://agentclientprotocol.com)
@@ -13,39 +14,68 @@
 
 <br />
 
-<img src="preview.png" alt="Tern for Herdr 작업 화면 미리보기" width="100%" />
+<img src="preview.png" alt="Tern 레이아웃 작업 화면 미리보기" width="100%" />
 
 </div>
 
 <br />
 
 > [!NOTE]
-> [Tern](https://github.com/stencil-hq/tern)에서 아이디어를 얻어 새로 작성한 Herdr 레이아웃 및 3개의 모드(`tern`, `tern-tabs`, `tern-pane`) 프로젝트입니다. Tern, Herdr 또는 각 AI 에이전트 제작사와는 무관한 독립 프로젝트입니다.
+> **Tern for Herdr**는 3개의 전용 모드(`tern`, `tern-tabs`, `tern-pane`)로 구성된 **Herdr 커스텀 레이아웃(`layouts/tern.json`)**이며, Herdr 기본 테마인 **Atom One Dark**와 **Paper**를 그대로 따릅니다. 기존 레이아웃을 건드리지 않고 추가되므로 언제든 `Ctrl+Shift+L`로 원래 레이아웃으로 돌아갈 수 있습니다.
+>
+> [Tern](https://github.com/stencil-hq/tern)에서 아이디어를 얻어 처음부터 새로 작성한 독립 프로젝트이며, Tern·Herdr 또는 각 AI 에이전트 제작사와는 무관합니다.
 
 ---
 
-## ✨ 왜 Tern for Herdr인가요?
+## 🗺️ 레이아웃 구조
 
-AI 코딩 에이전트를 일반 터미널에서 쓰다 보면 쏟아지는 ANSI 로그를 스크롤해야 하고, 턴이 끝날 때까지 다음 지시를 못 보내며, Diff 확인·문서 열람·할 일 관리를 위해 창을 계속 오가야 합니다. **Tern for Herdr**는 Herdr를 네이티브 멀티 에이전트 통합 작업실로 바꿔줍니다.
+별도의 앱을 띄우거나 Herdr를 대체하는 대신, Herdr 기본 `main` 레이아웃 위에 네이티브 채팅 패널, 봇, TODO 보드, Git/Diff, HTML/PDF 뷰어, 리소스 모니터를 하나의 일관된 **레이아웃 블록**으로 통합했습니다.
+
+```text
+┌───────────────┬─────────────────────────────────────────┬──────────────────┐
+│ Search / Run  │  Tabs                  Files │ Resource │                  │
+├───────────────┼─────────────────────────────────────────┤   Files Tree     │
+│ Claude│Codex│A│  ▼ TODO 보드 (Todo │ Doing │ Done)      │ ──────────────── │
+│ Bots          ├────────────────────┬────────────────────┤   Git & Graph    │
+│ ───────────── │                    │                    │   (또는 멀티 PC  │
+│ Spaces        │   네이티브 ACP 채팅 │   터미널 / 채팅     │    리소스        │
+│ ───────────── │   / 봇 패인         │   / HTML·PDF·Diff  │    모니터)       │
+│ Agents Roster │                    │                    │                  │
+├───────────────┴────────────────────┴────────────────────┴──────────────────┤
+│ 머신 · 브랜치              사용량 · CPU · 메모리 · GPU · 디스크 · 시계 (32px) │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **좌측 사이드바**: **Claude Code · Codex · Antigravity** 원클릭 실행 스트립, **Bots** 목록, Herdr **Spaces**, 그리고 터미널 에이전트·헬퍼·네이티브 채팅·열린 페이지/PDF를 한눈에 보여주는 통합 **Agents 목록**.
+- **중앙 작업 영역**: 간격(4 / 8 / 12 px)을 조절할 수 있는 카드형 분할 패인, 상단의 접이식 **칸반 TODO 보드**, 그리고 헤더 버튼과 우클릭 메뉴에 즉시 **Chatting** 실행을 추가한 터미널 패인.
+- **우측 사이드 패널**: **Files + Git**(커밋 그래프, 작업 트리, 고급 Diff 뷰어)과 **Resource**(멀티 머신 CPU/메모리/GPU/VRAM/네트워크 모니터)를 탭 하나로 전환.
+- **하단 위젯 바 (32 px)**: 현재 폴더·브랜치와 함께 클릭해서 상세 그래프·프로세스를 열 수 있는 사용량·CPU·메모리·GPU·디스크·시계 위젯.
+
+---
+
+## ✨ 왜 Tern 레이아웃을 써야 할까요?
+
+AI 코딩 에이전트를 일반 터미널 패인에서 쓰다 보면 쏟아지는 ANSI 로그를 스크롤해야 하고, 턴이 끝날 때까지 다음 지시를 못 보내며, Diff 확인·문서 열람·할 일 관리를 위해 창을 계속 오가야 합니다. **Tern 레이아웃**으로 전환하면 다음이 한 번에 해결됩니다.
 
 | 핵심 장점 | 체감되는 차이 |
 |---|---|
-| **터미널 래핑이 아닌 네이티브 ACP** | [ACP](https://agentclientprotocol.com)로 직접 통신해 도구 실행 카드, 인라인 Diff, 클릭형 승인 카드, 객관식 질문 폼, 컨텍스트 게이지, 사용량 한도를 깔끔한 네이티브 UI로 보여줍니다. |
-| **멀티 에이전트 멀티 패인 지휘소** | **Claude Code**, **Codex**, **Antigravity**를 한 화면에 나란히 띄워 동시에 작업하세요. 터미널과 채팅을 즉시 전환(`tern.mode`)하거나 터미널 옆에 바로 채팅을 열 수 있습니다. |
-| **기다림 없는 Non-Blocking 워크플로** | 에이전트가 작업 중에도 메시지를 예약(Queue)할 수 있으며, Claude Code와 Codex는 현재 도구가 끝나자마자 중간 개입(Steering)으로 바로 반영합니다. `/btw`로 메인 대화를 끊지 않고 곁가지 질문도 가능합니다. |
-| **Space를 넘나드는 자율 봇(Bots)** | 고유한 역할(`SOUL.md`), 장기 기억(`MEMORY.md`), 크론 스케줄을 가진 봇을 만들어 로컬·원격 여러 Space에 병렬 세션이나 git worktree 워커를 띄울 수 있습니다. |
+| **비파괴적 Herdr 레이아웃** | 전환 가능한 Herdr 레이아웃(`layouts/tern.json`)으로 깔끔하게 추가됩니다. 기존 Space·터미널·레이아웃을 그대로 유지하며 `Ctrl+Shift+L`로 언제든 복귀할 수 있습니다. |
+| **터미널 래핑이 아닌 네이티브 ACP** | [ACP](https://agentclientprotocol.com)로 직접 통신해 도구 실행 카드, 인라인 Diff, 클릭형 승인 카드, 객관식 질문 폼, 컨텍스트 게이지, 사용량 한도를 네이티브 UI로 렌더링합니다. |
+| **한 화면 멀티 에이전트 지휘소** | **Claude Code**, **Codex**, **Antigravity**를 카드형 패인에 나란히 띄워 동시에 작업하세요. 터미널 ↔ 채팅 전환(`tern.mode`)이나 터미널 옆 즉시 채팅 열기도 지원합니다. |
+| **기다림 없는 Non-Blocking 워크플로** | 에이전트가 작업 중에도 메시지를 예약(Queue)할 수 있으며, Claude Code와 Codex는 현재 도구가 끝나자마자 중간 개입(Steering)으로 반영합니다. `/btw`로 메인 대화를 끊지 않고 곁가지 질문도 가능합니다. |
+| **Space를 넘나드는 자율 봇(Bots)** | 고유한 역할(`SOUL.md`), 장기 기억(`MEMORY.md`), 크론 스케줄을 가진 봇으로 로컬·원격 여러 Space에 병렬 세션이나 git worktree 워커를 띄울 수 있습니다. |
 | **원격 머신 채팅 완벽 지원** | SSH로 연결된 원격 Linux/macOS Space에서 로컬처럼 채팅하세요. 원격 파일·명령·`@` 자동완성은 물론, 에이전트/Node/ACP 원클릭 원격 설치까지 지원합니다. |
-| **올인원 개발 콕핏** | 에이전트에게 원클릭 전송되는 **칸반 TODO 보드**, **Git 커밋 그래프 & 고급 Diff 뷰어**, 자동 새로고침 **HTML/PDF 뷰어**, **LaTeX 수식 렌더링**, **멀티 머신 리소스 모니터**를 한곳에 통합했습니다. |
-| **창을 닫아도 끊기지 않는 세션** | Herdr를 닫거나 새로고침해도 진행 중인 턴은 살아 있으며, 다시 열면 대화가 복원됩니다. 함께 제공되는 `herdr-chats` 스킬로 터미널 에이전트가 채팅 내역을 읽을 수도 있습니다. |
+| **유기적으로 연결된 올인원 콕핏** | TODO 카드를 에이전트에게 원클릭 전송하고, 에이전트가 로컬 HTML을 수정하면 옆 뷰어가 자동 새로고침되며, 단어 단위 Diff와 전체 머신 리소스를 한 화면에서 봅니다. |
+| **창을 닫아도 끊기지 않는 세션** | Herdr를 닫거나 새로고침해도 진행 중인 턴은 살아 있으며, 다시 열면 대화가 복원됩니다. `herdr-chats` 스킬로 터미널 에이전트가 채팅 내역을 읽을 수도 있습니다. |
 
 ---
 
-## 🧩 주요 기능
+## 🧩 레이아웃에 통합된 주요 기능
 
-### 💬 네이티브 멀티 에이전트 채팅 패널
-- **3대 에이전트 통합 실행**: 사이드바 버튼, 런처(`Ctrl+P`), 또는 터미널 헤더 버튼 및 우클릭 메뉴에서 **Claude Code**, **Codex**, **Antigravity** 채팅을 즉시 열 수 있습니다.
+### 💬 네이티브 멀티 에이전트 채팅 패인
+- **3대 에이전트 통합 실행**: 사이드바 버튼, 런처(`Ctrl+P`), 또는 터미널 패인의 헤더 버튼 및 우클릭 메뉴(`mods/tern-pane`)에서 **Claude Code**, **Codex**, **Antigravity** 채팅을 즉시 엽니다.
 - **구조화된 대화 화면**: 완료된 턴은 한 줄 요약(소요 시간, 도구 수, 추가/삭제 줄 수)으로 접히고 클릭하면 펼쳐집니다. 권한 승인 요청과 에이전트의 선택형 질문(`AskUserQuestion`, `request_user_input`, `ask_question`, MCP 폼)이 입력창 위 카드로 깔끔하게 표시됩니다.
-- **강력한 입력창(Composer)**: 상단 컨텍스트 사용량 바, 모델·추론 강도(Effort)·권한 모드 칩, 사용량 한도 및 토큰 수 표시, 이미지 붙여넣기/드래그 앤 드롭/첨부, 로컬·원격 `@` 파일 선택기, MathJax 기반 **LaTeX 수식 렌더링**, `Ctrl+F` 검색 및 Markdown 복사, 제목 클릭 이름 변경, 대화 삭제 및 되감기(Claude Code `session/rewind`)를 지원합니다.
+- **강력한 입력창(Composer)**: 상단 컨텍스트 사용량 바, 모델·추론 강도(Effort)·권한 모드 칩, 사용량 한도 및 토큰 수, 이미지 붙여넣기/드래그 앤 드롭/첨부, 로컬·원격 `@` 파일 선택기, MathJax 기반 **LaTeX 수식 렌더링**, `Ctrl+F` 검색 및 Markdown 복사, 이름 변경, 삭제, 되감기(Claude Code `session/rewind`)를 지원합니다.
 - **통합 과거 대화(`/resume`)**: 현재 폴더 또는 전체 폴더의 과거 대화를 검색해 불러옵니다. 터미널에서 실행한 대화도 함께 표시되며, Codex가 터미널에서 열어 둔 대화는 임시 복제본(fork)으로 안전하게 열리고 입력하지 않으면 자동 정리됩니다.
 
 ### ⚡ 서브에이전트 · 스웜 · 메시지 큐 · `/btw`
@@ -64,12 +94,28 @@ AI 코딩 에이전트를 일반 터미널에서 쓰다 보면 쏟아지는 ANSI
 - **원클릭 원격 설치**: 원격 머신에 에이전트, Node.js 20, ACP 어댑터 중 빠진 요소가 있으면 채팅창의 **Install** 버튼 하나로 빠진 항목만 원격 홈의 `~/.local/share/herdr-tern`에 설치(최대 약 1.4 GB)한 뒤 터미널 로그인을 안내합니다.
 - 원격 채팅은 독립된 SSH 연결을 사용하므로 비밀번호 없는 SSH 접속이 설정되어 있어야 합니다.
 
-### 🛠️ 내장 개발 · 생산성 도구
-- **웹 · HTML · PDF 사이드 바이 사이드 뷰어**: 채팅 옆 패인에 웹페이지, 로컬 HTML, 선명한 PDF를 바로 띄웁니다. **Reader** / **Page** 모드 전환, 채팅 첨부를 지원하며, 에이전트가 로컬 HTML 파일을 수정하면 뷰어가 자동으로 새로고침됩니다.
-- **칸반 TODO 보드**: 패인 상단에 접고 펼 수 있는 `Todo / Doing / Done` 보드를 제공합니다. 일반 Markdown(`data/tern/TODO.md`)으로 저장되며 `#카테고리` 색상 태그, 마감일(`@fri`, `@+3`, 캘린더), 하위 작업, 메모, 드래그 이동, 그리고 **클릭 한 번으로 복사하거나 활성 채팅/터미널(`hc send`) 에이전트에게 전송**하는 기능을 지원합니다.
-- **Git & 고급 Diff 뷰어**: Files 패널 하단에서 현재 커밋, push/pull 대기 수, 변경 파일, 레인 커밋 그래프와 stage/commit/fetch/pull/push/branch 작업을 바로 처리할 수 있습니다. 파일을 클릭하면 실시간으로 갱신되는 **좌우 분할(Side-by-Side) / 통합 단어 단위 Diff 뷰어**가 열립니다.
-- **멀티 머신 리소스 패널 & 하단 위젯**: Space가 연결된 모든 컴퓨터의 CPU, 메모리, GPU, VRAM, 네트워크를 비교하고, 선택한 머신의 5분~1시간 그래프·코어별 사용률·디스크·상위 프로세스를 확인합니다. 하단 32 px 바에도 실시간 위젯이 표시됩니다.
+### 🛠️ 레이아웃 내장 워크스페이스 블록
+- **웹 · HTML · PDF 사이드 바이 사이드 패인**: 채팅 옆 패인에 웹페이지, 로컬 HTML, 선명한 PDF를 바로 띄웁니다. **Reader** / **Page** 모드 전환, 채팅 첨부를 지원하며, 에이전트가 로컬 HTML 파일을 수정하면 뷰어가 자동으로 새로고침됩니다.
+- **칸반 TODO 보드**: 메인 패인 상단에 접고 펼 수 있는 `Todo / Doing / Done` 블록을 제공합니다. 일반 Markdown(`data/tern/TODO.md`)으로 저장되며 `#카테고리` 색상 태그, 마감일(`@fri`, `@+3`, 캘린더), 하위 작업, 메모, 드래그 이동, 그리고 **클릭 한 번으로 복사하거나 활성 채팅/터미널(`hc send`) 에이전트에게 전송**하는 기능을 지원합니다.
+- **Git & 고급 Diff 뷰어**: 우측 Files 패널 하단에서 현재 커밋, push/pull 대기 수, 변경 파일, 레인 커밋 그래프와 stage/commit/fetch/pull/push/branch 작업을 바로 처리합니다. 파일을 클릭하면 실시간으로 갱신되는 **좌우 분할(Side-by-Side) / 통합 단어 단위 Diff 뷰어**가 열립니다.
+- **멀티 머신 리소스 패널 & 하단 위젯**: `mods/tern-tabs`를 통해 상단 탭 바에 통합되어 있습니다. Space가 연결된 모든 컴퓨터의 CPU, 메모리, GPU, VRAM, 네트워크를 비교하고, 5분~1시간 그래프·코어별 사용률·디스크·상위 프로세스를 확인합니다.
 - **에이전트용 채팅 읽기 스킬 (`herdr-chats`)**: `skills/herdr-chats` 폴더를 `~/.claude/skills`, `~/.agents/skills`, `~/.gemini/skills`에 복사하면 터미널 에이전트가 `mods/tern/read-chats.mjs`를 통해 채팅 내역을 읽기 전용으로 조회할 수 있습니다.
+
+---
+
+## 🎛️ 내장 레이아웃 옵션 (Layout Options)
+
+네이티브 Herdr 레이아웃이므로, Herdr의 **Layout Options**에서 화면 구성과 동작을 바로 커스터마이징할 수 있습니다.
+
+| 옵션 | 선택지 / 토글 | 설명 |
+|---|---|---|
+| **Agent chats open** | `One screen` · `New tab` · `Right` · `Below` | 사이드바 버튼 클릭 시 채팅이 열리는 위치 |
+| **Helper panes** | On / Off | 에이전트가 `hc run`으로 실행한 헬퍼에 옆 패인을 자동 할당 |
+| **To-do board** | On / Off | 메인 패인 상단 칸반 TODO 보드 표시 여부 |
+| **Git under Files** | On / Off | Files 트리 하단 Git 패널 표시 여부 |
+| **Widget bar & 개별 위젯** | On / Off *(바 전체 + CPU, 메모리, GPU, 디스크, 사용량, 시계)* | 32 px 하단 바 및 각 위젯 개별 토글 |
+| **Pane gaps** | `4` · `8` · `12` px | 카드형 분할 패인 사이 간격 조절 |
+| **Sidebar / Space / Helpers** | Rail 또는 Hide · Color 또는 Letter · Show 또는 Folded | 사이드바 접기 방식, Space 표시 스타일, 헬퍼 기본 접힘 설정 |
 
 ---
 
@@ -80,7 +126,7 @@ AI 코딩 에이전트를 일반 터미널에서 쓰다 보면 쏟아지는 ANSI
 - **Node.js** `20` 이상 (`npm` 포함)
 - 사용할 에이전트(**Claude Code**, **Codex**, **Antigravity**) 설치 및 로그인 완료
 
-### 설치 방법
+### 레이아웃 설치 방법
 
 ```sh
 git clone https://github.com/Thrillcrazyer/herdr-tern.git
@@ -89,15 +135,15 @@ node install.mjs --switch
 ```
 
 > [!TIP]
-> Herdr 안의 에이전트에게 아래처럼 직접 요청해도 설치할 수 있습니다.
+> Herdr 안의 에이전트에게 아래처럼 직접 요청해도 레이아웃을 추가할 수 있습니다.
 > *"Add the layout github.com/Thrillcrazyer/herdr-tern"*
 
-- **원래 레이아웃으로 복귀**: `Ctrl+Shift+L`
-- **업데이트**: `git pull && node install.mjs` 실행. 덮어씌워지는 기존 파일은 `~/.local/share/herdr-tern/backup`에 자동 백업되며, 사용자가 직접 만든 동명의 모드나 레이아웃은 절대 덮어쓰지 않습니다.
+- **레이아웃 전환**: 언제든 `Ctrl+Shift+L`로 원래 레이아웃과 오갈 수 있습니다 (`herdr-app do layout.switch '{"name":"tern"}'`).
+- **업데이트**: `git pull && node install.mjs` 실행. 덮어씌워지는 기존 Tern 파일은 `~/.local/share/herdr-tern/backup`에 자동 백업되며, 사용자가 직접 만든 동명의 모드나 레이아웃은 절대 덮어쓰지 않습니다.
 - **최초 실행 시 컴포넌트 설치**: 처음 실행하면 Claude Code 및 Codex ACP 어댑터를 npm으로 설치하는 버튼이 표시됩니다(약 900 MB). **버튼을 누르기 전에는 아무것도 다운로드하지 않습니다.** HTML/PDF 뷰어와 LaTeX 수식 구성 요소도 필요할 때 동일한 방식으로 설치됩니다.
 
 <details>
-<summary><b>제거(삭제) 방법</b></summary>
+<summary><b>레이아웃 제거(삭제) 방법</b></summary>
 
 1. 다른 레이아웃으로 전환합니다(`Ctrl+Shift+L`).
 2. Herdr 홈 폴더(`~/.config/herdr-app`)에서 `mods/tern`, `mods/tern-tabs`, `mods/tern-pane`, `layouts/tern.json`을 삭제합니다.
@@ -124,7 +170,7 @@ node install.mjs --switch
 
 > **메시지 큐 동작 방식:** Claude Code와 Codex는 현재 실행 중인 도구가 끝나는 즉시(또는 턴 종료 시) 대기 메시지를 받아들입니다. Antigravity는 턴 도중 입력을 받을 수 없어 다음 턴으로 실행되며, `Ctrl+Enter`를 누르면 현재 턴을 먼저 중지합니다. **중지(Stop)**를 누르면 대기 중인 메시지는 직접 보내거나 취소할 때까지 보류됩니다.
 
-### Diff 뷰어 & 레이아웃
+### Diff 뷰어 & 레이아웃 전환
 
 | 단축키 / 명령 | 동작 |
 |---|---|
@@ -160,7 +206,7 @@ node install.mjs --switch
 
 ## 🛠️ 아키텍처 & 테스트
 
-- **[RECIPE.md](RECIPE.md)**에 전체 레이아웃 구조, 뷰 구성, 브리지 동작 및 주의 사항이 정리되어 있어 AI 에이전트나 기여자가 쉽게 구조를 파악하고 확장할 수 있습니다.
+- **[RECIPE.md](RECIPE.md)**에 전체 레이아웃 명세, 뷰 구성, 브리지 동작 및 주의 사항이 정리되어 있어 AI 에이전트나 기여자가 쉽게 레이아웃을 파악하고 확장할 수 있습니다.
 - **테스트 실행**:
   ```sh
   cd tests && node --test
