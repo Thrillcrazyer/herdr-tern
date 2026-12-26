@@ -32,10 +32,14 @@ export function helpers() {
     if (settled.has(x.address)) continue;
     // Those from before this window opened are where the person left them.
     if (x.state !== "live" || x.created_ms < began - 3000 || paneOf(x.address) || x.labels?.["herdr.space"]) { settled.add(x.address); continue; }
-    if (!isAgent(x)) { if (Date.now() - x.created_ms > 30_000) settled.add(x.address); continue; }
+    const own = x.labels?.["tern.stack"]; // a card's stack: all of its terminals but the runner
+    // One on another machine shows through a terminal here that is attached to it (stack/run.mjs).
+    if (own && (x.labels["tern.stage"] === "run" || x.address.includes("/"))) { settled.add(x.address); continue; }
+    if (!own && !isAgent(x)) { if (Date.now() - x.created_ms > 30_000) settled.add(x.address); continue; }
     let parent = x.parent, pane = null, root = null;
     for (let n = 0; parent && n < 8 && !pane; n++) { root = parent; pane = paneOf(parent); parent = by.get(parent)?.parent; }
-    if (!x.parent) {
+    if (own && !pane) { const r = all.find((y) => y.state === "live" && y.labels?.["tern.stack"] === own && y.labels["tern.stage"] === "run" && paneOf(y.address)); if (r) { root = r.address; pane = paneOf(r.address); } }
+    else if (!x.parent) {
       // The agent of a chat has no terminal to be a parent: the folder it works in tells.
       const chat = openChats().filter((c) => c.state === "working" && same(c.cwd, x.cwd) && !x.address.includes("/"));
       if (chat.length === 1) { root = chat[0].key; pane = shown.find((p) => p.pane === chat[0].pane); }
@@ -52,6 +56,8 @@ export function helpers() {
     // `terminal.keep` splits the focused pane.
     if (target !== here.pane) run("pane.focus", { pane: target });
     run("terminal.keep", { terminal: x.address, place: direction });
+    // A stack's agent is there to be talked to: it keeps the keyboard.
+    if (own) return;
     back = { terminal: x.address, pane: here.pane, until: Date.now() + 4000 };
     return;
   }

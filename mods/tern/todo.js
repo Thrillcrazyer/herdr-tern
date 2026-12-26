@@ -5,6 +5,8 @@ import { h_flex, v_flex, InputState, ScrollHandle, Input, TextareaState, Textare
 import { appHome, checking, focused, notify, readTextFile, run, setShared, settings, shared, theme, window as win, writeTextFile } from "herdr";
 import { button, glyph, iconButton, mark, spinner, tint } from "./ui.js";
 import { send, targetOf, targets } from "./send.js";
+import * as stack from "./stack.js";
+import { order, setup } from "./setup.js";
 import * as t9 from "./todos.js";
 
 const BLOCK = "tern-todo", PANES = "main", PREFS = "tern.board", BAR = 36, HEIGHT = 264, SHEET = 320;
@@ -31,13 +33,14 @@ export class TodoView {
     this.scrolls = Array.from({ length: 12 }, () => ScrollHandle.new()); // where each lane is scrolled to
     this.drag = null; // {id, x, y, moving, at: {lane, slot}}
     this.last_agent = null; // the agent used last: who gets a card while the keyboard is elsewhere
+    this.stacks = new Map(); // stack id -> its record, as last read
     this.menu = null; // {card}: the list of agents shows, to send that card, or (null) to say who gets them from now on
     this.sent = new Map(); // card -> "copied" | "sending" | "sent", for its buttons
     if (checking()) return;
     if (prefs().zoomed) this.zoom(cx, false);
     cx.spawn((cx) => this.load(cx));
-    cx.timer.every(300, (cx) => { const f = focused(), a = f && targets().find((x) => (f.pane ? x.pane === f.pane : x.id === f.terminal)); if (a) this.last_agent = a.id; if (this.over && prefs().zoomed) { const now = this.where(); if (now && now !== this.over) this.zoom(cx, false); } });
-    cx.timer.every(1200, (cx) => { if (win()?.visible && !this.busy) cx.spawn((cx) => this.load(cx)); this.fit(); if (this.day !== today()) { this.day = today(); cx.notify(); } });
+    cx.timer.every(300, (cx) => { const o = order(); if (o) this.begun(cx, o); const f = focused(), a = f && targets().find((x) => (f.pane ? x.pane === f.pane : x.id === f.terminal)); if (a) this.last_agent = a.id; if (this.over && prefs().zoomed) { const now = this.where(); if (now && now !== this.over) this.zoom(cx, false); } });
+    cx.timer.every(1200, (cx) => { if (win()?.visible && !this.busy) cx.spawn(async (cx) => { await this.load(cx); await this.look(cx); }); this.fit(); if (this.day !== today()) { this.day = today(); cx.notify(); } });
   }
 
   // ---- the file
@@ -76,7 +79,7 @@ export class TodoView {
         return id;
       }
     });
-    this.busy = turn.then(() => {}, () => {});
+    const mine = this.busy = turn.then(() => {}, () => {}).then(() => { if (this.busy === mine) this.busy = null; }); // null again, or the file is never looked at anymore
     try { return await turn; } catch (e) { notify({ title: "The to-do file wasn't saved", body: e.message, level: "error" }); return null; }
     finally { cx.notify(); }
   }
@@ -189,6 +192,79 @@ export class TodoView {
   tag(cx, id, tag) { this.edit(cx, id, (_b, c) => c && this.text4(c, { tags: [...new Set([...t9.meta(c.text).tags, tag])] })); }
   due(cx, id, due) { this.fields?.due.set_value(due ?? ""); this.edit(cx, id, (_b, c) => c && this.text4(c, { due })); }
 
+  // ---- a card's stack: design, tidy, build, check (stack.js)
+
+  async look(cx) {
+    const cards = this.board.lanes.flatMap((l) => l.cards), ids = cards.map(t9.stackOf).filter(Boolean);
+    let news = false;
+    for (const id of ids) {
+      const was = this.stacks.get(id), r = await stack.load(id);
+      if (!r) continue;
+      if (was && JSON.stringify(was.r) === JSON.stringify(r) && was.tone === stack.told(r).tone) continue;
+      news = true;
+      this.stacks.set(id, { r, tone: stack.told(r).tone });
+      if (was && was.r.state !== "done" && r.state === "done") notify({ title: "Stack done", body: r.title, level: "success", action: stack.paneOf(r) ? { name: "pane.focus", args: { pane: stack.paneOf(r) } } : undefined });
+    }
+    for (const id of this.stacks.keys()) if (!ids.includes(id)) this.stacks.delete(id);
+    if (news) cx.notify();
+  }
+
+  records() { return [...this.stacks.values()].map((x) => x.r); }
+
+  /** To its agent; a stack that isn't running goes on where it was. */
+  visit(id) {
+    const r = this.stacks.get(id)?.r, pane = r && stack.paneOf(r);
+    if (pane) return run("pane.focus", { pane });
+    if (r && !(Date.now() - (this.reopened ?? 0) < 5000)) { this.reopened = Date.now(); stack.open(id, r.title); }
+  }
+
+  /** Stage 0: the dialog (setup.js) asks for the machine, the folder, the agent and the details. */
+  begin(cx, id) {
+    cx.spawn(async (cx) => {
+      const c = await this.fresh(cx, id), had = c && t9.stackOf(c);
+      if (!c) return;
+      if (had && this.stacks.has(had)) return this.visit(had);
+      setup({ card: c.id, title: t9.meta(c.text).plain, notes: t9.notes(c), subs: t9.subs(c).filter((s) => !s.done).length, agent: prefs().stackAgent ?? "claude", records: this.records(), ...stack.placeNow(this.records(), prefs().stackAt ?? null) });
+    });
+  }
+
+  /** The dialog is done: keeps the details, and starts when it says so. */
+  begun(cx, o) {
+    cx.spawn(async (cx) => {
+      try {
+        const card = await this.fresh(cx, o.card), was = card && this.open === card.id;
+        if (!card) throw new Error("The card has changed or is gone. Its details are on the clipboard.");
+        const own = o.start ? stack.newId() : null, title = t9.meta(card.text).plain || "Untitled";
+        if (own) {
+          save({ stackAgent: o.agent, stackAt: { machine: o.machine, folder: o.folder } });
+          await stack.create(own, { title, card: t9.said(t9.setNotes({ ...card, body: [...card.body] }, o.notes)), machine: o.machine, folder: o.folder, agent: o.agent });
+        }
+        const now = await this.change(cx, (b) => {
+          const f = t9.find(b, card.id), doing = b.lanes.findIndex((l) => /^(doing|in progress|진행 ?중?)$/i.test(l.title.trim()));
+          if (!f) return null;
+          t9.setNotes(f.card, o.notes);
+          if (own) t9.setStack(f.card, own);
+          return own && doing >= 0 && doing !== f.lane ? t9.move(b, card.id, doing, 0) : f.card;
+        });
+        if (was) { this.close(); const f = now && t9.find(this.board, now); if (f) this.show(cx, f.card); }
+        if (!now || !own) return;
+        await this.look(cx);
+        stack.open(own, title);
+      } catch (e) { if (o.notes.trim()) cx.write_to_clipboard(o.notes); notify({ title: o.start ? "The stack didn't start" : "The details weren't saved", body: e.message, level: "error" }); }
+      finally { cx.notify(); }
+    });
+  }
+
+  badge(t, id) {
+    const r = this.stacks.get(id)?.r;
+    if (!r) return null;
+    const s = stack.told(r), ink = { working: t.working, needs: t.blocked, done: t.ansi2, paused: t.muted }[s.tone];
+    return h_flex().id(`stack-${id}`).h(16).max_w_full().min_w(0).px(6).gap(4).items_center().rounded(8).text_size(10).cursor_pointer().bg(tint(ink, "26")).text_color(ink).hover((x) => x.opacity(0.8))
+      .tooltip({ working: "At work: click to look", needs: "It needs you: click to go there", done: "Finished: click for its last agent", paused: "Not running: click to go on" }[s.tone])
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); this.visit(id); })
+      .child(s.tone === "working" ? spinner(ink, 9) : glyph(s.tone === "done" ? "check" : "stack", 10, ink)).child(div().min_w(0).truncate().child(s.tone === "needs" ? `${s.text} · needs you` : s.text));
+  }
+
   // ---- a card for an agent
 
   target(all = targets()) { return targetOf(all, prefs().target, this.last_agent); }
@@ -247,6 +323,7 @@ export class TodoView {
     const now = this.sent.get(c.id), small = (id, name, tip, act, color = t.dim) => iconButton(t, id, name, tip, act, { color }).size(20).rounded(5).on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     return h_flex().flex_none().gap(1)
       .child(small(`copy-${c.id}`, now === "copied" ? "check" : "copy", "Copy", (cx) => this.copy(cx, c.id), now === "copied" ? t.ansi2 : t.dim))
+      .when(!t9.done(c) && !this.stacks.has(t9.stackOf(c)), (e) => e.child(small(`begin-${c.id}`, "stack", "Start a stack: set up, design, tidy, build, check", (cx) => this.begin(cx, c.id))))
       .child(now === "sending" ? div().size(20).flex().flex_none().items_center().justify_center().child(spinner(t.working, 11))
         : small(`send-${c.id}`, now === "sent" ? "check" : "send", to ? `Send to ${to.name} · ${to.title}` : "Send to an agent…", (cx) => this.give(cx, c.id), now === "sent" ? t.ansi2 : t.dim));
   }
@@ -283,6 +360,7 @@ export class TodoView {
     const off = (id, act) => div().id(id).cursor_pointer().child(glyph("close", 9, t.dim)).on_click((_e, cx) => { cx.stop_propagation(); act(cx); });
     const l = m.due ? t9.dueLabel(m.due, today()) : null, near = l && !t9.done(card) ? l.near : "none", ink = { late: t.blocked, today: t.working, soon: t.foreground, none: t.muted }[near];
     return [
+      !take && t9.stackOf(card) && this.badge(t, t9.stackOf(card)),
       ...m.tags.map((x) => base(`tag-${card.id}-${x}`).bg(tint(hue(t, x), "2e")).text_color(hue(t, x)).font_medium().tooltip(`#${x}`).child(div().min_w(0).truncate().child(x)).when(Boolean(take), (e) => e.child(off(`untag-${x}`, (cx) => this.edit(cx, card.id, (_b, c) => c && this.text4(c, { tags: t9.meta(c.text).tags.filter((y) => y !== x) })))))),
       l && base(`due-${card.id}`).bg(near === "late" || near === "today" ? tint(ink, "26") : tint(t.foreground, "14")).text_color(ink).tooltip(`Due ${m.due}`).child(glyph("calendar", 10, ink)).child(l.text).when(Boolean(take), (e) => e.child(off("undue", (cx) => this.due(cx, card.id, null)))),
       !take && s.length > 0 && base(`subs-${card.id}`).bg(n === s.length ? tint(t.ansi2, "26") : tint(t.foreground, "14")).text_color(n === s.length ? t.ansi2 : t.muted).tooltip(`${n} of ${s.length} subtasks done`).child(glyph("check", 10, n === s.length ? t.ansi2 : t.dim)).child(`${n}/${s.length}`),
@@ -363,7 +441,11 @@ export class TodoView {
         .children(subs.map((s) => h_flex().id(`sub-${s.at}`).gap(8).items_center().text_size(11.5).text_color(s.done ? t.dim : t.foreground).child(this.tick(t, `st-${s.at}`, s.done, 15, (cx) => this.edit(cx, id, (_b, c) => c && t9.checkSub(c, s.at)))).child(div().flex_1().min_w(0).whitespace_normal().child(s.text)).child(iconButton(t, `sd-${s.at}`, "close", "Remove", (cx) => this.edit(cx, id, (_b, c) => c && t9.dropSub(c, s.at)), { color: t.dim }).size(20))))
         .child(well(h_flex()).h(28).gap(6).child(glyph("plus", 11, t.dim)).child(Input.new(i.sub).flex_1().min_w(0).text_size(11.5).text_color(t.foreground)))
         .child(label("Notes")).child(well(div()).py(6).child(Textarea.new(i.notes).w_full().text_size(11.5).text_color(t.foreground)))
-        .child(h_flex().gap(6).child(button(t, "todo-copy", this.sent.get(id) === "copied" ? "Copied" : "Copy", (cx) => this.copy(cx, id), { iconName: "copy" }))
+        .when(this.stacks.has(t9.stackOf(card)), (e) => { const own = t9.stackOf(card), r = this.stacks.get(own).r; return e.child(label("Stack")).child(v_flex().w_full().px(8).py(6).gap(4).rounded(8).bg(t.background).border_1().border_color(t.border).text_size(11)
+          .child(h_flex().gap(6).items_center().child(this.badge(t, own)).child(div().flex_1()).child(pick("stack-off", "Take off", (cx) => this.edit(cx, id, (_b, c) => c && t9.setStack(c, null))).tooltip("The branch and its files stay")))
+          .children([`${r.machine ?? "This computer"} · ${r.agent}`, r.branch, r.work].filter(Boolean).map((s, n) => div().id(`stack-at-${n}`).truncate().text_size(10).text_color(t.dim).tooltip(s).child(s)))); })
+        .child(h_flex().flex_wrap().gap(6).child(button(t, "todo-copy", this.sent.get(id) === "copied" ? "Copied" : "Copy", (cx) => this.copy(cx, id), { iconName: "copy" }))
+          .when(!this.stacks.has(t9.stackOf(card)), (e) => e.child(button(t, "todo-stack", "Stack", (cx) => this.begin(cx, id), { iconName: "stack" })))
           .child(button(t, "todo-send", { sending: "Sending…", sent: "Sent" }[this.sent.get(id)] ?? "Send", (cx) => this.give(cx, id), { primary: true, iconName: "send" })).child(div().flex_1()).child(button(t, "todo-delete", "Delete", (cx) => { this.close(); cx.spawn((cx) => this.change(cx, (b) => t9.remove(b, id))); cx.notify(); }, { danger: true, iconName: "trash" }))));
   }
 
