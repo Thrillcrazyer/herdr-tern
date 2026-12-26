@@ -1,9 +1,10 @@
 // The to-do board over the panes: Tern's board block (Todo, Doing, Done lanes over a Markdown file) in Herdr.
 // The file is data/tern/TODO.md in Herdr's folder; agents and people may edit it too.
-import { div } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle, Input, TextareaState, Textarea } from "gpui-base";
 import { appHome, checking, focused, notify, readTextFile, run, setShared, settings, shared, theme, window as win, writeTextFile } from "herdr";
-import { button, glyph, iconButton, tint } from "./ui.js";
+import { button, glyph, iconButton, mark, spinner, tint } from "./ui.js";
+import { send, targetOf, targets } from "./send.js";
 import * as t9 from "./todos.js";
 
 const BLOCK = "tern-todo", PANES = "main", PREFS = "tern.board", BAR = 36, HEIGHT = 264, SHEET = 320;
@@ -29,10 +30,13 @@ export class TodoView {
     this.fields = null; // its inputs
     this.scrolls = Array.from({ length: 12 }, () => ScrollHandle.new()); // where each lane is scrolled to
     this.drag = null; // {id, x, y, moving, at: {lane, slot}}
+    this.last_agent = null; // the agent used last: who gets a card while the keyboard is elsewhere
+    this.menu = null; // {card}: the list of agents shows, to send that card, or (null) to say who gets them from now on
+    this.sent = new Map(); // card -> "copied" | "sending" | "sent", for its buttons
     if (checking()) return;
     if (prefs().zoomed) this.zoom(cx, false);
     cx.spawn((cx) => this.load(cx));
-    cx.timer.every(300, (cx) => { if (this.over && prefs().zoomed) { const now = this.where(); if (now && now !== this.over) this.zoom(cx, false); } });
+    cx.timer.every(300, (cx) => { const f = focused(), a = f && targets().find((x) => (f.pane ? x.pane === f.pane : x.id === f.terminal)); if (a) this.last_agent = a.id; if (this.over && prefs().zoomed) { const now = this.where(); if (now && now !== this.over) this.zoom(cx, false); } });
     cx.timer.every(1200, (cx) => { if (win()?.visible && !this.busy) cx.spawn((cx) => this.load(cx)); this.fit(); if (this.day !== today()) { this.day = today(); cx.notify(); } });
   }
 
@@ -185,6 +189,81 @@ export class TodoView {
   tag(cx, id, tag) { this.edit(cx, id, (_b, c) => c && this.text4(c, { tags: [...new Set([...t9.meta(c.text).tags, tag])] })); }
   due(cx, id, due) { this.fields?.due.set_value(due ?? ""); this.edit(cx, id, (_b, c) => c && this.text4(c, { due })); }
 
+  // ---- a card for an agent
+
+  target(all = targets()) { return targetOf(all, prefs().target, this.last_agent); }
+
+  flag(cx, id, what, ms = 0) {
+    this.sent.set(id, what);
+    cx.notify();
+    if (ms) cx.timer.after(ms, (cx) => { if (this.sent.get(id) === what) { this.sent.delete(id); cx.notify(); } });
+  }
+
+  /** The card as it is now. In the details a field may just have been left: its change is written first. */
+  async fresh(cx, id) {
+    const mine = this.open === id;
+    if (mine) { await cx.sleep(40); await this.busy; }
+    return t9.find(this.board, mine ? this.open : id)?.card ?? null;
+  }
+
+  copy(cx, id) {
+    cx.spawn(async (cx) => {
+      const c = await this.fresh(cx, id);
+      if (c) { cx.write_to_clipboard(t9.said(c)); this.flag(cx, c.id, "copied", 1400); }
+    });
+  }
+
+  /** Straight to the agent; asks who only when nothing tells. */
+  give(cx, id, to = this.target()) {
+    if (this.sent.get(id) === "sending") return;
+    if (!to) { this.menu = { card: id }; return cx.notify(); }
+    this.menu = null;
+    this.flag(cx, id, "sending");
+    cx.spawn(async (cx) => {
+      let now = id;
+      try {
+        const c = await this.fresh(cx, id), text = c && t9.said(c);
+        if (c && c.id !== id) { this.sent.delete(id); this.flag(cx, now = c.id, "sending"); }
+        if (!text) return this.flag(cx, now, null, 1);
+        const began = await send(to, text);
+        this.flag(cx, now, "sent", 2000);
+        // Pressing Enter for the person could answer a question that has just come up.
+        if (!began) notify({ title: `${to.name} hasn't started`, body: "The card may still be in its input: look, and press Enter there.", level: "warning", action: { name: "pane.focus", args: { pane: to.pane } } });
+      } catch (e) {
+        this.flag(cx, now, null, 1);
+        notify({ title: `Not sent to ${to.name}`, body: to.status === "blocked" ? "It waits for your answer first." : e.message, level: "error", action: { name: "pane.focus", args: { pane: to.pane } } });
+      }
+    });
+  }
+
+  face(t, x, size) {
+    if (x.kind === "chat") return mark(t, x.agent, size);
+    const p = x.program;
+    return !p?.icon ? glyph("terminal", size, t.muted) : p.tint ? svg(p.icon).size(size).flex_none().text_color(t.foreground) : image(p.icon).size(size).flex_none();
+  }
+
+  /** Copy and Send, on a card. */
+  hands(t, c, to) {
+    const now = this.sent.get(c.id), small = (id, name, tip, act, color = t.dim) => iconButton(t, id, name, tip, act, { color }).size(20).rounded(5).on_mouse_down("left", (_e, cx) => cx.stop_propagation());
+    return h_flex().flex_none().gap(1)
+      .child(small(`copy-${c.id}`, now === "copied" ? "check" : "copy", "Copy", (cx) => this.copy(cx, c.id), now === "copied" ? t.ansi2 : t.dim))
+      .child(now === "sending" ? div().size(20).flex().flex_none().items_center().justify_center().child(spinner(t.working, 11))
+        : small(`send-${c.id}`, now === "sent" ? "check" : "send", to ? `Send to ${to.name} · ${to.title}` : "Send to an agent…", (cx) => this.give(cx, c.id), now === "sent" ? t.ansi2 : t.dim));
+  }
+
+  /** Under the bar: every agent, those of this tab first. */
+  who(t) {
+    const all = targets(), tab = focused()?.tab, card = this.menu.card, picked = prefs().target, list = [...all.filter((x) => x.tab === tab), ...all.filter((x) => x.tab !== tab)];
+    const row = (id, act) => h_flex().id(id).h(28).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().text_size(11.5).hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); act(cx); });
+    const pick = (target) => (cx) => { save({ target }); this.menu = null; cx.notify(); }, on = (yes) => (e) => e.when(yes, (e) => e.child(glyph("check", 11, t.accent)));
+    return div().id("todo-who-back").absolute().left(0).right(0).top(BAR).bottom(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { this.menu = null; cx.notify(); })
+      .child(div().absolute().right(8).top(2).w(Math.min(330, this.width - 16)).child(v_flex().id("todo-who-list").w_full().max_h(Math.max(90, (this.height ?? HEIGHT) - BAR - 12)).overflow_y_scrollbar().p(5).gap(1).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg()
+        .child(div().px(8).py(4).flex_none().text_size(10).text_color(t.dim).child(card ? "Send this card to" : "Cards go to"))
+        .when(!card, (e) => { const el = row("who-auto", pick(null)).child(glyph("agents", 13, t.muted)).child(div().flex_1().min_w(0).truncate().child("The agent in use")); return e.child(on(!picked)(el)); })
+        .children(list.map((x) => { const el = row(`who-${x.id}`, card ? (cx) => { this.last_agent = x.id; this.give(cx, card, x); } : pick(x.id)).child(this.face(t, x, 13)).child(div().flex_none().child(x.name)).child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(x.title === x.name ? "" : x.title)).child(div().flex_none().max_w(110).truncate().text_size(10).text_color(x.status === "blocked" ? t.blocked : t.dim).child(x.status === "blocked" ? "Needs you" : x.where)); return on(!card && picked === x.id)(el); }))
+        .when(!list.length, (e) => e.child(div().px(8).py(6).text_color(t.dim).child("No agent is running")))));
+  }
+
   // ---- dragging a card: it moves once the pointer left the spot, and lands at the line
 
   aim(cx, lane, slot) { const d = this.drag; if (!d?.moving || (d.at?.lane === lane && d.at.slot === slot)) return; d.at = { lane, slot }; cx.notify(); }
@@ -221,14 +300,14 @@ export class TodoView {
     const m = t9.meta(c.text), on = t9.done(c), open = this.open === c.id, d = this.drag, held = d?.moving && d.id === c.id, chips = this.chips(t, c, m);
     const el = h_flex().id(`card-${c.id}`).relative().w_full().flex_none().gap(8).items_start().rounded(list ? 7 : 6).cursor_pointer().text_size(12).text_color(on ? t.dim : t.foreground).opacity(held ? 0.35 : 1)
       .bg(open ? t.selected : list ? "#00000000" : t.raised).hover((s) => s.bg(t.hover))
-      .when(!list, (e) => e.py(7).pl(8).pr(10).border_1().border_color(open ? t.accent : t.border)).when(list, (e) => e.py(5).px(8).items_center())
+      .when(!list, (e) => e.py(7).pl(8).pr(5).border_1().border_color(open ? t.accent : t.border)).when(list, (e) => e.py(5).px(8).items_center())
       .on_mouse_down("left", (e) => { this.drag = { id: c.id, x: e.position.x, y: e.position.y }; })
       .on_mouse_move((e, cx) => this.aim(cx, lane, slot + (e.local_position.y > e.bounds.height / 2 ? 1 : 0)))
       .on_click((_e, cx) => { if (Date.now() - (this.dropped ?? 0) > 300) this.show(cx, c); })
       .child(div().pt(1).child(this.tick(t, `tick-${c.id}`, on, 15, (cx) => this.edit(cx, c.id, (b) => t9.check(b, c.id, !on)))));
     const title = div().min_w(0).child(m.plain || "Untitled").when(list, (e) => e.truncate()).when(!list, (e) => e.whitespace_normal().line_height(1.4)).when(on && list, (e) => e.line_through());
-    if (list) el.child(title).child(div().flex_1()).children(chips);
-    else el.child(v_flex().flex_1().min_w(0).gap(5).child(title).when(chips.length > 0, (e) => e.child(h_flex().flex_wrap().gap(4).children(chips))));
+    if (list) el.child(title).child(div().flex_1()).children(chips).child(this.hands(t, c, this.to));
+    else el.child(v_flex().flex_1().min_w(0).gap(5).child(title).when(chips.length > 0, (e) => e.child(h_flex().flex_wrap().gap(4).children(chips)))).child(this.hands(t, c, this.to));
     // Where a held card would land.
     if (d?.moving && d.at?.lane === lane && (d.at.slot === slot || (d.at.slot === slot + 1 && slot === this.last?.[lane]))) el.child(div().absolute().left(0).right(0).h(2).rounded(1).bg(t.accent).when(d.at.slot === slot, (e) => e.top(-4)).when(d.at.slot !== slot, (e) => e.bottom(-4)));
     return el;
@@ -284,7 +363,8 @@ export class TodoView {
         .children(subs.map((s) => h_flex().id(`sub-${s.at}`).gap(8).items_center().text_size(11.5).text_color(s.done ? t.dim : t.foreground).child(this.tick(t, `st-${s.at}`, s.done, 15, (cx) => this.edit(cx, id, (_b, c) => c && t9.checkSub(c, s.at)))).child(div().flex_1().min_w(0).whitespace_normal().child(s.text)).child(iconButton(t, `sd-${s.at}`, "close", "Remove", (cx) => this.edit(cx, id, (_b, c) => c && t9.dropSub(c, s.at)), { color: t.dim }).size(20))))
         .child(well(h_flex()).h(28).gap(6).child(glyph("plus", 11, t.dim)).child(Input.new(i.sub).flex_1().min_w(0).text_size(11.5).text_color(t.foreground)))
         .child(label("Notes")).child(well(div()).py(6).child(Textarea.new(i.notes).w_full().text_size(11.5).text_color(t.foreground)))
-        .child(h_flex().justify_end().child(button(t, "todo-delete", "Delete", (cx) => { this.close(); cx.spawn((cx) => this.change(cx, (b) => t9.remove(b, id))); cx.notify(); }, { danger: true, iconName: "trash" }))));
+        .child(h_flex().gap(6).child(button(t, "todo-copy", this.sent.get(id) === "copied" ? "Copied" : "Copy", (cx) => this.copy(cx, id), { iconName: "copy" }))
+          .child(button(t, "todo-send", { sending: "Sending…", sent: "Sent" }[this.sent.get(id)] ?? "Send", (cx) => this.give(cx, id), { primary: true, iconName: "send" })).child(div().flex_1()).child(button(t, "todo-delete", "Delete", (cx) => { this.close(); cx.spawn((cx) => this.change(cx, (b) => t9.remove(b, id))); cx.notify(); }, { danger: true, iconName: "trash" }))));
   }
 
   bar(t, folded, view) {
@@ -303,6 +383,9 @@ export class TodoView {
       .when(!folded, (e) => e.child(iconButton(t, "todo-hide", "eye-off", p.hideDone ? "Show done" : "Hide done", (cx) => { save({ hideDone: !p.hideDone }); cx.notify(); }, { on: p.hideDone }))
         .child(h_flex().p(2).gap(1).flex_none().rounded(8).bg(t.background).children([["board", "Board"], ["list", "List"]].map(([v, s]) => div().id(`view-${v}`).h(20).px(8).flex().items_center().rounded(6).cursor_pointer().text_size(10.5).bg(view === v ? t.selected : "#00000000").text_color(view === v ? t.foreground : t.dim).on_click((_e, cx) => { save({ view: v }); cx.notify(); }).child(s))))
         .when(n > 0 && last >= 0, (x) => x.child(iconButton(t, "todo-clear", "trash", `Delete the ${this.board.lanes[last].cards.length} cards in ${this.board.lanes[last].title}`, (cx) => this.clear(cx, last), { color: this.sure ? t.blocked : null, on: Boolean(this.sure) }))))
+      .when(!folded, (e) => e.child(h_flex().id("todo-to").h(24).px(7).gap(5).flex_none().max_w(150).items_center().rounded(7).cursor_pointer().text_size(10.5).text_color(t.muted).bg(this.menu ? t.selected : "#00000000").hover((s) => s.bg(t.hover))
+        .tooltip(this.to ? `Cards go to ${this.to.name} · ${this.to.title}${p.target === this.to.id ? "" : " (the agent in use)"}` : "Choose who gets the cards you send").on_click((_e, cx) => { this.menu = this.menu ? null : { card: null }; cx.notify(); })
+        .child(glyph("send", 11, t.dim)).when(Boolean(this.to), (x) => x.child(this.face(t, this.to, 12))).when(wide, (x) => x.child(div().min_w(0).truncate().child(this.to?.title ?? "Agent"))).child(glyph("down", 8, t.dim))))
       .child(iconButton(t, "todo-new", "plus", "New card", (cx) => this.start(cx, 0, true)))
       .child(iconButton(t, "todo-zoom", p.zoomed ? "shrink" : "expand", p.zoomed ? "Back to its size" : "Fill the main area", (cx) => this.zoom(cx, !p.zoomed), { on: p.zoomed }));
   }
@@ -317,6 +400,7 @@ export class TodoView {
   render() {
     const t = theme(), p = prefs(), folded = p.folded, list = p.view === "list", found = this.open ? t9.find(this.board, this.open) : null, full = Boolean(found) && this.width < SHEET + 420, narrow = this.width < 480 && !list, last = t9.doneLane(this.board), d = this.drag;
     this.last = [];
+    this.to = this.target();
     const root = v_flex().id("tern-todo").relative().size_full().overflow_hidden().rounded(12).bg(t.background).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground)
       .on_size_change((s, cx) => this.resized(s, cx))
       .on_mouse_move((e, cx) => {
@@ -342,6 +426,7 @@ export class TodoView {
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) return this.tall(cx, HEIGHT); this.edge = { y: e.position.y, from: this.height }; })
       .on_window_mouse_move((e, cx) => { const g = this.edge; if (!g) return; if (e.pressed_button !== "left") { this.edge = null; return cx.notify(); } this.tall(cx, g.from + (e.position.y - g.y) / zoom()); })
       .on_window_mouse_up("left", (_e, cx) => { if (this.edge) { this.edge = null; cx.notify(); } }));
+    if (this.menu) root.child(this.who(t));
     if (d?.moving) { const c = t9.find(this.board, d.id)?.card; if (c) root.child(div().absolute().left(d.left + 10).top(d.top + 6).max_w(240).px(10).py(6).rounded(6).bg(t.popover).border_1().border_color(t.accent).truncate().child(t9.meta(c.text).plain)); }
     return root;
   }

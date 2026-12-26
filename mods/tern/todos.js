@@ -139,6 +139,11 @@ export const remove = (board, id) => { const f = find(board, id); if (f) board.l
 /** A card's lines below its first: tasks among them are subtasks, the rest its notes. */
 export const subs = (card) => card.body.map((l, i) => { const m = SUB.exec(l); return m ? { at: i, done: isDone(m[2]), text: m[4] } : null; }).filter(Boolean);
 export const notes = (card) => card.body.filter((l) => !SUB.test(l)).map((l) => l.replace(/^(\t| {1,4})/, "")).join("\n").trim();
+/** A card as a prompt, or to paste: its text, what is left of its subtasks, its notes. Category and date are the board's own. */
+export function said(card) {
+  const left = subs(card).filter((s) => !s.done).map((s) => `- ${s.text}`).join("\n");
+  return [meta(card.text).plain, left, notes(card)].filter(Boolean).join("\n\n");
+}
 export function setNotes(card, text) { card.body = [...card.body.filter((l) => SUB.test(l)), ...(text.trim() ? text.trim().split(/\r?\n/).map((l) => (l.trim() ? `  ${l}` : "")) : [])]; return card; }
 export function addSub(card, text) { const at = card.body.findLastIndex((l) => SUB.test(l)); card.body.splice(at + 1, 0, `  - [ ] ${text.trim()}`); return card; }
 export function checkSub(card, at) { card.body[at] = card.body[at].replace(SUB, (_m, a, mark, b, t) => a + (isDone(mark) ? " " : "x") + b + t); return card; }

@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import * as t from "../mods/tern/todos.js";
 
 const today = "2026-12-26"; // a Saturday
+
+test("a card as a prompt: its text, open subtasks and notes", () => {
+  const b = t.parse("## Todo\n\n- [ ] Fix the login #web due:2026-12-31\n  - [x] read it\n  - [ ] write a test\n  Look at `auth.js`.\n- [ ] Only this\n");
+  assert.equal(t.said(b.lanes[0].cards[0]), "Fix the login\n\n- write a test\n\nLook at `auth.js`.");
+  assert.equal(t.said(b.lanes[0].cards[1]), "Only this");
+});
 const FILE = `---
 title: x
 ---
