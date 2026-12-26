@@ -1,9 +1,9 @@
 // The repository of the focused pane, drawn as Tern draws it: a commit graph with its lanes, branch chips and
 // authors, an inspector for the commit or the working tree, and a file's diff (diff.js). Colors are the theme's; only the
 // lanes have their own ten, as in Tern.
-import { Background, div, image, PathBuilder, uniform_list } from "gpui-kit";
-import { h_flex, v_flex, Textarea, TextareaState, Input, InputState } from "gpui-base";
-import { appHome, readTextFile, theme, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
+import { Background, div, image, PathBuilder } from "gpui-kit";
+import { h_flex, v_flex, Textarea, TextareaState, Input, InputState, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { appHome, home, readTextFile, shared, setShared, theme, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
 import { MOD, baseName, newKey, openChats, ownPane, place } from "./api.js";
 import { button, glyph, iconButton, mono, spinner, tint } from "./ui.js";
 import { iconFor, iconTable } from "./code.js";
@@ -17,6 +17,9 @@ const LIGHT = ["#3d6fff", "#a86af4", "#2fae74", "#e8552d", "#16a3c4", "#d98a0b",
 const ROW = 26, STEP = 17, PAD = 14, BEND = 6, MOST = 9, PAGE = 300;
 const lane = (n) => (settings()?.dark === false ? LIGHT : DARK)[n % 10];
 const EVERY = 3000, FAR = 9000; // between looks at the repository: here, and on another computer
+
+const MARKS = { M: "Changed", A: "Added", D: "Deleted", U: "New, not in Git yet", "!": "Conflict" };
+const look = () => ({ folded: false, ...shared("tern.git") });
 
 const ICONS = "mods/file-explorer/icons"; // Herdr's own
 let icons = null;
@@ -71,6 +74,7 @@ export class GitView {
     this.filter.on("change", (_e, cx) => cx.notify());
     this.filter.on("submit", (_e, cx) => { const hit = this.branches()[0]; if (hit) this.checkout(hit, cx); else this.create(cx); });
     this.file = new DiffView(this, cx);
+    this.scroll = VirtualListScrollHandle.new();
     if (checking()) return;
     cx.spawn((cx) => this.look(cx));
     cx.timer.every(500, (cx) => {
@@ -90,7 +94,7 @@ export class GitView {
     if (this.pin) return this.pin;
     const f = focused(), space = spaces().find((s) => s.active), all = panes();
     const chat = openChats().find((c) => c.pane === f?.pane);
-    if (chat) return { cwd: chat.cwd, on: null };
+    if (chat?.cwd) return { cwd: chat.cwd, on: chat.machine ?? null };
     const here = all.find((p) => p.pane === f?.pane), pane = here?.terminal ? here : all.find((p) => p.tab === f?.tab && p.terminal && p.cwd);
     const cwd = pane?.cwd ?? f?.cwd ?? space?.folder;
     return cwd ? { cwd, on: space?.machine ?? null } : null;
@@ -102,6 +106,12 @@ export class GitView {
     return r.stdout;
   }
 
+  /** The merge or rebase git stopped in, or null. */
+  async middle() {
+    const there = await Promise.all(g.GOING.map(([, mark]) => this.git(g.goingArgs(mark)).then(() => true, () => false)));
+    return g.GOING[there.indexOf(true)]?.[0] ?? null;
+  }
+
   async look(cx, again = false) {
     if (this.looking) { this.again = true; return; }
     this.looking = true;
@@ -110,22 +120,28 @@ export class GitView {
       if (place !== this.place || again || !this.root) {
         const same = place === this.place;
         this.place = place;
-        const r = at ? await exec("git", ["rev-parse", "--show-toplevel"], { cwd: at.cwd, on: at.on, timeout: 15_000 }) : null;
-        const root = r?.code === 0 ? r.stdout.trim() : null;
-        if (root !== this.root || at?.on !== this.on) { this.commits = []; this.selected = this.detail = this.diff = this.stamp = this.status = null; this.count = PAGE; this.menu = false; this.problem = null; this.people = {}; }
+        const r = at ? await exec("git", g.placeArgs, { cwd: at.cwd, on: at.on, timeout: 15_000 }) : null;
+        const spot = r?.code === 0 ? g.parsePlace(r.stdout) : null, root = spot?.root ?? null;
+        if (root !== this.root || at?.on !== this.on) { this.commits = []; this.selected = this.detail = this.diff = this.stamp = this.status = this.raw = this.head = this.counts = this.going = null; this.count = PAGE; this.menu = false; this.problem = null; this.people = {}; }
         this.root = root;
+        this.spot = spot;
         this.on = at?.on ?? null;
-        if (!root && !same) cx.notify();
+        if (!same) cx.notify();
       }
       if (this.root) {
         const root = this.root;
         const [status, refs] = await Promise.all([this.git(g.statusArgs), this.git(g.refsArgs)]);
         const st = g.parseStatus(status), stamp = `${root}\0${st.oid}\0${this.count}\0${refs}`;
         const log = stamp !== this.stamp ? await this.git(g.logArgs(this.count, Boolean(st.oid))) : null;
+        const news = log != null || status !== this.raw, going = news ? await this.middle() : this.going;
+        // The commit the files stand on can be older than all that is listed.
+        const listed = log != null ? g.parseLog(log) : this.commits;
+        let head = listed.find((c) => c.sha === st.oid) ?? (this.head?.sha === st.oid ? this.head : null);
+        if (st.oid && !head) head = g.parseLog(await this.git(g.headArgs(st.oid)))[0] ?? null;
         if (root === this.root && place === JSON.stringify(this.where())) {
-          const changed = log != null || status !== this.raw;
-          if (log != null) { this.stamp = stamp; this.commits = g.parseLog(log); this.refs = g.parseRefs(refs); this.full = this.commits.length < this.count; }
-          if (changed) { this.raw = status; this.status = st; this.arrange(); if (this.selected === g.WORK) this.numbers(cx); cx.notify(); }
+          if (log != null) { this.stamp = stamp; this.commits = listed; this.refs = g.parseRefs(refs); this.full = this.commits.length < this.count; }
+          if (news) { this.raw = status; this.status = st; this.head = head; this.going = going; this.arrange(); cx.notify(); }
+          if (this.dirty()) this.numbers(cx); // the same files can have more lines by now
           if (this.pick && !this.selected) { const { sha } = this.pick; if (sha !== g.WORK || this.status.staged.length + this.status.unstaged.length) this.select(sha, cx); else this.pick = null; }
           if (this.diff && this.diff.side !== "commit") this.reread(cx);
           this.failed = null;
@@ -137,9 +153,11 @@ export class GitView {
     if (this.again) { this.again = false; await this.look(cx); }
   }
 
+  dirty() { return this.status ? this.status.staged.length + this.status.unstaged.length : 0; }
+
   arrange() {
-    const st = this.status, dirty = st.staged.length + st.unstaged.length;
-    this.rows = [...(dirty ? [{ sha: g.WORK, parents: st.oid ? [st.oid] : [], author: "", time: 0, subject: "Working tree" }] : []), ...this.commits];
+    const st = this.status, dirty = this.dirty();
+    this.rows = [...(dirty ? [{ sha: g.WORK, parents: st.oid ? [st.oid] : [], author: "", time: 0, subject: "Uncommitted changes" }] : []), ...this.commits];
     this.people = colorsFor(this.people ?? {}, this.commits.map((c) => c.author).reverse(), 10); // the first author first, so new ones don't change it
     this.local = g.unpushed(this.commits, this.refs?.remotes ?? []);
     const { rows, width } = g.lanes(this.rows);
@@ -158,7 +176,8 @@ export class GitView {
   async numbers(cx) {
     try {
       const [a, b] = await Promise.all([this.git(["diff", "--cached", "--numstat", "-z", "--no-renames"]), this.git(["diff", "--numstat", "-z", "--no-renames"])]);
-      this.counts = { staged: g.parseNumstat(a), unstaged: g.parseNumstat(b) };
+      if (this.counts?.raw === `${a}\n${b}`) return;
+      this.counts = { raw: `${a}\n${b}`, staged: g.parseNumstat(a), unstaged: g.parseNumstat(b) };
       cx.notify();
     } catch {}
   }
@@ -172,7 +191,7 @@ export class GitView {
     if (!this.selected) return;
     const picked = () => { const p = this.pick, hit = p && this.files().find((f) => f.file.path === p.path && f.side === p.side); this.pick = null; if (hit) this.show(hit.file, hit.side, cx); };
     if (sha === g.WORK) { picked(); cx.spawn((cx) => this.numbers(cx)); return; }
-    const c = this.commits.find((x) => x.sha === sha) ?? this.pick?.commit;
+    const c = this.commits.find((x) => x.sha === sha) ?? (this.head?.sha === sha ? this.head : this.pick?.commit);
     cx.spawn(async (cx) => {
       try {
         const [m, names, numbers] = await Promise.all([this.git(g.messageArgs(sha)), ...g.filesArgs(c).map((a) => this.git(a))]);
@@ -182,6 +201,28 @@ export class GitView {
         picked();
       } catch (e) { this.problem = e.message; }
       cx.notify();
+    });
+  }
+
+  /** An uncommitted file's diff, from the list over the graph. */
+  open(file, side, cx) {
+    if (this.selected !== g.WORK) this.select(g.WORK, cx);
+    this.show(file, side, cx);
+  }
+
+  /** Shows the commit the files stand on, and its row in the graph. */
+  reveal(cx) {
+    const sha = this.status?.oid;
+    if (!sha) return;
+    if (this.selected !== sha) this.select(sha, cx);
+    cx.spawn(async (cx) => {
+      while (!this.commits.some((c) => c.sha === sha) && !this.full && this.count < 6000) { this.count *= 2; await this.look(cx); }
+      cx.timer.after(80, () => { // the commit's own part has taken its room by then
+        const i = this.rows.findIndex((r) => r.sha === sha), at = Math.round(this.scroll.offset().y / ROW), shown = Math.max(1, Math.floor(this.scroll.viewport_size().height / ROW));
+        if (i < 0 || (i > at && i < at + shown - 1)) return;
+        // The list only scrolls as far as it must to show a row: ask for one a little further on.
+        this.scroll.scroll_to_item(i > at ? Math.min(this.rows.length - 1, i + Math.floor(shown / 2)) : Math.max(0, i - Math.floor(shown / 2)), "top");
+      });
     });
   }
 
@@ -302,9 +343,9 @@ export class GitView {
       .child(div().flex_1().min_w(0).max_h(110).overflow_hidden().whitespace_normal().child(this.problem ?? this.failed)).child(iconButton(t, "git-problem-x", "close", "Close", (cx) => { this.problem = this.failed = null; cx.notify(); })));
     if (this.menu) root.child(this.branchMenu(t));
     if (this.diff && !wide) return root.child(this.diffView(t));
-    const graph = this.diff ? this.diffView(t) : this.graphView(t, wide);
+    const graph = this.diff ? this.diffView(t) : v_flex().size_full().min_h(0).child(this.hereView(t, wide)).child(this.graphView(t, wide));
     if (wide) return root.child(h_flex().flex_1().min_h(0).items_stretch().child(v_flex().flex_1().min_w(0).child(graph)).when(open, (e) => e.child(this.inspector(t).w(Math.min(380, this.width * 0.42)).flex_none().border_l_1().border_color(t.border))));
-    return root.child(v_flex().flex_1().min_h(0).child(graph)).when(open, (e) => e.child(this.inspector(t).h(Math.round(Math.max(this.height * 0.52, Math.min(300, this.height - 120)))).flex_none().border_t_1().border_color(t.border)));
+    return root.child(v_flex().flex_1().min_h(0).child(graph)).when(open, (e) => e.child(this.inspector(t).h(Math.round(Math.max(this.height * 0.52, Math.min(300, this.height - 190)))).flex_none().border_t_1().border_color(t.border)));
   }
 
   top(t) {
@@ -322,6 +363,48 @@ export class GitView {
       .child(act("pull", "pull", "Pull (fast-forward only)", s?.behind, (cx) => this.act("pull", [["pull", "--ff-only"]], cx)))
       .child(act("push", "push", s?.upstream ? "Push" : "Push and create the remote branch", s?.ahead, (cx) => this.push(cx)))
       .when(!this.pin, (e) => e.child(iconButton(t, "git-pane", "columns", "Open in a larger panel", () => place("right", { view: "git", key: newKey(), cwd: this.root, on: this.on }, "Git"))));
+  }
+
+  /** Over the graph: the folder, the commit its files stand on, and what isn't committed. */
+  hereView(t, wide) {
+    const s = this.status, spot = this.spot, h = this.head, tight = !wide && Boolean(this.selected);
+    if (!s) return null;
+    const color = lane(this.graph[this.rows.findIndex((r) => r.sha === s.oid)]?.color ?? 0), far = g.standing(s, this.refs?.remotes ?? []);
+    const base = home().replaceAll("\\", "/").replace(/\/$/, ""), path = !this.on && this.root.toLowerCase().startsWith(`${base.toLowerCase()}/`) ? `~${this.root.slice(base.length)}` : this.root, cut = path.lastIndexOf("/") + 1;
+    const full = `${this.root}${spot?.inside ? `/${spot.inside}` : ""}`, badge = (id, name, text, tip) => h_flex().id(id).h(17).px(5).gap(4).items_center().flex_none().rounded(5).bg(t.raised).text_size(10.5).text_color(t.muted).tooltip(tip).child(glyph(name, 10, t.muted)).child(text);
+    const row = (id) => h_flex().id(id).h(23).flex_none().px(6).gap(7).items_center().rounded(7).cursor_pointer().hover((x) => x.bg(t.hover));
+    const where = row("git-where").tooltip(`${full}\nCopy the path`).on_click((_e, cx) => cx.write_to_clipboard(full)).child(glyph("folder", 13, t.dim))
+      .child(h_flex().min_w(0).flex_1().text_size(12).when(this.width >= 340, (e) => e.child(div().min_w(0).truncate().text_color(t.dim).child(g.tail(path.slice(0, cut), Math.floor((Math.min(this.width, 900) - 60 - (spot?.worktree ? 80 : 0) - (this.on ? this.on.length * 7 + 25 : 0)) / 7.4) - path.length + cut - (spot?.inside ? spot.inside.length + 1 : 0))))).child(div().flex_none().max_w("70%").truncate().font_medium().child(path.slice(cut)))
+        .when(Boolean(spot?.inside), (e) => e.child(div().min_w(0).truncate().text_color(t.muted).child(`/${spot.inside}`))))
+      .when(Boolean(spot?.worktree), (e) => e.child(badge("git-wt", "branch", "worktree", "A worktree: another folder of the same repository, on a branch of its own")))
+      .when(Boolean(this.on), (e) => e.child(badge("git-on", "server", this.on, `On ${this.on}`)));
+    const at = h ? row("git-head").tooltip(`Your files stand on this commit\n${h.subject}\n${h.author} · ${new Date(h.time * 1000).toLocaleString()}\nShow it in the graph`).on_click((_e, cx) => this.reveal(cx)).child(glyph("pin", 13, color))
+      .child(div().flex_none().text_size(11.5).font_family(mono()).text_color(color).child(h.sha.slice(0, 7))).child(div().flex_1().min_w(0).truncate().text_size(12).child(h.subject)).child(div().flex_none().text_size(11.5).text_color(t.dim).child(g.ago(h.time)))
+      : h_flex().h(23).px(6).gap(7).items_center().text_size(12).text_color(t.dim).child(glyph("pin", 13, t.dim)).child("No commits yet");
+    const ink = { ahead: lane(2), behind: lane(4), warn: t.ansi3, same: t.dim }[far?.tone], stand = far && h_flex().h(20).px(6).gap(7).min_w(0).flex_none().items_center().text_size(11.5).text_color(ink)
+      .child(glyph({ ahead: "push", behind: "pull", warn: "branch", same: "cloud" }[far.tone], 12, ink)).child(div().min_w(0).truncate().child(far.text));
+    const going = this.going && h_flex().h(22).px(7).gap(7).flex_none().items_center().rounded(6).bg(tint(t.blocked, "1c")).text_size(11.5).text_color(t.blocked).child(glyph("branch", 12, t.blocked)).child(div().min_w(0).truncate().child(`${this.going} in progress`));
+    return v_flex().flex_none().px(6).py(5).gap(1).border_b_1().border_color(t.border)
+      .when(!tight, (e) => e.child(where)).child(at).when(Boolean(going), (e) => e.child(going)).when(!tight && Boolean(stand), (e) => e.child(stand)).child(this.pending(t, wide, tight));
+  }
+
+  kinds(t) { return { conflict: t.ansi1, staged: t.ansi2, changed: t.ansi3, new: lane(4) }; }
+
+  /** What isn't committed: how many of each kind, and the files, unless the inspector has them. */
+  pending(t, wide, tight) {
+    const s = this.status, n = this.dirty();
+    if (!n) return h_flex().h(24).flex_none().px(6).gap(7).items_center().text_size(12).text_color(t.dim).child(glyph("check", 12, t.ansi2)).child("Nothing uncommitted");
+    const listed = !tight && this.selected !== g.WORK, open = listed && !look().folded, kinds = g.tally(s);
+    const all = [...s.unstaged.filter((f) => f.mark === "!").map((file) => ({ file, side: "unstaged" })), ...s.staged.map((file) => ({ file, side: "staged" })), ...s.unstaged.filter((f) => f.mark !== "!").map((file) => ({ file, side: "unstaged" }))];
+    const head = h_flex().id("git-pending").h(26).flex_none().pl(6).pr(2).gap(7).items_center().rounded(7).cursor_pointer().hover((x) => x.bg(t.hover)).tooltip(listed ? (open ? "Fold the list" : "Show the files") : "Uncommitted files")
+      .on_click((_e, cx) => { if (listed) setShared("tern.git", { ...look(), folded: open }); else if (this.selected !== g.WORK) return this.select(g.WORK, cx); cx.notify(); })
+      .child(glyph(open ? "down" : "right", 11, t.dim)).child(div().min_w(0).truncate().text_size(12).font_semibold().child("Uncommitted"))
+      .children(kinds.map(([kind, k]) => this.pill(this.kinds(t)[kind], this.width >= (kinds.length > 3 ? 420 : 340) ? `${k} ${kind}` : k, `${k} ${kind}`, `k-${kind}`))).child(div().flex_1())
+      .when(this.selected !== g.WORK, (e) => e.child(iconButton(t, "git-work-open", "commit", "Stage and commit", (cx) => this.select(g.WORK, cx))));
+    const room = Math.max(3, Math.min(wide ? 9 : 7, Math.floor(this.height * 0.32 / 26)));
+    return v_flex().flex_none().child(head).when(open, (e) => e.child(v_flex().id("git-pending-files").max_h(room * 26 + (all.length > room ? 12 : 0)).overflow_y_scrollbar()
+      .children(all.slice(0, 80).map(({ file, side }) => this.fileRow(t, file, side, side === "staged" ? { icon: "minus", tip: "Unstage", run: (cx) => this.unstage([file.path], cx) } : { icon: "plus", tip: "Stage", run: (cx) => this.stage([file.path], cx) }, true)))
+      .when(all.length > 80, (x) => x.child(h_flex().id("git-pending-more").h(26).flex_none().px(8).items_center().cursor_pointer().text_size(12).text_color(t.muted).hover((y) => y.text_color(t.foreground)).on_click((_e, cx) => this.select(g.WORK, cx)).child(`${all.length - 80} more`)))));
   }
 
   branchMenu(t) {
@@ -376,20 +459,22 @@ export class GitView {
     const room = this.width - (wide && this.selected ? Math.min(380, this.width * 0.42) : 0);
     const refs = room >= 760 ? 190 : room >= 620 ? 160 : 0, author = room >= 760, date = room >= 300, sha = room >= 900;
     const head = (w, label) => div().w(w).flex_none().px(8).child(label);
-    const s = this.status, bad = s.unstaged.filter((f) => f.mark === "!").length;
+    const s = this.status;
     const line = (i) => {
-      const c = this.rows[i], row = this.graph[i], on = this.selected === c.sha, work = c.sha === g.WORK, chips = this.chips.get(c.sha) ?? [], color = lane(row.color);
+      const c = this.rows[i], here = c.sha === s.oid, row = this.graph[i], on = this.selected === c.sha, work = c.sha === g.WORK, chips = this.chips.get(c.sha) ?? [], color = lane(row.color);
       const shown = chips.slice(0, refs ? 2 : 1), more = chips.length - shown.length;
       const marks = [...shown.map((x, n) => this.chip(t, x, color, n).when(!refs, (e) => e.max_w(Math.max(70, room * 0.3))).when(refs > 0 && chips.length > 1, (e) => e.max_w((refs - (more ? 46 : 26)) / 2))), ...(more > 0 ? [div().id(`more-${c.sha}`).flex_none().text_size(10.5).text_color(t.dim).tooltip(chips.map((x) => x.name).join("\n")).child(`+${more}`)] : [])];
       return h_flex().id(`row-${c.sha}`).relative().w_full().h(ROW).items_center().cursor_pointer()
-        .child(div().absolute().left(5).right(5).top(1).bottom(1).rounded(7).bg(on ? t.selected : "#00000000").hover((x) => x.bg(on ? t.selected : t.hover)))
+        .child(div().absolute().left(5).right(5).top(1).bottom(1).rounded(7).bg(on ? t.selected : here ? tint(color, "1c") : "#00000000").hover((x) => x.bg(on ? t.selected : here ? tint(color, "2a") : t.hover)))
+        .when(here, (e) => e.child(div().absolute().left(0).top(4).bottom(4).w(3).rounded(2).bg(color)))
         .when(refs > 0, (e) => e.child(h_flex().relative().w(refs).flex_none().h_full().pl(12).pr(4).gap(4).items_center().overflow_hidden().children(marks).when(marks.length > 0, (x) => x.child(div().flex_1().min_w(0).h(1).mr(-4).bg(tint(color, "80"))))))
         .child(this.lanesCell(t, row, c, refs > 0 && marks.length > 0))
         .when(!work, (e) => e.child(div().relative().w(2).h(ROW - 6).flex_none().bg(color)))
         .child(h_flex().relative().flex_1().min_w(0).px(6).gap(6).items_center()
           .when(!refs, (e) => e.children(marks))
-          .child(div().min_w(0).truncate().text_color(work ? t.muted : t.foreground).when(work, (x) => x.italic()).child(c.subject))
-          .when(work, (e) => e.when(s.staged.length > 0, (x) => x.child(this.pill(t.ansi2, s.staged.length, "Staged", "wip-s"))).when(s.unstaged.length - bad > 0, (x) => x.child(this.pill(t.ansi3, s.unstaged.length - bad, "Changed", "wip-u"))).when(bad > 0, (x) => x.child(this.pill(t.ansi1, bad, "Conflicts", "wip-c")))))
+          .when(here, (e) => e.child(div().id("git-here").flex_none().tooltip("Your files stand on this commit").child(glyph("pin", 13, color))))
+          .child(div().min_w(0).truncate().text_color(work ? t.muted : t.foreground).when(work, (x) => x.italic()).when(here, (x) => x.font_semibold()).child(c.subject))
+          .when(work, (e) => e.children(g.tally(s).map(([kind, k]) => this.pill(this.kinds(t)[kind], k, `${k} ${kind}`, `wip-${kind}`)))))
         .when(author, (e) => e.child(h_flex().relative().w(126).flex_none().px(8).gap(6).items_center().text_size(12).text_color(t.muted).when(!work, (x) => x.child(div().size(7).flex_none().rounded(4).bg(this.hue(c.author)))).child(div().min_w(0).truncate().child(c.author))))
         .when(date, (e) => e.child(div().relative().w(refs ? 70 : 52).flex_none().pr(12).truncate().text_right().text_size(11.5).text_color(t.dim).child(work ? "" : g.ago(c.time))))
         .when(sha, (e) => e.child(div().relative().w(78).flex_none().pr(12).text_size(11).font_family(mono()).text_color(t.dim).child(work ? "" : c.sha.slice(0, 7))));
@@ -399,12 +484,12 @@ export class GitView {
       .when(refs > 0, (e) => e.child(h_flex().h(28).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).border_b_1().border_color(t.border)
         .child(head(refs, "Branch / tag").pl(14)).child(head(PAD * 2 + (this.lanes - 1) * STEP, "Graph").px(6).truncate()).child(div().flex_1().px(6).child("Commit"))
         .when(author, (x) => x.child(head(126, "Author"))).child(head(70, "Date").text_right().pr(12)).when(sha, (x) => x.child(head(78, "SHA")))))
-      .child(div().flex_1().min_h(0).w_full().py(4).child(uniform_list("git-rows", n, (i) => this.rows[i]?.sha ?? "more", (r) => {
+      .child(div().flex_1().min_h(0).w_full().py(4).child(v_virtual_list("git-rows", n, ROW, (i) => this.rows[i]?.sha ?? "more", (r) => {
         const out = [];
         for (let i = r.start; i < Math.min(r.end, n); i++) out.push(i < this.rows.length ? line(i) : h_flex().id("git-more").h(ROW).w_full().items_center().justify_center().cursor_pointer().text_size(12).text_color(t.muted).hover((x) => x.text_color(t.foreground))
           .child("Show more"));
         return out;
-      }).size_full().on_item_click((key, cx) => {
+      }).track_scroll(this.scroll).size_full().on_item_click((key, cx) => {
         if (key !== "more") return this.select(key, cx);
         this.count += PAGE * 2;
         cx.spawn((cx) => this.look(cx));
@@ -417,7 +502,7 @@ export class GitView {
     const work = this.selected === g.WORK, d = this.detail;
     return v_flex().id("git-inspector").min_h(0).bg(t.surface)
       .child(h_flex().h(36).flex_none().pl(12).pr(6).gap(8).items_center().border_b_1().border_color(t.border)
-        .child(div().flex_1().min_w(0).truncate().font_semibold().child(work ? "Working tree" : "Commit"))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(work ? "Uncommitted changes" : this.selected === this.status?.oid ? "Commit · you are here" : "Commit"))
         .when(!work && Boolean(this.selected), (e) => e.child(h_flex().id("git-sha").h(20).px(7).gap(5).items_center().rounded(6).bg(t.raised).cursor_pointer().font_family(mono()).text_size(11).text_color(t.muted).tooltip("Copy SHA").hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => cx.write_to_clipboard(this.selected)).child(this.selected.slice(0, 7)).child(glyph("copy", 10, t.dim))))
         .child(iconButton(t, "git-close", "close", "Close", (cx) => this.select(this.selected, cx))))
@@ -438,14 +523,14 @@ export class GitView {
       .child(v_flex().mx(-6).children(d.files.slice(0, 400).map((f) => this.fileRow(t, f, "commit"))).when(d.files.length > 400, (e) => e.child(div().px(8).text_color(t.dim).child(`… ${d.files.length - 400} more`))));
   }
 
-  fileRow(t, f, side, action = null) {
+  fileRow(t, f, side, action = null, over = false) {
     const color = { A: t.ansi2, U: t.ansi2, D: t.ansi1, "!": t.ansi1 }[f.mark] ?? t.ansi3, cut = f.path.lastIndexOf("/"), n = side === "commit" ? f : this.counts?.[side].get(f.path);
     const on = this.diff?.file.path === f.path && this.diff?.side === side;
     const icon = fileMark(f.path), bad = f.mark === "!";
-    return h_flex().id(`f-${side}-${f.path}`).h(26).flex_none().px(6).gap(7).items_center().rounded(7).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.show(f, side, cx))
+    return h_flex().id(`f-${side}-${f.path}`).h(26).flex_none().px(6).gap(7).items_center().rounded(7).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_click((_e, cx) => (over ? this.open(f, side, cx) : this.show(f, side, cx)))
       .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(4).bg(bad ? color : tint(color, "28")).text_color(bad ? "#ffffff" : color).text_size(9.5).font_bold().child(f.mark)).when(Boolean(icon), (e) => e.child(icon))
-      .child(h_flex().flex_1().min_w(0).id(`p-${side}-${f.path}`).tooltip(f.path).child(div().flex_none().max_w("75%").truncate().child(f.path.slice(cut + 1))).child(div().flex_1().min_w(0).pl(7).truncate().text_size(11.5).text_color(t.dim).child(cut > 0 ? f.path.slice(0, cut) : "")))
-      .when(Boolean(n?.added), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${n.added}`))).when(Boolean(n?.removed), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${n.removed}`)))
+      .child(h_flex().flex_1().min_w(0).id(`p-${side}-${f.path}`).tooltip(`${f.path}\n${side === "staged" ? `${MARKS[f.mark] ?? "Changed"}, staged` : MARKS[f.mark] ?? "Changed"}`).child(div().flex_none().max_w("75%").truncate().child(f.path.slice(cut + 1))).child(div().flex_1().min_w(0).pl(7).truncate().text_size(11.5).text_color(t.dim).child(cut > 0 ? f.path.slice(0, cut) : "")))
+      .when(over && side === "staged", (e) => e.child(div().flex_none().text_size(10.5).text_color(t.ansi2).child("staged"))).when(Boolean(n?.added), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${n.added}`))).when(Boolean(n?.removed), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${n.removed}`)))
       .when(Boolean(action), (e) => e.child(iconButton(t, `do-${side}-${f.path}`, action?.icon, action?.tip, action?.run, { disabled: Boolean(this.busy) })));
   }
 

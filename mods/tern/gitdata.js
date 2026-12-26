@@ -6,6 +6,16 @@ export const WORK = "work";
 export const statusArgs = ["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"];
 export const refsArgs = ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)", "refs/heads", "refs/remotes", "refs/tags"];
 export const logArgs = (count, head) => ["log", "--branches", "--tags", "--remotes", ...(head ? ["HEAD"] : []), "--date-order", `-n${count}`, "--format=%H%x1f%P%x1f%an%x1f%at%x1f%s%x1e"];
+/** Where a folder is: its repository, the way down to it from there, and whether that is a worktree beside the main one. */
+export const placeArgs = ["rev-parse", "--show-toplevel", "--show-prefix", "--git-dir"];
+export function parsePlace(text) {
+  const [root, inside = "", dir = ""] = text.split("\n").map((l) => l.trim());
+  return { root: root || null, inside: inside.replace(/\/$/, ""), worktree: /[\\/]worktrees[\\/][^\\/]+$/.test(dir) };
+}
+/** What git can be in the middle of, by the mark it leaves; a rebase can leave a cherry-pick's mark too, so it comes first. */
+export const GOING = [["Rebase", "REBASE_HEAD"], ["Merge", "MERGE_HEAD"], ["Cherry-pick", "CHERRY_PICK_HEAD"], ["Revert", "REVERT_HEAD"]];
+export const goingArgs = (mark) => ["rev-parse", "-q", "--verify", mark];
+export const headArgs = (sha) => ["log", "-1", "--format=%H%x1f%P%x1f%an%x1f%at%x1f%s%x1e", sha];
 /** A commit's own words, then its files. The first parent is what a merge is compared with. */
 export const messageArgs = (sha) => ["show", "-s", "--format=%an%x1f%ae%x1f%at%x1f%cn%x1f%P%x1f%B", sha];
 const against = (c) => (c.parents[0] ? ["diff-tree", "-r", "--no-renames", c.parents[0], c.sha] : ["diff-tree", "-r", "--root", "--no-commit-id", "--no-renames", c.sha]);
@@ -14,12 +24,12 @@ export const filesArgs = (c) => [kind(against(c), "--name-status", "-z"), kind(a
 export const diffArgs = (c, file, how = []) => [...kind(against(c), "-p", "--no-color", "--no-ext-diff", ...how), "--", file];
 
 export function parseStatus(text) {
-  const out = { branch: null, oid: null, upstream: null, ahead: 0, behind: 0, staged: [], unstaged: [] };
+  const out = { branch: null, oid: null, upstream: null, ahead: 0, behind: 0, compared: false, staged: [], unstaged: [] };
   for (const e of text.split("\0")) {
     if (e.startsWith("# branch.oid ")) out.oid = e.slice(13) === "(initial)" ? null : e.slice(13);
     else if (e.startsWith("# branch.head ")) out.branch = e.slice(14) === "(detached)" ? null : e.slice(14);
     else if (e.startsWith("# branch.upstream ")) out.upstream = e.slice(18);
-    else if (e.startsWith("# branch.ab ")) { const m = /\+(\d+) -(\d+)/.exec(e); out.ahead = Number(m?.[1] ?? 0); out.behind = Number(m?.[2] ?? 0); }
+    else if (e.startsWith("# branch.ab ")) { const m = /\+(\d+) -(\d+)/.exec(e); out.ahead = Number(m?.[1] ?? 0); out.behind = Number(m?.[2] ?? 0); out.compared = true; }
     else if (e.startsWith("? ")) out.unstaged.push({ path: e.slice(2), mark: "U" });
     else if (e.startsWith("u ")) out.unstaged.push({ path: e.split(" ").slice(10).join(" "), mark: "!" });
     else if (e.startsWith("1 ")) {
@@ -29,6 +39,24 @@ export function parseStatus(text) {
     }
   }
   return out;
+}
+
+/** What isn't committed, by kind: [["conflict", 1], …] without the empty ones. A file staged and changed again is in both. */
+export function tally(st) {
+  const n = (mark) => st.unstaged.filter((f) => f.mark === mark).length, bad = n("!"), fresh = n("U");
+  return [["conflict", bad], ["staged", st.staged.length], ["changed", st.unstaged.length - bad - fresh], ["new", fresh]].filter((k) => k[1]);
+}
+
+/** How the branch stands to its remote one, as far as the last fetch knows: {tone, text}, or null when there is no remote. */
+export function standing(st, remotes) {
+  const commits = (n) => `${n} commit${n === 1 ? "" : "s"}`;
+  if (!st.oid) return null;
+  if (!st.branch) return { tone: "warn", text: "Not on a branch (detached)" };
+  if (!st.upstream) return remotes.length ? { tone: "ahead", text: "This branch isn't on a remote yet" } : null;
+  if (!st.compared) return { tone: "warn", text: `${st.upstream} is gone` };
+  if (st.ahead && st.behind) return { tone: "warn", text: `${commits(st.ahead)} to push, ${st.behind} to pull · ${st.upstream}` };
+  if (st.ahead) return { tone: "ahead", text: `${commits(st.ahead)} to push · ${st.upstream}` };
+  return st.behind ? { tone: "behind", text: `${commits(st.behind)} to pull · ${st.upstream}` } : { tone: "same", text: `Same as ${st.upstream}` };
 }
 
 export function parseRefs(text) {
@@ -118,6 +146,12 @@ export function unpushed(commits, remotes) {
 export function ago(seconds) {
   const s = Math.max(0, Date.now() / 1000 - seconds);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : s < 86400 * 30 ? `${Math.floor(s / 86400)}d` : s < 86400 * 365 ? `${Math.floor(s / 2592000)}mo` : `${Math.floor(s / 31536000)}y`;
+}
+/** A folder's path within so many letters: its end says more than its start. */
+export function tail(path, room) {
+  if (path.length <= room) return path;
+  const cut = path.indexOf("/", path.length - Math.max(0, room - 1));
+  return cut < 0 || cut === path.length - 1 ? "…/" : `…${path.slice(cut)}`;
 }
 export const initials = (name) => { const w = String(name ?? "").replace(/[[(<].*?[\])>]/g, " ").split(/[\s._-]+/).filter(Boolean); return !w.length ? "?" : ([...w[0]][0] + (w.length > 1 ? [...w.at(-1)][0] : [...w[0]][1] ?? "")).toUpperCase(); };
 /** Why a branch can't have this name, or null. git has the last word. */

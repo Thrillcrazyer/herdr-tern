@@ -60,3 +60,15 @@ test("git: a changed line stands beside the one it became", () => {
   assert.deepEqual(arrange(rows, { split: true }).rows.map((r) => [r.l?.row.a ?? 0, r.r?.row.b ?? 0]), [[1, 1], [0, 2], [2, 3], [0, 4]]);
   assert.deepEqual(marks(rows[1]), [[19, 20]]);
 });
+
+test("git: where the files stand and what isn't committed", () => {
+  assert.deepEqual(g.parsePlace("C:/a/b\nsrc/x/\n../../.git\n"), { root: "C:/a/b", inside: "src/x", worktree: false });
+  assert.deepEqual(g.parsePlace("/a/b2\n\n/a/b/.git/worktrees/b2\n"), { root: "/a/b2", inside: "", worktree: true });
+  const st = (...head) => g.parseStatus([`# branch.oid ${"a".repeat(40)}`, ...head].join("\0")), says = (s, remotes = [{}]) => g.standing(s, remotes)?.text ?? null;
+  const files = st("# branch.head main", "1 M. N... 1 1 1 a b s.js", "1 MM N... 1 1 1 a b both.js", "1 .D N... 1 1 1 a b gone.js", "? new file.js", "u UU N... 1 1 1 1 a b c clash.js");
+  assert.deepEqual(g.tally(files), [["conflict", 1], ["staged", 2], ["changed", 2], ["new", 1]]);
+  assert.deepEqual([says(files), says(files, []), says(st("# branch.head (detached)"))], ["This branch isn't on a remote yet", null, "Not on a branch (detached)"]);
+  const on = (ab) => says(st("# branch.head main", "# branch.upstream origin/main", ...(ab ? [`# branch.ab ${ab}`] : [])));
+  assert.deepEqual(["+0 -0", "+1 -0", "+0 -3", "+2 -1", null].map(on), ["Same as origin/main", "1 commit to push · origin/main", "3 commits to pull · origin/main", "2 commits to push, 1 to pull · origin/main", "origin/main is gone"]);
+  assert.deepEqual([20, 10, 3].map((n) => g.tail("~/one/two/three/", n)), ["~/one/two/three/", "…/three/", "…/"]);
+});
