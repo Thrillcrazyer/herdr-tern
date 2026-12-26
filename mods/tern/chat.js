@@ -1,15 +1,19 @@
 // The chat: a transcript over a floating composer, after Tern's (app/tern-acpchat). The bridge
 // keeps the conversation; this copy follows it with a long poll and draws it.
-import { div } from "gpui-kit";
-import { h_flex, v_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
-import { theme, settings, window as win, focused, panes, notify, run, exec, setShared, checking, home } from "herdr";
+import { div, image } from "gpui-kit";
+import { h_flex, v_flex, TextareaState, Textarea, ScrollHandle, Input } from "gpui-base";
+import { theme, settings, window as win, focused, panes, notify, run, exec, setShared, checking, home, appHome } from "herdr";
 import { AGENTS, agentOf, announce, api, arrived, baseName, drafts, elsewhere, gather, join, leave, next, openChat, openPage, newKey, ownPane, rooms, openTerminal, pickPages } from "./api.js";
 import { botFace, openBot } from "./bots.js";
 import { button, chip, compact, duration, glyph, iconButton, mark, mono, needs, spinner, tint } from "./ui.js";
-import { body, prepare } from "./math.js";
+import { begin, body, pieces, prepare } from "./math.js";
+import { GAP, PAD, Window } from "./window.js";
 import { agentsCard, agentsOf, agentsPanel, grouped, runningAgents, syncAgents } from "./agents.js";
 import { RESUME_COMMANDS, openPicker, picker, recentList, recentOnce, resumeCommand, startNew } from "./resume.js";
 import { BTW_COMMAND, askAside, asideCard, btwColor, btwOf, dismissAside } from "./btw.js";
+import { askCard, askInput, syncAsk } from "./ask.js";
+import { addFiles, chooseFiles, lookUp, mention, mentions, pastePicture } from "./files.js";
+import { findPanel, openFind, startNaming } from "./find.js";
 import { activityMoves, activityRows, closeActivity } from "./activity.js";
 import { Recall, bindKeys, context, edges } from "./history.js";
 
@@ -42,19 +46,23 @@ export class ChatView {
     this.feed = ScrollHandle.new(); // the swarm board
     this.width = 700;
     this.scroll = ScrollHandle.new();
+    this.window = new Window(this.scroll);
     this.input = TextareaState.new({ placeholder: `Message ${this.agent.short}…  ( / for commands )` });
     this.input.set_auto_grow(1, 10);
     localStorage.setItem("key", this.key);
     if (drafts.has(this.key)) { this.input.set_value(drafts.get(this.key)); drafts.delete(this.key); }
     this.recall = new Recall();
+    this.other = askInput(this); // an answer in the person's own words (ask.js)
     this.picked = 0; // in the list of commands
     this.input.on("change", (_e, cx) => { const typed = this.input.value().trimEnd(); // Enter puts a line break in before it submits
       if (typed !== this.typed) this.picked = 0;
       this.typed = typed;
       this.menu = null;
+      lookUp(this, cx);
       cx.notify();
     });
-    this.input.on("submit", (e, cx) => { if (!e?.shift) this.entered(cx, e?.secondary === true); });
+    this.input.on("submit", (e, cx) => { if (!e?.shift) this.entered(cx, e?.secondary === true); else this.files = null; });
+    this.input.on("paste_other", (_e, cx) => pastePicture(this, cx));
     this.input.on("focus", (_e, cx) => {
       this.typing = true;
       this.menu = null;
@@ -76,6 +84,7 @@ export class ChatView {
     cx.timer.after(60, settle);
     cx.spawn((cx) => this.follow(cx));
     cx.timer.every(3000, (cx) => { if (win()?.visible) bindKeys(cx); });
+    cx.timer.every(120, (cx) => { if (win()?.visible && this.window.due()) cx.notify(); });
     cx.timer.every(1000, (cx) => { if ((this.head?.state === "working" || this.head?.agentsRunning || this.asides.some((a) => a.state === "working") || activityMoves(this, this.tick = (this.tick ?? 0) + 1)) && win()?.visible) cx.notify(); });
   }
 
@@ -121,13 +130,23 @@ export class ChatView {
 
   atEnd() { return this.stick || this.scroll.offset().y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48; }
 
-  // The formulas in what came, drawn aside: the text shows meanwhile.
+  // The formulas in what came, drawn aside: the text shows meanwhile. One goes at a time, always on the newest text.
   draw(cx, entries) {
-    const texts = entries.map((e) => (e.kind === "tool" ? null : this.entries.get(e.id)?.text)).filter(Boolean);
-    if (!texts.length) return;
+    this.unread ??= new Set();
+    for (const e of entries) if (e.kind !== "tool") this.unread.add(e.id);
+    if (!this.unread.size || this.reading) return;
+    this.reading = true;
     cx.spawn(async (cx) => {
-      try { if (await prepare(texts)) { if (this.atEnd()) this.stick = true; cx.notify(); } this.need = null; }
-      catch (e) { if (e.need && this.need !== e.need) { this.need = e.need; cx.notify(); } }
+      try {
+        while (this.unread.size && !this.gone) {
+          const texts = [...this.unread].reverse().map((id) => this.entries.get(id)?.text).filter(Boolean); // the end is what shows
+          this.unread.clear();
+          if (!texts.length) continue;
+          if (await prepare(texts, () => cx.sleep(1))) { if (this.atEnd()) this.stick = true; cx.notify(); }
+          this.need = null;
+        }
+      } catch (e) { if (e.need && this.need !== e.need) { this.need = e.need; cx.notify(); } }
+      finally { this.reading = false; }
     });
   }
 
@@ -144,6 +163,7 @@ export class ChatView {
     if (r.asides) this.asides = r.asides;
     if (r.activity) this.activity = r.activity;
     this.head = { ...this.head, ...r.head };
+    syncAsk(this);
     if (r.full || before?.sessionId !== this.head.sessionId || (before?.state === "starting" && this.head.state === "ready")) this.stale = true;
     this.rev = r.rev;
     this.epoch = r.epoch;
@@ -161,7 +181,7 @@ export class ChatView {
     if (!before || (win()?.active && focused()?.pane === this.pane)) return;
     const action = this.pane ? { name: "pane.focus", args: { pane: this.pane } } : undefined;
     const say = (title, level) => notify({ title, body: now.title ?? baseName(now.cwd), level, icon: this.agent.icon ?? undefined, action });
-    if (now.permissions.length > before.permissions.length) say(`${this.agent.name}: needs your approval`, "warning");
+    if (now.permissions.length > before.permissions.length) say(`${this.agent.name}: ${now.permissions.at(-1).form ? "has a question" : "needs your approval"}`, "warning");
     else if (before.state === "working" && now.state === "ready" && !now.queue.length) say(`${this.agent.name}: done`, "success");
     else if (before.state !== "failed" && now.state === "failed") say(`${this.agent.name}: stopped`, "error");
   }
@@ -215,7 +235,7 @@ export class ChatView {
   }
 
   /** Marked text goes to the clipboard when the mouse lets go, as in Herdr's terminals (`copy_on_select`). */
-  picked(s, cx) {
+  selected(s, cx) {
     if (!s?.text) { this.marked = null; return; }
     if (s.text === this.marked || settings()?.copy_on_select === false) return;
     this.marked = s.text;
@@ -231,6 +251,8 @@ export class ChatView {
 
   // Enter sends. The field has already put its line break in: take that one out.
   entered(cx, now = false) {
+    const files = now ? [] : mentions(this);
+    if (files.length && !files.includes(this.files.words)) return mention(this, cx, files[this.picked] ?? files[0]);
     const at = this.input.selected_range().start, text = this.input.value();
     this.submit(cx, text[at - 1] === "\n" ? text.slice(0, at - 1) + text.slice(at) : text, now);
   }
@@ -249,7 +271,7 @@ export class ChatView {
 
   /** What the arrow keys, Escape and Tab do now; what isn't here is the text field's own. */
   keysNow() {
-    const value = this.input.value(), list = this.commands(value).length > 0, browsing = this.recall.on(value), sel = this.input.selected_range();
+    const value = this.input.value(), list = this.commands(value).length > 0 || mentions(this).length > 0, browsing = this.recall.on(value), sel = this.input.selected_range();
     const escape = browsing; // the panel itself takes the other ones
     if (list && !browsing) return { list, up: true, down: true, tab: true, escape };
     if (sel.start !== sel.end) return { escape };
@@ -258,12 +280,12 @@ export class ChatView {
   }
 
   // The cursor moved without a change of the text: the keys may mean something else now.
-  moved(cx) { if (context(this.keysNow()) !== this.keysDrawn) cx.notify(); }
+  moved(cx) { lookUp(this, cx); if (context(this.keysNow()) !== this.keysDrawn) cx.notify(); }
 
   /** Up (-1) or Down (1). */
   arrow(by, cx) {
     const value = this.input.value(), on = this.keysNow();
-    if (on.list) { const n = this.commands(value).length; this.picked = (this.picked + by + n) % n; return cx.notify(); }
+    if (on.list) { const n = mentions(this).length || this.commands(value).length; this.picked = (this.picked + by + n) % n; return cx.notify(); }
     const waiting = by < 0 && !value ? this.head?.queue.findLast((q) => !q.sending) : null;
     if (waiting) return this.takeBack(waiting.id, cx);
     const text = this.recall.step(by, value);
@@ -273,6 +295,8 @@ export class ChatView {
   escape(cx) { if (this.recall.on(this.input.value())) this.write(this.recall.leave(), cx); }
 
   tab(cx) {
+    const files = mentions(this);
+    if (files.length) return mention(this, cx, files[this.picked] ?? files[0]);
     const c = this.commands(this.input.value())[this.picked];
     if (c) this.write(`/${c.name} `, cx);
   }
@@ -335,12 +359,42 @@ export class ChatView {
     else exec(win()?.platform === "macos" ? "open" : "xdg-open", win()?.platform === "macos" ? ["-R", full] : [full.replace(/\/[^/]*$/, "")]).catch(() => {});
   }
 
+  /** Shows what was found (find.js), also where it is folded away or not drawn yet. */
+  jump(cx, { id, at }) {
+    const all = [...this.entries.values()], i = all.findIndex((e) => e.id === id);
+    if (i < 0) return;
+    const first = Math.max(0, all.findLastIndex((e, n) => n <= i && e.kind === "user"));
+    for (const e of all.slice(i + 1)) { if (e.kind === "user") break; if (e.kind === "tool" || e.kind === "thought") { this.open.set(`work-${all[first].id}`, true); break; } }
+    this.shown = Math.max(this.shown, (all.length - i) * 4 + SHOWN);
+    this.stick = false;
+    const go = (cx) => { this.target = { id, share: at / Math.max(1, all[i].text.length) }; cx.notify(); };
+    go(cx);
+    cx.timer.after(220, go); // again when the rows around it have their real heights
+  }
+
+  /** Back to before a message; it returns to the composer. Asked twice. */
+  goBack(cx, e) {
+    if (this.sure !== e.id) { this.sure = e.id; cx.notify(); cx.timer.after(3000, (cx) => { if (this.sure === e.id) { this.sure = null; cx.notify(); } }); return; }
+    this.sure = null;
+    cx.spawn(async (cx) => {
+      try { const { text } = await api("rewind", { key: this.key, id: e.id }); this.problem = null; this.write([text, this.input.value()].filter((s) => s.trim()).join("\n"), cx); this.input.focus(); }
+      catch (err) { this.problem = err.message; }
+      cx.notify();
+    });
+  }
+
   // ---- drawing
 
   render(cx) {
     const t = theme(), h = this.head;
-    const rows = this.rows(t);
-    if (this.stick) { this.stick = false; this.scroll.scroll_to_item(rows.length); }
+    begin();
+    const zoom = settings()?.zoom ?? 1, end = this.stick;
+    const all = this.rows(t), goal = this.target;
+    this.target = null;
+    const parts = goal ? all.filter((r) => r.key === `user-${goal.id}` || r.key === `assistant-${goal.id}` || r.key.startsWith(`md-${goal.id}-`)) : [];
+    const rows = this.window.draw(all, { end, width: this.width, zoom, to: parts[Math.floor(goal?.share * parts.length)]?.key });
+    if (this.window.at != null) this.scroll.scroll_to_item(this.window.at);
+    if (end) { this.stick = false; this.scroll.scroll_to_item(rows.length); }
     return v_flex().id("tern-chat").size_full().bg(t.background).text_color(t.foreground).text_size(13.5)
       .on_size_change((s, cx) => {
         const zoom = settings()?.zoom ?? 1;
@@ -351,14 +405,16 @@ export class ChatView {
         cx.notify();
       })
       .on_key_down((e, cx) => {
+        if (/^(ctrl|cmd)-f$/.test(e.keystroke)) { openFind(this, cx); return cx.stop_propagation(); }
         // Escape closes what is open, then stops the turn, as in Tern.
         if (e.keystroke !== "escape") return;
         if (this.menu) { this.menu = null; cx.notify(); } else if (!closeActivity(this, cx) && !dismissAside(this, cx)) { if (h?.state !== "working") return; this.stop(cx); }
         cx.stop_propagation();
       })
-      .on_drop((e, cx) => { this.input.replace(e.paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(" ") + " "); this.input.focus(); cx.notify(); })
+      .on_drop((e, cx) => addFiles(this, cx, e.paths))
       .child(this.top(t, h))
-      .child(v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).py(16).gap(12)
+      .child(v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).py(PAD).gap(GAP)
+        .on_scroll_wheel((_e, cx) => { if (this.window.due()) cx.notify(); })
         .children(rows).child(div().h(1).flex_none()))
       .child(this.dock(t, h, cx));
   }
@@ -367,7 +423,7 @@ export class ChatView {
   textWidth(share = 1) { return Math.max(120, (Math.min(760, this.width - 2 * this.edge())) * share); }
   edge() { return this.width < 420 ? 12 : 18; }
 
-  text(t, id, text, more = {}) { return body(t, { key: id, text, size: 13.5, width: this.textWidth(), link: (u, cx) => this.link(u, cx), pick: (s, cx) => this.picked(s, cx), ...more }); }
+  text(t, id, text, more = {}) { return body(t, { key: id, text, size: 13.5, width: this.textWidth(), link: (u, cx) => this.link(u, cx), pick: (s, cx) => this.selected(s, cx), ...more }); }
 
   column(...children) { return h_flex().w_full().flex_none().justify_center().px(this.edge()).child(v_flex().w_full().max_w(760).min_w(0).gap(6).children(children.filter(Boolean))); }
 
@@ -377,7 +433,10 @@ export class ChatView {
       .child(mark(t, this.agent, 15))
       .when(this.width >= 240, (e) => e.child(div().id("mode").flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "22")).text_color(t.accent).text_size(9.5).font_bold().tooltip("Chat mode · Ctrl+Shift+M switches to the terminal").child("CHAT")))
       .when(Boolean(this.machine), (e) => e.child(div().flex_none().max_w(110).truncate().px(5).py(1).rounded(4).bg(tint(t.working, "22")).text_color(t.working).text_size(10.5).child(this.machine)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(h?.title ?? baseName(this.cwd)))
+      .child(this.naming ? div().flex_1().min_w(0).child(Input.new(this.name).w_full().text_size(12.5).text_color(t.foreground))
+        : div().id("title").flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(h?.title ?? baseName(this.cwd))
+          .when(Boolean(h?.canName && !h.bot && h.title), (e) => e.cursor_pointer().tooltip("Rename").hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => startNaming(this, cx))))
+      .when(this.width >= 340 && this.entries.size > 0, (e) => e.child(iconButton(t, "find", "search", "Find in this chat, or copy all of it (Ctrl+F)", (cx) => openFind(this, cx), { on: this.menu === "find" })))
       .when(Boolean(h?.canList), (e) => e.child(iconButton(t, "history", "history", "Past chats", (cx) => this.history(cx), { on: this.menu === "history" })))
       .child(iconButton(t, "new", "plus", "New chat", (cx) => startNew(this, cx), { disabled: h?.state === "starting" }))
       .child(iconButton(t, "beside", "columns", "Open a chat, terminal or PDF beside this", (cx) => { this.menu = this.menu === "beside" ? null : "beside"; cx.notify(); }, { on: this.menu === "beside" }))
@@ -385,9 +444,10 @@ export class ChatView {
       .child(iconButton(t, "end", "close", "End chat (it stays in Past chats)", (cx) => this.end(cx)));
   }
 
+  /** The transcript as {key, make}: only the rows near what shows are made (window.js). */
   rows(t) {
     const all = [...this.entries.values()], h = this.head;
-    if (!all.length) return [this.welcome(t, h)];
+    if (!all.length) return [{ key: "welcome", make: () => this.welcome(t, h) }];
     // Turns: a prompt, its work, its answer. Work of a finished turn folds under one head.
     const turns = [];
     for (const e of all) { if (e.kind === "user" || !turns.length) turns.push([]); turns.at(-1).push(e); }
@@ -395,34 +455,40 @@ export class ChatView {
     let shown = [], i = turns.length;
     while (i > 0 && shown.length < this.shown) {
       const turn = turns[--i], out = [];
+      const row = (e, live) => ({ key: `${e.kind}-${e.id}`, size: e.kind === "tool" ? 28 : (e.text?.length ?? 0) / 3 + 40, make: () => this.entry(t, e, live) });
       const live = i === turns.length - 1 && h?.state === "working";
       const end = turn.find((e) => e.kind === "end");
       let last = turn.findLastIndex((e) => e.kind === "tool" || e.kind === "thought");
       const user = turn[0].kind === "user" ? 1 : 0;
-      if (user) out.push(this.user(t, turn[0]));
-      if (live || last < user) { for (const e of grouped(turn.slice(user))) if (e.kind !== "end") out.push(this.entry(t, e, live)); }
+      const add = (e, live) => {
+        const n = e.kind === "assistant" ? pieces(e.text) : 1;
+        if (n === 1) return out.push(row(e, live));
+        for (let part = 0; part < n; part++) out.push({ key: `md-${e.id}-${part}`, size: e.text.length / 3 / n, tight: part > 0, make: () => this.column(this.text(t, `md-${e.id}`, e.text, { part })) });
+      };
+      if (user) out.push(row(turn[0], false));
+      if (live || last < user) { for (const e of grouped(turn.slice(user))) if (e.kind !== "end") add(e, live); }
       else {
         const work = turn.slice(user, last + 1), id = `work-${turn[0].id}`, open = this.open.get(id) ?? false;
         const tools = work.filter((e) => e.kind === "tool"), failed = tools.filter((e) => e.status === "failed").length;
         const added = tools.reduce((n, e) => n + e.diffs.reduce((m, d) => m + d.added, 0), 0), removed = tools.reduce((n, e) => n + e.diffs.reduce((m, d) => m + d.removed, 0), 0);
-        out.push(this.column(h_flex().id(id).h(26).gap(7).items_center().cursor_pointer().text_size(12.5).text_color(t.muted).hover((s) => s.text_color(t.foreground))
+        out.push({ key: id, make: () => this.column(h_flex().id(id).h(26).gap(7).items_center().cursor_pointer().text_size(12.5).text_color(t.muted).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.open.set(id, !open); cx.notify(); })
           .child(glyph(open ? "down" : "right", 11, t.dim))
           .child(end ? `Worked for ${duration(end.took)}` : "Work")
           .child(div().text_color(t.dim).child(`${tools.length} tool${tools.length === 1 ? "" : "s"}`))
           .when(failed > 0, (e) => e.child(div().text_color(t.blocked).child(`${failed} failed`)))
-          .when(added + removed > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${added}`)).child(div().text_color(t.ansi1).child(`−${removed}`)))));
-        for (const e of grouped(work.filter((x) => open || ["plan", "note", "agent"].includes(x.kind)))) out.push(this.entry(t, e, false));
+          .when(added + removed > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${added}`)).child(div().text_color(t.ansi1).child(`−${removed}`)))) });
+        for (const e of grouped(work.filter((x) => open || ["plan", "note", "agent"].includes(x.kind)))) out.push(row(e, false));
         const pages = open ? [] : [...new Set(tools.flatMap((e) => e.diffs.map((d) => d.path)).filter(isHtml))];
-        if (pages.length) out.push(this.column(h_flex().flex_wrap().gap(6).children(pages.slice(0, 6).map((p, n) => this.preview(t, `${id}-page-${n}`, p)))));
-        for (const e of grouped(turn.slice(last + 1))) if (e.kind !== "end") out.push(this.entry(t, e, false));
+        if (pages.length) out.push({ key: `${id}-pages`, make: () => this.column(h_flex().flex_wrap().gap(6).children(pages.slice(0, 6).map((p, n) => this.preview(t, `${id}-page-${n}`, p)))) });
+        for (const e of grouped(turn.slice(last + 1))) if (e.kind !== "end") add(e, false);
       }
-      if (end) out.push(this.foot(t, turn, end));
+      if (end) out.push({ key: `end-${end.id}`, make: () => this.foot(t, turn, end) });
       shown = [...out, ...shown];
     }
     if (i === 0 && shown.length <= this.shown) return shown;
-    return [this.column(div().id("earlier").self_center().px(12).py(5).rounded(8).cursor_pointer().text_size(12).text_color(t.muted).bg(t.surface).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { this.shown += SHOWN * 2; cx.notify(); }).child("Show earlier messages")), ...shown.slice(-this.shown)];
+    return [{ key: "earlier", make: () => this.column(div().id("earlier").self_center().px(12).py(5).rounded(8).cursor_pointer().text_size(12).text_color(t.muted).bg(t.surface).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.shown += SHOWN * 2; cx.notify(); }).child("Show earlier messages")) }, ...shown.slice(-this.shown)];
   }
 
   welcome(t, h) {
@@ -433,7 +499,7 @@ export class ChatView {
         .child(v_flex().min_w(0).child(div().text_size(small ? 15 : 20).font_semibold().child(this.agent.name)).child(div().truncate().text_size(12).text_color(t.dim).child(this.machine ? `${this.machine} · ${this.cwd}` : this.cwd))))
       .child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.muted)
         .when(!failed && h?.state !== "ready", (e) => e.child(spinner(t.accent)))
-        .child(div().flex_1().min_w(0).whitespace_normal().child(failed ? "Couldn't connect" : h?.state === "ready" ? "Enter to send · Shift+Enter for a new line · ↑↓ earlier messages · / commands · drop a file to insert its path" : h?.loading ? "Loading the past chat…" : "Connecting over ACP…")))
+        .child(div().flex_1().min_w(0).whitespace_normal().child(failed ? "Couldn't connect" : h?.state === "ready" ? "Enter to send · Shift+Enter for a new line · ↑↓ earlier messages · / commands · @ files · drop or paste a picture" : h?.loading ? "Loading the past chat…" : "Connecting over ACP…")))
       .when(Boolean(h?.state === "ready" && this.recent?.length), (e) => e.child(recentList(this, t))));
   }
 
@@ -444,10 +510,24 @@ export class ChatView {
     // What the person wrote: to copy, or to write again.
     e.text && h_flex().w_full().h(20).gap(2).justify_end().items_center().child(this.copyButton(t, `copy-user-${e.id}`, e.text, "Copy my message"))
       .child(div().id(`again-${e.id}`).p(3).rounded(5).cursor_pointer().tooltip("Put back in the composer").hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.input.set_value([this.input.value(), e.text].filter((s) => s.trim()).join("\n")); this.input.focus(); cx.notify(); }).child(glyph("edit", 12, t.dim))));
+        .on_click((_e, cx) => { this.input.set_value([this.input.value(), e.text].filter((s) => s.trim()).join("\n")); this.input.focus(); cx.notify(); }).child(glyph("edit", 12, t.dim)))
+      .when(Boolean(e.cursor && this.head?.state === "ready"), (el) => el.child(h_flex().id(`back-${e.id}`).p(3).gap(4).items_center().rounded(5).cursor_pointer().text_size(11).text_color(t.blocked).hover((s) => s.bg(t.hover))
+        .tooltip("Go back to before this message. It and all that followed leave the chat; files stay as they are now").on_click((_e, cx) => this.goBack(cx, e))
+        .child(glyph("history", 12, this.sure === e.id ? t.blocked : t.dim)).when(this.sure === e.id, (b) => b.child("Go back here?")))));
+  }
+
+  /** Pictures at most `w` by `h`; a click shows the file. */
+  pictures(id, list, w = 340, h = 220) {
+    return h_flex().flex_wrap().gap(8).children(list.map((p, i) => {
+      const k = Math.min(1, w / p.w, h / p.h);
+      return div().id(`${id}-pic-${i}`).flex_none().rounded(8).overflow_hidden().cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); this.file(`${appHome()}/${p.path}`); })
+        .child(image(p.path).w(Math.max(1, p.w * k)).h(Math.max(1, p.h * k)));
+    }));
   }
 
   attachment(t, id, a, remove = null) {
+    if (a.shot) return div().id(id).relative().tooltip(a.name).child(this.pictures(id, [a.shot], remove ? 90 : 260, remove ? 60 : 180))
+      .when(Boolean(remove), (e) => e.child(div().absolute().top(2).right(2).id(`${id}-x`).p(3).rounded(8).bg(t.popover).cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); remove(cx); }).child(glyph("close", 9, t.foreground))));
     return h_flex().id(id).h(24).px(8).gap(6).items_center().max_w(260).rounded(7).bg(t.surface).border_1().border_color(t.border).text_size(11.5).tooltip(a.uri)
       .cursor_pointer().on_click((_e, cx) => this.link(a.uri, cx))
       .child(glyph("globe", 11, t.accent)).child(div().min_w(0).truncate().child(a.name))
@@ -461,6 +541,7 @@ export class ChatView {
     if (e.kind === "tool") return this.tool(t, e);
     if (e.kind === "agents") return this.column(agentsCard(this, t, e.list, e.id));
     if (e.kind === "plan") return this.plan(t, e);
+    if (e.kind === "picture") return this.column(this.pictures(`entry-${e.id}`, e.images, 520, 400));
     return this.column(div().px(12).py(8).rounded(10).bg(t.surface).text_size(12.5).whitespace_normal().text_color(e.tone === "error" ? t.blocked : t.muted).child(e.text ?? ""));
   }
 
@@ -499,6 +580,7 @@ export class ChatView {
         .child(div().flex_1())
         .when(Boolean(page && !running), (el) => el.child(div().flex_none().id(`${id}-page`).px(8).py(2).rounded(6).cursor_pointer().text_size(11.5).text_color(t.accent).bg(tint(t.accent, "1c"))
           .on_click((_e, cx) => { cx.stop_propagation(); this.file(page); }).child("Open"))))
+      .when(Boolean(e.images?.length), (el) => el.child(div().px(open ? 10 : 21).pb(8).child(this.pictures(id, e.images))))
       .when(open, (el) => el.child(v_flex().id(`${id}-body`).w_full().max_h(340).overflow_y_scrollbar().px(10).pb(10).gap(8).font_family(mono()).text_size(11.5).line_height(1.5)
         .children(e.diffs.map((d) => this.diff(t, d)))
         .when(e.title.includes("\n"), (b) => b.child(this.lines(t, e.title, t.muted)))
@@ -545,7 +627,7 @@ export class ChatView {
     if (this.offline || this.problem) parts.push(this.card(t, t.blocked, div().whitespace_normal().child(this.offline ? `Lost the bridge, reconnecting: ${this.offline}` : this.problem)));
     if (this.need) parts.push(needs(t, this, this.need, "LaTeX math", (cx) => { this.need = null; this.draw(cx, [...this.entries.values()]); }));
     if (h?.state === "failed") parts.push(this.failed(t, h));
-    for (const p of (h?.permissions ?? []).slice(0, 1)) parts.push(this.permission(t, p, h.permissions.length));
+    for (const p of (h?.permissions ?? []).slice(0, 1)) parts.push(p.form ? askCard(this, t, p, h.permissions.length) : this.permission(t, p, h.permissions.length));
     (h?.queue ?? []).forEach((q) => parts.push(h_flex().px(14).h(28).gap(8).items_center().rounded(9).bg(t.surface).text_size(12).text_color(t.muted)
       .child(div().flex_none().text_color(t.dim).child(q.sending ? "Sending" : q.held ? "Held" : "Queued")).child(div().flex_1().min_w(0).truncate().child(q.text || "Attachment"))
       .when(!q.sending, (e) => e
@@ -560,19 +642,20 @@ export class ChatView {
     parts.push(...activityRows(this, t));
     const running = runningAgents(this), agents = agentsOf(this).length;
     if (working || running) parts.push(h_flex().px(14).h(22).gap(8).items_center().text_size(12).text_color(t.muted).child(spinner(t.working))
-      .child(h.stopping ? "Stopping… press again to force it" : h.permissions.length ? "Waiting for approval" : working ? "Working" : "Agents working in the background")
+      .child(h.stopping ? "Stopping… press again to force it" : h.permissions.length ? (h.permissions[0].form ? "Waiting for your answer" : "Waiting for approval") : working ? "Working" : "Agents working in the background")
       .when(working && Boolean(h.turnStarted), (e) => e.child(div().text_color(t.dim).child(duration(Date.now() - (this.skew ?? 0) - h.turnStarted))))
       .when(running > 0, (e) => e.child(h_flex().id("agents-chip").h(22).px(8).gap(6).items_center().rounded(7).cursor_pointer().bg(tint(t.working, "1c")).text_color(t.working).text_size(11.5).hover((s) => s.opacity(0.8))
         .tooltip("Show agents").on_click((_e, cx) => { this.menu = this.menu === "agents" ? null : "agents"; cx.notify(); })
         .child(glyph("agents", 12, t.working)).child(`Agents ${running} / ${agents} running`))));
     if (this.menu) parts.push(this.options(t, h));
+    else if (mentions(this).length) parts.push(this.list(t, mentions(this).map((path, i) => ({ id: `file-${i}`, name: baseName(path), note: path, on: i === this.picked, pick: (cx) => { mention(this, cx, path); this.input.focus(); } }))));
     else if (found.length) parts.push(this.list(t, found.map((c, i) => ({ id: c.name, name: `/${c.name}`, note: c.description, on: i === this.picked, pick: (cx) => { this.write(`/${c.name} `, cx); this.input.focus(); } }))));
     parts.push(this.composer(t, h, working, ready));
-    return h_flex().w_full().flex_none().justify_center().px(12).pb(10).pt(4).child(v_flex().w_full().max_w(784).min_w(0).gap(6).children(parts));
+    return h_flex().w_full().flex_none().justify_center().px(12).pb(10).pt(4).child(v_flex().w_full().max_w(784).min_w(0).gap(6).children(parts.filter(Boolean)));
   }
 
   card(t, color, ...children) {
-    return v_flex().w_full().p(12).gap(10).rounded(14).bg(t.popover).border_1().border_color(tint(color, "80")).text_size(12.5).children(children);
+    return v_flex().w_full().p(12).gap(10).rounded(14).bg(t.popover).border_1().border_color(tint(color, "80")).text_size(12.5).children(children.filter(Boolean));
   }
 
   failed(t, h) {
@@ -620,6 +703,7 @@ export class ChatView {
         { id: "page", name: "PDF · HTML", note: "Choose a file to open beside this", pick: (cx) => { this.menu = null; cx.notify(); cx.spawn(async (cx) => { try { await pickPages("grid", this.key); } catch (e) { this.problem = e.message; cx.notify(); } }); } },
         ...(others ? [{ id: "gather", name: "Gather chats from other tabs", note: `${others}`, pick: (cx) => { this.menu = null; cx.notify(); gather(); } }] : [])]);
     }
+    if (this.menu === "find") return findPanel(this, t);
     if (this.menu === "history") {
       return picker(this, t);
     }
@@ -649,6 +733,7 @@ export class ChatView {
         .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
       .child(h_flex().w_full().h(38).px(8).gap(2).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden()
+          .child(iconButton(t, "attach", "clip", "Attach pictures or files", (cx) => chooseFiles(this, cx)))
           .children(["model", "thought_level", "mode"].map(now).filter(Boolean).map((o) => chip(t, `chip-${o.id}`, name(o), flip(o.id), { on: this.menu === o.id, tip: o.name }).min_w(0)))
           .when(more && wide, (e) => e.child(chip(t, "chip-more", "Settings", flip("more"), { on: this.menu === "more", tip: "Agent settings" })))
           .when(Boolean(h?.canBtw && this.width > 380), (e) => e.child(chip(t, "chip-btw", "BTW", (cx) => {

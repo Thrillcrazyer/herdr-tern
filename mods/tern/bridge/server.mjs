@@ -19,6 +19,7 @@ import { stats, processes } from "./stats.mjs";
 import { install, needed } from "./setup.mjs";
 import { recall, record } from "./history.mjs";
 import { math } from "./math.mjs";
+import { find, pasted, picture, showIn } from "./files.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // A bridge from other source than this one is replaced: an updated mod gets its own.
@@ -72,6 +73,7 @@ async function ensure() {
 const print = ({ port, token, old }) => console.log(JSON.stringify({ port, token, old }));
 
 function serve() {
+  showIn(join(HERE, "..", "..", "..")); // Herdr's folder, where this mod is
   const token = randomBytes(32).toString("hex"), expected = Buffer.from(token);
   const chats = new Map(), saved = json(CHATS) ?? {};
   const watching = new Set(), bots = new Bots(chats);
@@ -157,11 +159,26 @@ function serve() {
       if (typeof uri !== "string" || typeof text !== "string") throw new Error("Nothing to attach");
       get(key).attach({ name: String(name || uri).slice(0, 200), uri, text: text.slice(0, 80_000) });
     },
+    files: async ({ key, words }) => ({ files: await find(get(key), words, which("hc")) }),
+    picture: ({ key, path }) => { get(key).attachPicture(picture(String(path))); },
+    async paste({ key }) {
+      const c = get(key), file = await pasted(join(DATA, "pasted"));
+      if (!file) throw new Error("There is no text or picture on the clipboard");
+      c.attachPicture(picture(file));
+    },
+    rename: ({ key, title }) => get(key).rename(title),
+    rewind: ({ key, id }) => get(key).rewind(id),
+    forget({ key, session }) {
+      const c = get(key);
+      if ([...chats.values()].some((o) => o.agent === c.agent && o.machine === c.machine && o.state !== "closed" && (o.sessionId === session || o.copy === session))) throw new Error("This chat is open in a panel: end it first");
+      return c.forget(String(session));
+    },
     detach: ({ key, index }) => { get(key).detach(Number(index) || 0); },
     cancel: ({ key }) => { get(key).cancel(); },
     unqueue: ({ key, id, drop }) => ({ text: get(key).unqueue(id, drop === true) }),
     sendNow: ({ key, id }) => { get(key).sendNow(id); },
     answer: ({ key, id, option }) => { get(key).answer(id, option ?? null); },
+    reply: ({ key, id, given, skip }) => { get(key).reply(id, given, skip === true); },
     config: ({ key, id, value }) => get(key).configure(id, value).then(() => {}),
     async sessions({ key, cursor, all }) {
       const c = get(key), r = await c.sessions(cursor, all === true);

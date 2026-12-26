@@ -9,6 +9,8 @@ import { homedir } from "node:os";
 import { join, delimiter, resolve } from "node:path";
 import { Subagents } from "./subagents.mjs";
 import { Activity } from "./activity.mjs";
+import { keep } from "./files.mjs";
+import { fillForm, readForm, shownForm } from "./form.mjs";
 import { loginThere, machineOf, reach, startScript, why } from "./remote.mjs";
 
 export const DATA = process.env.HERDR_TERN_HOME || join(homedir(), ".local", "share", "herdr-tern");
@@ -76,6 +78,8 @@ const plainText = (s) => String(s).replace(ANSI, "");
 const clip = (s) => (s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT) + "\n…" : s);
 /** Antigravity writes a Windows path as `/C:/…`. */
 const nativePath = (p) => String(p ?? "").replace(/^\/(?=[A-Za-z]:[\\/])/, "");
+
+const shownAttachment = ({ name, uri, shot }) => ({ name, uri, ...(shot ? { shot } : {}) });
 
 const textOf = (content) => {
   if (!content) return "";
@@ -189,7 +193,7 @@ export class Agent {
     });
     const init = await this.request("initialize", {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, subagents: {} },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, subagents: {}, elicitation: { form: {} }, session: { notices: {}, cursors: {}, rewind: {} } },
       clientInfo: { name: "herdr-tern", title: "Herdr", version: "0.2.0" },
     }, 60_000).catch((e) => { this.stop(); throw e; });
     const caps = init.agentCapabilities ?? {};
@@ -198,6 +202,7 @@ export class Agent {
     this.canClose = caps.sessionCapabilities?.close != null;
     this.canFork = caps.sessionCapabilities?.fork != null;
     this.canDelete = caps.sessionCapabilities?.delete != null;
+    this.canName = caps.sessionCapabilities?.title != null;
     this.canEmbed = caps.promptCapabilities?.embeddedContext === true;
     this.canImage = caps.promptCapabilities?.image === true;
   }
@@ -283,6 +288,9 @@ export class Agent {
       return;
     }
     if (method === "session/request_permission") return chat ? chat.ask(msg) : this.write({ id: msg.id, result: { outcome: { outcome: "cancelled" } } });
+    // Without a session, or in one nobody looks at (a side question), there's no one to ask.
+    if (method === "elicitation/create") return chat?.question ? chat.question(msg) : this.write({ id: msg.id, result: { action: chat ? "decline" : "cancel" } });
+    if (method === "$/cancel_request") { for (const c of this.chats) c.withdrawn(msg.params?.requestId); return; }
     if (method === "quota/status_update") {
       const meters = (msg.params?.pools ?? []).flatMap((p) => p.meters ?? []).filter((m) => typeof m.usedPercent === "number")
         .map((m) => ({ label: m.label, used: m.usedPercent, resetsAt: m.resetsAt ?? null }));
@@ -339,10 +347,10 @@ export class Chat {
       key: this.key, agent: this.agent, name: AGENTS[this.agent]?.name ?? this.agent, cwd: this.cwd, machine: this.machine, need: this.need ?? null,
       sessionId: this.copy ?? this.sessionId, title: this.title, state: this.state, error: this.error, login: this.login,
       usage: this.usage, quota: this.quota, account: this.account,
-      permissions: this.permissions.map(({ id, title, detail, options, by }) => ({ id, title, detail, options, by })),
+      permissions: this.permissions.map(({ id, title, detail, options, by, form }) => ({ id, title, detail, options, by, form: shownForm(form) ?? null })),
       agentsRunning: this.agents.running, unopened: this.state === "failed" && this.unopened === true,
-      queue: this.queue.map(({ id, text, sending, held }) => ({ id, text, sending: sending === true, held: held === true })), canSteer: this.canSteer(), attachments: this.attachments.map((a) => ({ name: a.name, uri: a.uri })), turnStarted: this.turnStarted, loading: this.loading,
-      canList: this.link?.canList === true, canBtw: this.link?.canFork === true, stopping: this.stopping ?? null, held: this.queue.filter((q) => q.held).length,
+      queue: this.queue.map(({ id, text, sending, held }) => ({ id, text, sending: sending === true, held: held === true })), canSteer: this.canSteer(), attachments: this.attachments.map(shownAttachment), turnStarted: this.turnStarted, loading: this.loading,
+      canList: this.link?.canList === true, canBtw: this.link?.canFork === true, canName: this.link?.canName === true, canDelete: this.link?.canDelete === true, stopping: this.stopping ?? null, held: this.queue.filter((q) => q.held).length,
       ...(all ? { config: this.config, commands: this.commands } : {}),
     };
   }
@@ -359,11 +367,12 @@ export class Chat {
   }
 
   // Many small chunks arrive at once: wake the panel at most every 70 ms (each redraw is a window's).
+  // The first after a pause goes at once.
   touch(entry) {
     this.rev++;
     if (entry) entry.rev = this.rev;
     if (!this.waiters.size || this.waking) return;
-    this.waking = setTimeout(() => { this.waking = null; for (const done of [...this.waiters]) done(); }, 70);
+    this.waking = setTimeout(() => { this.waking = null; this.woke = Date.now(); for (const done of [...this.waiters]) done(); }, Math.max(0, 70 - (Date.now() - (this.woke ?? 0))));
   }
 
   touchFixed() { this.touch(); this.fixedRev = this.rev; }
@@ -584,7 +593,13 @@ export class Chat {
     switch (u.sessionUpdate) {
       case "claude_message": return this.activityFor.heard(u.message);
       case "user_message_chunk": return this.loading ? this.stream("user", textOf(u.content), u.messageId) : undefined;
-      case "agent_message_chunk": return this.stream("assistant", textOf(u.content), u.messageId);
+      case "agent_message_chunk": {
+        const picture = u.content?.type === "image" ? keep(u.content) : null;
+        if (picture) { this.add({ kind: "picture", images: [picture] }); return; }
+        return this.stream("assistant", textOf(u.content), u.messageId);
+      }
+      case "cursor_update": return this.cursor(u);
+      case "notice": this.add({ kind: "note", ...(u.severity === "error" ? { tone: "error" } : {}), text: [u.title, u.description].filter(Boolean).join("\n").slice(0, 4000) }); return;
       case "agent_thought_chunk": return this.stream("thought", textOf(u.content), u.messageId);
       case "tool_call": case "tool_call_update": return this.agent === "agy" && this.agents.invoked(u) ? undefined : this.tool(u);
       case "subagent_update": return this.agents.update(u, this.sessionId);
@@ -635,7 +650,12 @@ export class Chat {
     if (u.rawInput?.command && !e.command) e.command = [].concat(u.rawInput.command).join(" ").slice(0, 4000);
     if (u.content) {
       e.diffs = u.content.filter((c) => c.type === "diff").map((c) => ({ path: nativePath(c.path), ...lineDiff(c.oldText, c.newText) }));
-      const text = u.content.filter((c) => c.type === "content").map((c) => textOf(c.content)).join("\n").trim();
+      const images = [], text = u.content.filter((c) => c.type === "content").map(({ content: c }) => {
+        const picture = c?.type === "image" ? keep(c) : null;
+        if (picture) images.push(picture);
+        return picture ? "" : textOf(c);
+      }).join("\n").trim();
+      if (images.length) e.images = images.slice(0, 8);
       if (text) e.output = clip(plainText(text));
     }
     if (!e.output && u.rawOutput != null && !e.diffs.length) {
@@ -654,6 +674,54 @@ export class Chat {
     this.touch(e);
     if (u.status === "completed" || u.status === "failed") this.steer();
     if (e.output !== before) this.sized(e, "output", e.output.startsWith(before));
+  }
+
+  // ---- going back: Claude Code says where a conversation can be cut, which is before a message
+
+  cursor(u) {
+    const own = this.entries.find((e) => e.cursor === u.cursorId);
+    if (own) { if (!u.capabilities?.rewind) { delete own.cursor; this.touch(own); } return; }
+    if (!u.capabilities?.rewind) return;
+    // Of a message sent here the agent only knows what came before it: it is the last one.
+    const id = u.anchor?.type === "user_message" ? u.anchor.messageId : null;
+    const e = this.entries.findLast((x) => x.kind === "user" && !x.steered && (id == null || x.messageId === id));
+    if (e && !e.cursor) { e.cursor = u.cursorId; this.touch(e); }
+  }
+
+  /** Takes a message and all that followed out of the conversation. Files stay as they are now. */
+  async rewind(id) {
+    const e = this.entries.find((x) => x.id === id), link = this.link;
+    if (!e?.cursor) throw new Error("The chat can't go back to this message");
+    if (this.state !== "ready" || !link) throw new Error("Stop the work in progress first");
+    this.state = "working"; // what is sent meanwhile waits
+    this.touch();
+    try {
+      await link.request("session/rewind", { sessionId: this.sessionId, cursorId: e.cursor }, 60_000);
+      if (this.link !== link) return { text: e.text };
+      const gone = this.entries.splice(this.entries.indexOf(e));
+      for (const x of gone) if (x.kind === "agent") this.agents.all.delete(x.agent);
+      this.cleared = ++this.rev;
+    } finally {
+      if (this.link === link) { this.state = "ready"; this.touch(); this.next(); }
+    }
+    return { text: e.text };
+  }
+
+  async rename(title) {
+    title = String(title ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (!title) throw new Error("Give it a name");
+    if (!this.link?.canName) throw new Error("This agent's chats can't be renamed");
+    await this.link.request("session/set_title", { sessionId: this.sessionId, title }, 30_000);
+    this.title = title;
+    this.save();
+    this.touch();
+  }
+
+  /** Deletes a past conversation for good. */
+  async forget(sessionId) {
+    if (!this.link?.canDelete) throw new Error("This agent's chats can't be deleted here");
+    if (sessionId === this.sessionId || sessionId === this.copy) throw new Error("This chat is open");
+    await this.link.request("session/delete", { sessionId }, 30_000);
   }
 
   // ---- permission
@@ -682,7 +750,39 @@ export class Chat {
     const [p] = this.permissions.slice(i, i + 1);
     if (optionId != null && !p.options.some((o) => o.id === optionId)) throw new Error("Unknown option");
     this.permissions.splice(i, 1);
-    this.link?.write({ id: p.rpc, result: { outcome: optionId == null ? { outcome: "cancelled" } : { outcome: "selected", optionId } } });
+    if (p.form) this.link?.write({ id: p.rpc, result: { action: "cancel" } });
+    else this.link?.write({ id: p.rpc, result: { outcome: optionId == null ? { outcome: "cancelled" } : { outcome: "selected", optionId } } });
+    this.touch();
+  }
+
+  // ---- a question with choices; it waits in the row of the permissions
+
+  question(msg) {
+    const p = msg.params ?? {}, form = readForm(p);
+    if (!form) return this.link?.write({ id: msg.id, error: { code: -32602, message: "This form can't be shown" } });
+    this.permissions.push({
+      id: `q${this.nextQuestion = (this.nextQuestion ?? 0) + 1}`, rpc: msg.id, by: this.agents.all.get(p.sessionId)?.entry.name ?? null, tool: null, call: p.toolCallId ?? null,
+      title: String(p.message ?? "").slice(0, 4000), detail: form.fields.map((f) => f.text).filter(Boolean).join("\n"), options: [], form,
+    });
+    this.touch();
+  }
+
+  /** What the person chose, or (`skip`) that they'd rather not say; the turn goes on either way. */
+  reply(id, given, skip = false) {
+    const p = this.permissions.find((x) => x.id === id && x.form);
+    if (!p) throw new Error("That question was already answered");
+    const result = skip ? { action: "decline" } : { action: "accept", content: fillForm(p.form, given) };
+    this.permissions = this.permissions.filter((x) => x !== p);
+    this.link?.write({ id: p.rpc, result });
+    this.touch();
+  }
+
+  /** The agent no longer waits for this answer. */
+  withdrawn(rpc) {
+    const p = this.permissions.find((x) => x.rpc === rpc);
+    if (!p) return;
+    this.permissions = this.permissions.filter((x) => x !== p);
+    this.link?.write({ id: rpc, error: { code: -32800, message: "Request cancelled" } });
     this.touch();
   }
 
@@ -771,6 +871,13 @@ export class Chat {
     this.touch();
   }
 
+  /** A picture for the next message. */
+  attachPicture(p) {
+    if (!p) throw new Error("That isn't a picture");
+    if (this.link && this.state !== "starting" && !this.link.canImage) throw new Error("This agent takes no pictures");
+    this.attach({ ...p, shot: keep({ data: p.image, mimeType: p.mime }) });
+  }
+
   detach(index) { this.attachments.splice(index, 1); this.touch(); }
 
   // A message sent while the agent works waits in the queue, where it can still be changed. As in the
@@ -839,7 +946,7 @@ export class Chat {
     } finally { this.steering = false; this.touch(); this.next(); }
   }
 
-  said({ text, attachments }, steered = false) { this.add({ kind: "user", ...(steered ? { steered } : {}), text, attachments: attachments.map((a) => ({ name: a.name, uri: a.uri })) }); }
+  said({ text, attachments }, steered = false) { this.add({ kind: "user", ...(steered ? { steered } : {}), text, attachments: attachments.map(shownAttachment) }); }
 
   blocks({ text, attachments }, link) {
     const blocks = text ? [{ type: "text", text }] : [];

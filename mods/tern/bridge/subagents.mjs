@@ -66,7 +66,7 @@ export class Subagents {
   update(u, teller) {
     const by = this.all.get(teller);
     const a = this.begin(u.sessionId, { name: u.title, type: u.description, parent: by?.entry.name ?? null });
-    if (!a.link && this.chat.link) (a.link = this.chat.link).bind(u.sessionId, { update: (x) => this.hear(u.sessionId, x), ask: (msg) => this.chat.ask(msg) });
+    if (!a.link && this.chat.link) (a.link = this.chat.link).bind(u.sessionId, { update: (x) => this.hear(u.sessionId, x), ask: (msg) => this.chat.ask(msg), question: (msg) => this.chat.question(msg) });
     if (u.title) a.entry.name = oneLine(u.title);
     if (u.description) a.entry.type = oneLine(u.description);
     if (u.capabilities) a.entry.canStop = u.capabilities.cancel != null && a.entry.state === "running";

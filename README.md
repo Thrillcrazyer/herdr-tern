@@ -26,10 +26,10 @@ You can also ask an agent in Herdr: *"Add the layout github.com/Thrillcrazyer/he
 
 ## What is in it
 
-- Chats with Claude Code, Codex and Antigravity: tools, diffs, permissions, model and mode, past conversations, several chats on one screen.
+- Chats with Claude Code, Codex and Antigravity: tools, diffs, permissions, questions with choices, pictures, `@` files, model and mode, past conversations you can search, rename and go back in, several chats on one screen.
 - What the agents of an agent are doing, `/btw` for a side question, and bots you give a standing task.
 - Web pages, HTML and PDF beside the chat.
-- A TODO board (Todo, Doing, Done) over the panes, Git with a detailed diff view, and a Resource panel for every computer that has a space.
+- A TODO board (Todo, Doing, Done) over the panes, whose cards you can copy or send to an agent with a click, Git with a detailed diff view, and a Resource panel for every computer that has a space.
 
 ## Chats on another computer
 

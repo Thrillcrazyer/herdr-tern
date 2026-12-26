@@ -84,6 +84,27 @@ function pick(view, cx, s, apart = false) {
   view.input.focus();
 }
 
+/** Deletes a conversation from the agent's history, after a second click. */
+function drop(view, cx, s) {
+  if (view.dropping !== s.id) {
+    view.dropping = s.id;
+    cx.notify();
+    cx.timer.after(3000, (cx) => { if (view.dropping === s.id) { view.dropping = null; cx.notify(); } });
+    return;
+  }
+  view.dropping = null;
+  cx.spawn(async (cx) => {
+    try {
+      await api("forget", { key: view.key, session: s.id });
+      const rest = (list) => list?.filter((x) => x.id !== s.id);
+      if (view.past) view.past.list = rest(view.past.list) ?? null;
+      if (view.recent) view.recent = rest(view.recent);
+      view.problem = null;
+    } catch (e) { view.problem = e.message; }
+    cx.notify();
+  });
+}
+
 export function picker(view, t) {
   const past = view.past, list = found(view), shown = list.slice(0, past.shown), here = view.head?.sessionId;
   const scope = (all, label) => div().id(`scope-${all}`).px(9).py(3).rounded(6).cursor_pointer().text_size(11.5).bg(past.all === all ? t.selected : "#00000000").text_color(past.all === all ? t.foreground : t.muted)
@@ -120,6 +141,7 @@ function line(view, t, s, id, { on = false, check = false, folder = false } = {}
     .when(Boolean(s.chat), (e) => e.child(div().flex_none().px(6).rounded(5).bg(tint(t.accent, "1c")).text_size(10.5).text_color(t.accent).child("Open")))
     .when(Boolean(folder && s.cwd), (e) => e.child(div().flex_none().max_w(140).truncate().text_size(11).text_color(t.muted).child(baseName(s.cwd))))
     .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(s.at)))
+    .when(Boolean(view.head?.canDelete && !check && !s.chat), (e) => e.child(iconButton(t, `${id}-drop`, "trash", view.dropping === s.id ? "Delete for good: click again" : "Delete", (cx) => drop(view, cx, s), view.dropping === s.id ? { color: t.blocked, on: true } : {})))
     .child(check ? glyph("check", 12, t.accent) : iconButton(t, `${id}-tab`, "external", "Open in a new tab", (cx) => pick(view, cx, s, true)));
 }
 

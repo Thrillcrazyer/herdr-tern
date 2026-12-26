@@ -4,26 +4,54 @@ import { h_flex, v_flex, TextView } from "gpui-base";
 import { appHome } from "herdr";
 import { api } from "./api.js";
 import { mono } from "./ui.js";
-import { parse, formulas } from "./tex.js";
+import { reader, formulas } from "./tex.js";
 
-const parsed = new Map();   // text -> its blocks
+const readers = new Map();  // text -> what reads it (tex.js), the last used at the end
 const pictures = new Map(); // formula -> {file, w, h, depth} in em, {error}, or {asked}
+const raw = new Set();      // texts shown as they are, until they are read
 const id = (tex, display) => (display ? "D" : "I") + tex;
 
-function blocks(text) {
-  let b = parsed.get(text);
-  if (!b) {
-    if (parsed.size > 600) for (const k of [...parsed.keys()].slice(0, 300)) parsed.delete(k);
-    parsed.set(text, b = parse(text));
+// Herdr stops a script that runs for about 50 ms, and the window stands still meanwhile: reading takes
+// slices, and what a draw has no time for is shown as plain markdown until `prepare` has read it.
+const SLICE = 10;
+let stop = 0;
+/** A draw starts: this long it may read. */
+export const begin = () => { stop = Date.now() + SLICE; };
+const spare = () => Date.now() < stop;
+
+function readerOf(text) {
+  let r = readers.get(text);
+  if (r) return r;
+  // An answer that grows goes on with the reader it had.
+  let n = 0;
+  if (text.length > 200) for (const k of [...readers.keys()].reverse()) {
+    if (++n > 40) break;
+    if (k.length > 200 && text.startsWith(k)) { r = readers.get(k); readers.delete(k); raw.delete(k); break; }
   }
+  if (readers.size > 600) for (const k of [...readers.keys()].slice(0, 300)) { readers.delete(k); raw.delete(k); }
+  readers.set(text, r ??= reader());
+  return r;
+}
+
+function blocks(text) {
+  const b = readerOf(text).read(text, spare);
+  if (b) raw.delete(text); else raw.add(text);
   return b;
 }
 
-/** Has the formulas of these texts drawn. Resolves to true when there is something new to show. */
-export async function prepare(texts) {
+/** Reads these texts, `rest()` between slices, and has their formulas drawn. True when there is something new to show. */
+export async function prepare(texts, rest) {
   const want = new Map();
-  for (const text of texts) if (text) for (const f of formulas(blocks(text))) if (!pictures.has(id(f.tex, f.display))) want.set(id(f.tex, f.display), f);
-  if (!want.size) return false;
+  let news = false;
+  for (const text of texts) {
+    if (!text) continue;
+    let b;
+    begin();
+    while (!(b = readerOf(text).read(text, spare))) { await rest(); begin(); }
+    if (raw.delete(text)) news = true;
+    for (const f of formulas(b)) if (!pictures.has(id(f.tex, f.display))) want.set(id(f.tex, f.display), f);
+  }
+  if (!want.size) return news;
   const all = [...want];
   for (const [k] of all) pictures.set(k, { asked: true });
   try {
@@ -73,13 +101,17 @@ function line(t, list, { size, color, weight, link, key, center = false }) {
 
 const HEAD = { h1: 1.5, h2: 1.3, h3: 1.15, h4: 1.05, h5: 1, h6: 1 };
 
+const PIECE = 8;
+/** How many pieces a long message with formulas is drawn in (`part` of `body`), so those out of sight can be left out. */
+export function pieces(text) { const n = blocks(text)?.length ?? 1; return n > 2 * PIECE ? Math.ceil(n / PIECE) : 1; }
+
 /** The message as one element. `width`: the room it has, for a display formula to fit in. */
-export function body(t, { key, text, size, width, link, pick, color = t.foreground }) {
-  const list = blocks(text);
+export function body(t, { key, text, size, width, link, pick, color = t.foreground, part = null }) {
+  const list = blocks(text) ?? [{ md: text }];
   const md = (k, s) => TextView.markdown(k, s).raw_html(false).selectable(true).text_size(size).line_height(1.6).on_link_click(link).on_selection_change((s, cx) => pick?.(s, cx));
   if (list.length === 1 && list[0].md != null) return md(key, text);
-  return v_flex().w_full().min_w(0).gap(8).children(list.map((b, i) => {
-    const k = `${key}-${i}`;
+  return v_flex().w_full().min_w(0).gap(8).children((part == null ? list : list.slice(part * PIECE, (part + 1) * PIECE)).map((b, n) => {
+    const i = n + (part ?? 0) * PIECE, k = `${key}-${i}`;
     if (b.md != null) return md(k, b.md);
     if (b.tex != null) return display(t, b.tex, size, width, k);
     if (b.table) return v_flex().w_full().rounded(8).border_1().border_color(t.border).overflow_hidden().children(b.table.map((row, r) => h_flex().w_full().items_stretch().bg(r ? "#00000000" : t.surface).when(r > 0, (e) => e.border_t_1().border_color(t.border))

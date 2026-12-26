@@ -1,5 +1,6 @@
 // Finds the math in a message. Nothing here touches the app: it runs under `node` too.
 //   parse(text) -> [{md} | {tex} | {flow, kind, mark, indent} | {table}]
+//   reader()    -> the same for a text that grows, or that is read a slice at a time
 // Text without math stays markdown, as one piece; only a block with inline math becomes `flow`: words
 // and formulas laid out by hand (math.js), as the markdown view can't put a picture in a line.
 
@@ -9,6 +10,7 @@ const ENV = /^\s*\\begin\{(equation|align|gather|multline|alignat|eqnarray|displ
 /** Inline math in `s` outside code spans: [[start, end, tex]]. A price or a `$HOME` isn't one. */
 export function inline(s) {
   const out = [];
+  if (!s.includes("$") && !s.includes("\\(")) return out;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === "`") {
@@ -43,11 +45,16 @@ export function inline(s) {
 
 const STYLES = [[/^\*\*(?=\S)([^]*?\S)\*\*/, "b"], [/^__(?=\S)([^]*?\S)__(?!\w)/, "b"], [/^~~(?=\S)([^]*?\S)~~/, "s"], [/^\*(?=\S)([^*]*?[^\s*])\*/, "i"], [/^_(?=\S)([^_]*?[^\s_])_(?!\w)/, "i"]];
 
+const PLAIN = /[^\\`[*_~$]+/y; // nothing starts in here: taken in one go
+
 function runs(s, style, out) {
   const formulas = inline(s);
   let text = "";
   const flush = () => { if (text) out.push({ text, ...style }); text = ""; };
   for (let i = 0; i < s.length;) {
+    PLAIN.lastIndex = i;
+    const easy = PLAIN.exec(s);
+    if (easy) { text += easy[0]; i += easy[0].length; continue; }
     const m = formulas.find(([a]) => a === i);
     if (m) { flush(); out.push({ tex: m[2], ...style }); i = m[1]; continue; }
     const rest = s.slice(i);
@@ -98,16 +105,25 @@ const cells = (line) => {
   return out.map((c) => c.trim());
 };
 
-export function parse(text) {
-  if (!HAS.test(text)) return [{ md: text }];
-  const lines = text.split("\n"), out = [];
-  let plain = [];
+export const parse = (text) => reader().read(text);
+
+/**
+ * Reads a text that grows without starting over. `read(text, spare)` gives its blocks, or null when
+ * `spare()` said to stop: the same call goes on from there. What is read stays read as far as nothing
+ * in it depended on the last line, which may still be growing.
+ */
+export function reader() {
+  let seen = "", math = false, done = null, lines = null, sizes, i, out, plain, reach, fresh, at, upto;
+  let kept = null; // where to go on when the text has grown: {at, blocks, plain, lines}
+
   const flush = () => { if (plain.some((l) => l.trim())) out.push({ md: plain.join("\n") }); plain = []; };
   const display = (tex) => { flush(); out.push({ tex: tex.trim() }); };
+  const look = (j) => { if (j > reach) reach = j; };
   // What starts at line i and ends where `close` is found: its text and the line after it, or null while it's still being written.
   const until = (i, first, close) => {
     const got = [];
     for (let j = i, l = first; j < lines.length; l = lines[++j]) {
+      look(j);
       const at = l.indexOf(close);
       if (at >= 0) return { tex: [...got, l.slice(0, at)].join("\n"), after: l.slice(at + close.length), next: j + 1 };
       if (j - i > 200) return null;
@@ -116,15 +132,18 @@ export function parse(text) {
     return null;
   };
   const leaf = (s) => inline(s).length > 0;
-  for (let i = 0; i < lines.length;) {
+
+  function block() {
     const line = lines[i], fence = /^\s*(`{3,}|~{3,})\s*(\S*)/.exec(line);
+    look(i);
     if (fence) {
       let j = i + 1;
       while (j < lines.length && !(lines[j].trim().startsWith(fence[1]) && !lines[j].trim().slice(fence[1].length).replaceAll(fence[1][0], ""))) j++;
+      look(j);
       if (/^math$/i.test(fence[2]) && j < lines.length) display(lines.slice(i + 1, j).join("\n"));
-      else plain.push(...lines.slice(i, j + 1));
+      else for (const l of lines.slice(i, j + 1)) plain.push(l);
       i = j + 1;
-      continue;
+      return;
     }
     const open = /^(\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:>\s*)?)(\$\$|\\\[)(.*)$/.exec(line);
     if (open) {
@@ -133,28 +152,31 @@ export function parse(text) {
         if (/\S/.test(open[1].replace(">", ""))) plain.push(open[1].trimEnd());
         display(got.tex.replace(/^\s*>\s?/gm, ""));
         i = got.next;
-        if (/[^\s.,;。]/.test(got.after)) { lines[--i] = got.after.trim(); }
-        continue;
+        if (/[^\s.,;。]/.test(got.after)) { lines[--i] = got.after.trim(); fresh = false; }
+        return;
       }
     }
     const env = ENV.exec(line);
     if (env) {
       const close = `\\end{${env[1]}${env[2]}}`, got = until(i, line, close);
-      if (got) { display(got.tex + close); i = got.next; continue; }
+      if (got) { display(got.tex + close); i = got.next; return; }
     }
+    look(i + 1);
     if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1] ?? "") && (lines[i + 1] ?? "").includes("-")) {
       let j = i + 2;
       while (j < lines.length && /^\s*\|/.test(lines[j])) j++;
+      look(j);
       const rows = lines.slice(i, j);
       if (rows.some(leaf)) { flush(); out.push({ table: rows.filter((_, n) => n !== 1).map((r) => cells(r).map(words)) }); } else plain.push(...rows);
       i = j;
-      continue;
+      return;
     }
-    if (!line.trim()) { plain.push(line); i++; continue; }
+    if (!line.trim()) { plain.push(line); i++; return; }
     // One block of words: a heading and a rule are a line; the rest go on until something else starts.
     const head = /^(\s*)(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line), item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line), quote = /^\s*>\s?(.*)$/.exec(line);
     let j = i + 1;
     if (!head) while (j < lines.length && lines[j].trim() && !/^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|```|~~~|\||\$\$|\\\[|\\begin\{)/.test(lines[j]) && (Boolean(quote) === /^\s*>/.test(lines[j]))) j++;
+    look(j);
     const body = [head ? head[3] : item ? item[3] : quote ? quote[1] : line, ...lines.slice(i + 1, j).map((l) => (quote ? l.replace(/^\s*>\s?/, "") : l))].join("\n");
     if (!leaf(body)) plain.push(...lines.slice(i, j));
     else {
@@ -163,16 +185,58 @@ export function parse(text) {
     }
     i = j;
   }
-  flush();
-  return out;
+
+  return {
+    get seen() { return seen; },
+    read(text, spare = null) {
+      if (text !== seen) {
+        const more = text.startsWith(seen);
+        if (!more) { math = false; kept = null; }
+        // Math may begin in what came, or at the end of what was there.
+        if (!math) math = HAS.test(more ? text.slice(Math.max(0, seen.length - 200)) : text);
+        seen = text; done = lines = null;
+      } else if (done) return done;
+      if (!math) return done = [{ md: text }];
+      if (!lines) {
+        at = kept?.at ?? 0;
+        out = kept?.blocks ?? [];
+        plain = kept?.plain ?? [];
+        if (kept) { out.length = kept.count; plain.length = kept.lines; }
+        lines = text.slice(at).split("\n");
+        sizes = lines.map((l) => l.length + 1);
+        i = upto = 0;
+        reach = -1;
+        fresh = true;
+      }
+      while (i < lines.length) {
+        if (fresh && reach < lines.length - 1) {
+          while (upto < i) at += sizes[upto++];
+          kept = { at, blocks: out, count: out.length, plain, lines: plain.length };
+        }
+        if (spare && !spare()) return null;
+        fresh = true;
+        block();
+      }
+      flush();
+      lines = null;
+      return done = out;
+    },
+  };
 }
+
+const found = new WeakMap(); // block -> its formulas
 
 /** Every formula in what `parse` gave: [{tex, display}]. */
 export function formulas(blocks) {
   const out = [];
   for (const b of blocks) {
-    if (b.tex != null) out.push({ tex: b.tex, display: true });
-    for (const line of b.flow ? [b.flow] : b.table ? b.table.flat() : []) for (const w of line) for (const p of w) if (p.tex != null) out.push({ tex: p.tex, display: false });
+    if (b.md != null) continue;
+    let own = found.get(b);
+    if (!own) {
+      found.set(b, own = b.tex != null ? [{ tex: b.tex, display: true }] : []);
+      for (const line of b.flow ? [b.flow] : b.table ? b.table.flat() : []) for (const w of line) for (const p of w) if (p.tex != null) own.push({ tex: p.tex, display: false });
+    }
+    for (const f of own) out.push(f);
   }
   return out;
 }

@@ -55,7 +55,7 @@ function tell(before, now) {
     const old = before.find((x) => x.id === b.id)?.chats.find((x) => x.key === c.key);
     if (shown.has(c.key)) continue;
     const say = (title, level) => notify({ title: `${b.emoji} ${b.name}: ${title}`, body: c.title ?? "", level, action: { name: "tab.new", args: { name: b.name, mod: MOD, props: { view: "bot", id: b.id, key: newKey() } } } });
-    if (c.asks.length > (old?.asks.length ?? 0)) say("Needs your approval", "warning");
+    if (c.asks.length > (old?.asks.length ?? 0)) say(c.asks.at(-1).options.length ? "Needs your approval" : "Has a question", "warning");
     else if (c.unread && !old?.unread) say(c.state === "failed" ? "Stopped" : "Done", c.state === "failed" ? "error" : "success");
   }
 }
