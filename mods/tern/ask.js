@@ -5,6 +5,7 @@ import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { api } from "./api.js";
 import { button, glyph, mono, tint } from "./ui.js";
 
+const SEEN = 350; // how long a choice shows before the next question
 const asked = (view) => { const p = view.head?.permissions[0]; return p?.form && view.asking?.id === p.id ? p : null; };
 const fieldOf = (view) => asked(view)?.form.fields[view.asking.at] ?? null;
 const answered = (g) => g.picks.length > 0 || g.text.trim() !== "";
@@ -40,9 +41,12 @@ function choose(view, cx, i) {
   keepText(view);
   const f = fieldOf(view), g = view.asking.given[f.id], on = g.picks.includes(i);
   g.picks = on ? g.picks.filter((x) => x !== i) : f.kind === "many" ? [...g.picks, i] : [i];
-  // One of several questions is done with its choice, unless there is something to look at first.
-  if (!on && f.kind === "one" && view.asking.at < asked(view).form.fields.length - 1 && !f.options.some((o) => o.preview)) show(view, view.asking.at + 1);
   cx.notify();
+  // One of several questions is done with its choice, unless there is something to look at first. The choice
+  // shows for a moment before the next question takes its place, or it looks as if nothing was chosen.
+  const a = view.asking, { at } = a;
+  if (on || f.kind !== "one" || at >= asked(view).form.fields.length - 1 || f.options.some((o) => o.preview)) return;
+  cx.timer.after(SEEN, (cx) => { if (asked(view) && view.asking === a && a.at === at && !a.sending && g.picks[0] === i) { keepText(view); show(view, at + 1); cx.notify(); } });
 }
 
 /** The next question, or after the last one the answer; what still has to be answered shows first. */
