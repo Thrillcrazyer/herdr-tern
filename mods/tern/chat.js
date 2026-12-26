@@ -11,6 +11,8 @@ import { GAP, PAD, Window } from "./window.js";
 import { agentsCard, agentsOf, agentsPanel, grouped, runningAgents, syncAgents } from "./agents.js";
 import { RESUME_COMMANDS, openPicker, picker, recentList, recentOnce, resumeCommand, startNew } from "./resume.js";
 import { BTW_COMMAND, askAside, asideCard, btwColor, btwOf, dismissAside } from "./btw.js";
+import { readable } from "./bridge/plan.mjs";
+import { proposal } from "./manager.js";
 import { askCard, askInput, syncAsk } from "./ask.js";
 import { addFiles, chooseFiles, lookUp, mention, mentions, pastePicture } from "./files.js";
 import { findPanel, openFind, startNaming } from "./find.js";
@@ -461,9 +463,11 @@ export class ChatView {
       let last = turn.findLastIndex((e) => e.kind === "tool" || e.kind === "thought");
       const user = turn[0].kind === "user" ? 1 : 0;
       const add = (e, live) => {
-        const n = e.kind === "assistant" ? pieces(e.text) : 1;
+        const n = e.kind === "assistant" ? pieces(readable(e.text)) : 1;
         if (n === 1) return out.push(row(e, live));
-        for (let part = 0; part < n; part++) out.push({ key: `md-${e.id}-${part}`, size: e.text.length / 3 / n, tight: part > 0, make: () => this.column(this.text(t, `md-${e.id}`, e.text, { part })) });
+        const more = proposal(this, t, e);
+        for (let part = 0; part < n; part++) out.push({ key: `md-${e.id}-${part}`, size: e.text.length / 3 / n, tight: part > 0, make: () => this.column(this.text(t, `md-${e.id}`, readable(e.text), { part })) });
+        if (more) out.push({ key: `do-${e.id}`, size: 120, make: () => this.column(more) });
       };
       if (user) out.push(row(turn[0], false));
       if (live || last < user) { for (const e of grouped(turn.slice(user))) if (e.kind !== "end") add(e, live); }
@@ -505,7 +509,7 @@ export class ChatView {
 
   user(t, e) {
     return this.column(h_flex().w_full().justify_end().child(v_flex().max_w("88%").min_w(0).px(14).py(9).gap(6).rounded(16).bg(t.raised)
-      .when(Boolean(e.text), (el) => el.child(this.text(t, `user-${e.id}`, e.text, { width: this.textWidth(0.88) - 28 })))
+      .when(Boolean(e.text), (el) => el.child(this.text(t, `user-${e.id}`, readable(e.text), { width: this.textWidth(0.88) - 28 })))
       .when(Boolean(e.attachments?.length), (el) => el.child(h_flex().flex_wrap().gap(6).children(e.attachments.map((a, i) => this.attachment(t, `att-${e.id}-${i}`, a)))))),
     // What the person wrote: to copy, or to write again.
     e.text && h_flex().w_full().h(20).gap(2).justify_end().items_center().child(this.copyButton(t, `copy-user-${e.id}`, e.text, "Copy my message"))
@@ -535,7 +539,7 @@ export class ChatView {
   }
 
   entry(t, e, live) {
-    if (e.kind === "assistant") return this.column(this.text(t, `md-${e.id}`, e.text));
+    if (e.kind === "assistant") return this.column(this.text(t, `md-${e.id}`, readable(e.text)), proposal(this, t, e));
     if (e.kind === "user") return this.user(t, e);
     if (e.kind === "thought") return this.thought(t, e, live);
     if (e.kind === "tool") return this.tool(t, e);

@@ -36,7 +36,7 @@ export async function probe(on, folder) {
 
 export const newId = () => Math.random().toString(36).slice(2, 7).padEnd(5, "0");
 /** Where worktrees go: the app's own setting, as for the worktrees it makes itself. */
-async function trees() { try { return JSON.parse(await readTextFile(`${appHome()}/settings.json`)).worktrees.directory || "~/.herdr/worktrees"; } catch { return "~/.herdr/worktrees"; } }
+export async function trees() { try { return JSON.parse(await readTextFile(`${appHome()}/settings.json`)).worktrees.directory || "~/.herdr/worktrees"; } catch { return "~/.herdr/worktrees"; } }
 export async function create(id, { title, card, machine = null, folder, agent }) {
   await writeTextFile(fileOf(id), JSON.stringify({ id, title, card, machine, folder, agent, worktrees: await trees(), created: Date.now(), state: "starting" }));
 }

@@ -46,7 +46,7 @@
           }
         }
       },
-      "description": "Todo, Doing and Done over the panes."
+      "description": "Per-Space Project board (Idea, Todo, Doing, Review / Fix, Done) over the panes."
     },
     "files_git": {
       "kind": "switch",
@@ -455,7 +455,7 @@
                       "id": "tern-todo",
                       "type": "block",
                       "size": {
-                        "px": 264
+                        "px": 296
                       },
                       "min": 34,
                       "content": {
