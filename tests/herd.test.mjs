@@ -6,5 +6,5 @@ test("the three mods draw it alike, with every picture there", () => {
   for (const who of ["claude", "codex", "antigravity"]) for (const how of ["", "-sleep", "-work", "-ask"]) for (const big of ["", "-big"]) assert.ok(existsSync(at(`tern/icons/herdy/${who}${how}${big}.svg`)), who + how + big);
 });
 test("a bot's dog has every mood", () => {
-  for (const part of ["head", "ears", "idle", "ask", "done", "sleep", "fail", "work", "cursor", "lids", "shut"]) assert.ok(existsSync(at(`tern/icons/dog/${part}.svg`)), part);
+  for (const part of ["head", "ears", "inner", "blaze", "idle", "ask", "done", "sleep", "fail", "work", "cursor", "lids", "shut"]) assert.ok(existsSync(at(`tern/icons/dog/${part}.svg`)), part);
 });
