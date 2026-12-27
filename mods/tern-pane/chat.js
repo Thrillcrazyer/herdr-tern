@@ -1,13 +1,14 @@
 // A Tern chat beside a terminal: with the agent that runs in it (else Claude), in the same folder.
-import { image, svg } from "gpui-kit";
+import { svg } from "gpui-kit";
 import { home, openOverlay, panes, run, spaces, terminals } from "herdr";
+import { herd, herdy } from "./herd.js";
 
 export const AGENTS = [
   { id: "claude", name: "Claude", icon: "icons/claude.svg", is: /claude/i },
   { id: "codex", name: "Codex", icon: "icons/codex.svg", is: /codex/i },
   { id: "agy", name: "AGY", icon: "icons/antigravity.svg", is: /antigravity|agy/i },
 ];
-export const agentIcon = (a, size) => image(a.icon).size(size).flex_none();
+export const agentIcon = (a, size) => herd(herdy(a.icon), size);
 export const chatIcon = (size) => svg("mods/tern-pane/chat.svg").size(size).flex_none();
 
 /** The agent a terminal runs, else Claude. */
