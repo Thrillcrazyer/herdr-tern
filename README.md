@@ -46,7 +46,7 @@ Instead of replacing Herdr or forcing you into a separate app, **Tern** extends 
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left Sidebar**: **Agent usage** (used % and time to reset for Claude, Codex and Antigravity), a **Bots** list, Herdr's **Spaces**, and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
+- **Left Sidebar**: **Agent usage** (used % and reset time for Claude, Codex and Antigravity), a **Bots** list, Herdr's **Spaces**, and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
 - **Main Stage**: Card-styled split panes with customizable gaps (4 / 8 / 12 px), a collapsible **Kanban TODO board** above the panes, and terminal headers/menus upgraded with instant **Chatting** buttons.
 - **Right Side Panel**: Toggle between **Files + Git** (commit graph, working tree, rich diff viewer) and **Resource** (multi-machine CPU/RAM/GPU/VRAM/network monitor).
 - **Bottom Footer (32 px)**: Active folder/branch plus clickable live widgets for CPU, memory, GPU, disk, and clock.

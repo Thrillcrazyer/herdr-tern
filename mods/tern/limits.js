@@ -6,8 +6,12 @@ export function nearest(windows, now = Date.now()) {
   return live.reduce((a, b) => (!a || b.used > a.used || (b.used === a.used && !a.resetsAt && b.resetsAt) ? b : a), null);
 }
 
-/** `3d 4h`, `2h 05m`, `12m`. */
-export function left(ms) {
-  const m = Math.max(1, Math.ceil(ms / 60_000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
-  return d ? `${d}d ${h % 24}h` : h ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** When a window starts over, in this computer's time: `Today 20:00`, `Jan 3 09:00`. */
+export function resets(at, now = Date.now()) {
+  const d = new Date(at), two = (n) => String(n).padStart(2, "0");
+  return `${d.toDateString() === new Date(now).toDateString() ? "Today" : `${MONTHS[d.getMonth()]} ${d.getDate()}`} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
+
+/** Which window it is, in a word: `5h`, `Week`, `30d`. */
+export const brief = (label) => { const m = /(\d+) (hour|day)/.exec(label); return m ? m[1] + m[2][0] : /week/i.test(label) ? "Week" : label; };
