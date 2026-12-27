@@ -23,6 +23,7 @@ import { decisionIn, weigh } from "./judge.js";
 import { order, setup } from "./setup.js";
 import * as t9 from "./todos.js";
 import * as past from "./flowlog.js";
+import * as ef from "./execflow.js";
 import { between, changed } from "./glide.js";
 import { argvOf, choices, isModel, labelOf, modelsOn, pickOf, readModels, split, whole } from "./models.js";
 
@@ -84,6 +85,9 @@ function diamond(w, h, thin, edge) {
   return curves.get(id);
 }
 
+/** What an agent wrote, without the marks of its Markdown. */
+const plainly = (s) => String(s ?? "").replace(/\*\*|`+/g, "").replace(/^#+ /gm, "");
+
 /** The arrow at a line's end: an open tip, as thin as the line, a little before the card. */
 function arrow(points) {
   const [x, y] = points.at(-1), to = Math.sign(x - points.at(-2)[0]), id = `>${to}${x},${y}`;
@@ -107,6 +111,8 @@ export class TodoView {
     this.gate = null; // {id, …}: the XOR, OR or AND whose details show instead, and its inputs
     this.scroll = ScrollHandle.new(); // of the ideas
     this.flowing = ScrollHandle.new();
+    this.flowScroll = ScrollHandle.new(); // of the detailed Execution Flow view
+    this.flow = null; // {cardId, sk, source, loading, error, turns, selected}
     this.wire = null; // {id, next, …}: a line being drawn from a block's dot
     this.cutting = null; // the line that was clicked
     this.heard = new Map(); // a card's own id -> when its agent's screen was last read while it worked
@@ -149,7 +155,7 @@ export class TodoView {
     if (now === this.space || (now == null && spaces().length)) return;
     this.space = now;
     this.text = null; this.seen = false; this.problem = null; this.board = read(null); this.old = []; this.archive = []; this.log = null;
-    this.draft = this.menu = this.sure = this.wire = this.cutting = null;
+    this.draft = this.menu = this.sure = this.wire = this.cutting = this.flow = null;
     this.close();
     cx.notify();
     cx.spawn((cx) => this.load(cx));
@@ -226,7 +232,7 @@ export class TodoView {
   where() { const f = focused(); return f ? `${f.space}/${f.tab}` : null; }
 
   // Taller while a card's details show, which need the room.
-  wanted() { const p = prefs(); return p.folded ? BAR : Math.max(this.open || this.gate || this.late ? (this.cal ? 510 : 420) : 140, p.height); }
+  wanted() { const p = prefs(); return p.folded ? BAR : Math.max(this.flow ? 440 : this.open || this.gate || this.late ? (this.cal ? 510 : 420) : 140, p.height); }
   fit() {
     if (prefs().zoomed) return;
     const want = this.wanted(), now = this.height;
@@ -358,7 +364,7 @@ export class TodoView {
     });
   }
 
-  close() { this.open = this.gate = this.late = this.deleting = null; this.fields = null; this.cal = null; this.sized = Date.now(); this.settled = false; this.fit(); }
+  close() { this.open = this.gate = this.late = this.deleting = this.flow = null; this.fields = null; this.cal = null; this.sized = Date.now(); this.settled = false; this.fit(); }
   show(cx, card) {
     if (this.open === card.id) { this.close(); return cx.notify(); }
     this.open = card.id; this.gate = this.late = this.deleting = null;
@@ -768,7 +774,7 @@ export class TodoView {
   spread(cx) {
     if (!this.going() || this.many || this.resuming || !this.seen) return;
     const w = this.waiting(); if ([...w.good, ...w.stuck].some((c) => !this.passed.has(t9.link(c).id))) return; // it is about to stop
-    const room = t9.LIMITS.once - this.board.lanes[t9.laneOf(this.board, "doing")].cards.length, own = this.able().filter((c) => this.hand.has(t9.link(c).id) && c.id !== this.open && ![this.late?.first, this.late?.next].includes(t9.link(c).id)), ids = [...new Set([...t9.thoughtUp(this.board, this.fates()), ...own])].map((c) => t9.link(c).id).filter((x) => !this.spun.has(x)).slice(0, Math.max(0, room));
+    const room = t9.LIMITS.once - this.board.lanes[t9.laneOf(this.board, "doing")].cards.filter((c) => !t9.link(c).auto).length, own = this.able().filter((c) => this.hand.has(t9.link(c).id) && c.id !== this.open && ![this.late?.first, this.late?.next].includes(t9.link(c).id)), ids = [...new Set([...t9.thoughtUp(this.board, this.fates()), ...own])].map((c) => t9.link(c).id).filter((x) => !this.spun.has(x)).slice(0, Math.max(0, room));
     if (!ids.length) return;
     for (const x of ids) this.spun.add(x);
     this.startThese(cx, () => (this.going() ? this.able().filter((c) => ids.includes(t9.link(c).id)) : []), true);
@@ -866,11 +872,158 @@ export class TodoView {
     if (l.chat) cx.spawn(async () => { try { const r = await api("plan", { key: l.chat }); if (r.agent) place("right", { view: "chat", agent: r.agent, cwd: r.cwd, ...(r.machine ? { machine: r.machine } : {}), key: l.chat }, "Questions"); } catch (e) { notify({ title: "The chat didn't open", body: e.message, level: "error" }); } });
   }
 
+  // ---- auto-tracking live Space sessions (terminal agents + Tern chats)
+
+  tracking() { return prefs().autoTracks?.[this.space] !== false; }
+  setTracking(on, space = this.space) { save({ autoTracks: { ...(prefs().autoTracks ?? {}), [space]: Boolean(on) } }); }
+  suppressedSet(space = this.space) { return new Set(prefs().suppressed?.[space] ?? []); }
+  suppress(sk, space = this.space) {
+    if (!sk || !space) return;
+    const all = prefs().suppressed ?? {}, next = [...new Set([...(all[space] ?? []), sk])];
+    save({ suppressed: { ...all, [space]: next } });
+  }
+
+  hasFlow(card) { const l = t9.link(card); return Boolean(l.chat || l.run); }
+
+  /** Collects active AI sessions in the current Space and syncs them into the board. */
+  async syncLive(cx, at) {
+    if (!this.tracking()) return;
+    const space = spaces().find((s) => s.id === at.space);
+    if (!space) return;
+    const tabIds = new Set(space.tabs.map((x) => x.id));
+    const spacePanes = panes().filter((p) => tabIds.has(p.tab));
+    const paneIds = new Set(spacePanes.map((p) => p.pane));
+    const bossKey = this.boss()?.key;
+    const stackTerms = new Set([...this.stacks.values()].flatMap(({ r }) => [r.runner, ...(r.stages ?? []).flatMap((s) => [s.terminal, s.view])]).filter(Boolean));
+    const blocked = this.suppressedSet(at.space);
+    const appMap = { "claude-code": "claude", codex: "codex", antigravity: "agy" };
+    const sessions = [];
+
+    for (const a of agents()) {
+      if (!tabIds.has(a.tab) && !paneIds.has(a.pane)) continue;
+      if (stackTerms.has(a.address)) continue;
+      const sk = `term:${a.address}`;
+      if (blocked.has(sk)) continue;
+      const asks = /^\[ . \] Action Required\b/.test(a.title ?? "");
+      const state = asks || a.status === "blocked" ? "needs" : a.status === "working" ? "working" : "idle";
+      const pane = spacePanes.find((p) => p.pane === a.pane || p.terminal === a.address);
+      sessions.push({
+        sk,
+        run: a.address,
+        tab: a.tab,
+        chat: null,
+        agent: appMap[a.app] ?? a.app,
+        title: a.title || (pane?.cwd ? pane.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : ""),
+        cwd: pane?.cwd ?? space.folder ?? null,
+        state,
+        active: state === "working" || state === "needs" || a.status === "done",
+      });
+    }
+
+    for (const c of openChats()) {
+      if (!paneIds.has(c.pane) || c.lasting || c.key === bossKey) continue;
+      const sk = `chat:${c.key}`;
+      if (blocked.has(sk)) continue;
+      const state = c.state === "working" ? "working" : c.state === "needs" ? "needs" : "idle";
+      const hasTitle = Boolean(c.title) && !/^(new chat|untitled)$/i.test(String(c.title).trim());
+      sessions.push({
+        sk,
+        run: null,
+        tab: null,
+        chat: c.key,
+        agent: c.agent,
+        title: c.title || "",
+        cwd: c.cwd ?? space.folder ?? null,
+        state,
+        active: state === "working" || state === "needs" || hasTitle,
+      });
+    }
+
+    for (const c of t9.cardsOf(this.board)) { const l = t9.link(c), s = l.auto && l.chat && sessions.find((x) => x.sk === l.sk); if (s) this.live.set(l.id, s.state); }
+    // Check against a dry-run copy first so we avoid unnecessary disk writes.
+    const probe = t9.parse(t9.write(this.board));
+    let dirty = false;
+    for (const s of sessions) if (t9.syncSession(probe, s)) dirty = true;
+    const liveKeys = new Set(sessions.map((s) => s.sk));
+    for (const c of probe.lanes[t9.laneOf(probe, "doing")]?.cards ?? []) {
+      const l = t9.link(c);
+      if (l.auto && l.sk && !liveKeys.has(l.sk)) dirty = true;
+    }
+    if (!dirty) return;
+
+    await this.change(cx, (b) => {
+      let last = null;
+      const now = Date.now();
+      for (const s of sessions) last = t9.syncSession(b, s, now) ?? last;
+      for (const c of [...(b.lanes[t9.laneOf(b, "doing")]?.cards ?? [])]) {
+        const l = t9.link(c);
+        if (l.auto && l.sk && !liveKeys.has(l.sk)) {
+          last = t9.move(b, c.id, t9.laneOf(b, "review"), 0);
+        }
+      }
+      return last;
+    }, at);
+  }
+
+  /** Opens the full Execution Flow view for a card with a linked chat or terminal agent. */
+  openFlow(cx, card) {
+    const l = t9.link(card);
+    this.open = null; this.gate = null; this.late = null; this.deleting = null; this.fields = null;
+    this.flow = { cardId: card.id, linkId: l.id, sk: l.sk, source: null, loading: true, error: null, turns: [], selected: null };
+    this.sized = Date.now(); this.settled = false; this.fit();
+    cx.notify();
+    cx.spawn((cx) => this.loadFlow(cx, card.id));
+  }
+
+  /** Its card, also after its words or its lane changed. */
+  flowAt() { const f = this.flow; if (!f) return null; const c = f.linkId ? this.cardOf(f.linkId) : null; return t9.find(this.board, c?.id ?? f.cardId); }
+
+  async loadFlow(cx, cardId) {
+    const mine = this.flow, card = mine?.cardId === cardId ? this.flowAt()?.card : null;
+    if (!card) return;
+    const l = t9.link(card);
+    let turns = [], source = "screen", error = null, total = 0;
+    try {
+      if (l.chat) {
+        const res = await api("watch", { want: { [l.chat]: { rev: 0, epoch: null } }, wait: 0 });
+        const r = res?.chats?.[l.chat];
+        if (r?.entries?.length) { turns = ef.fromChatEntries(r.entries, r.head); source = "chat"; }
+      }
+      if (!turns.length && l.run) {
+        const a = this.agentAt(card);
+        // Which log is this terminal's is known on its own computer only.
+        if ((a?.address || l.log) && !active()?.machine) try {
+          const out = await exec("node", [`${appHome()}/mods/tern/read-flow.mjs`, a?.address ?? "", l.log ?? ""], { timeout: 15_000 }), r = out.code === 0 ? JSON.parse(out.stdout) : {};
+          if (r.turns?.length) { turns = r.turns; total = r.total; source = "log"; }
+        } catch {}
+        if (!turns.length && a?.address) {
+          try {
+            const screen = (await exec("hc", ["read", "--lines", "400", a.address], { timeout: 10_000 })).stdout;
+            turns = ef.fromScreen(t9.promptsIn(screen), t9.asked(card), t9.resultOf(card), this.live.get(l.id));
+            source = "screen";
+          } catch {}
+        }
+      }
+      if (!turns.length) {
+        turns = ef.fromScreen([], t9.asked(card), t9.resultOf(card), this.live.get(l.id));
+        source = "summary";
+      }
+    } catch (e) {
+      error = e.message;
+    }
+    if (this.flow?.cardId !== cardId) return;
+    this.flow = { ...this.flow, loading: false, error, source, turns: turns.slice(-30), total: total || turns.length, at: Date.now(), going: ["working", "needs"].includes(this.live.get(l.id)) };
+    // It opens at what is latest; after that the person's place stays.
+    if (mine.loading) cx.timer.after(60, () => this.flowScroll.scroll_to_item(turns.length - 1));
+    cx.notify();
+  }
+
   /** Cards go where their agents are, and a chat that ended with a plan becomes cards. */
   async follow(cx) {
     const at = this.at(), had = JSON.stringify([...this.live]);
     if (this.halves.size) for (const p of panes()) if (p.tab === focused()?.tab && Date.now() - this.halves.get(p.pane)?.at > 1500) this.halves.delete(p.pane);
     if (!spaces().some((s) => s.id === at.space)) return;
+    await this.syncLive(cx, at);
     for (const lane of this.board.lanes) {
       const kind = t9.kindOf(lane);
       for (const c of [...lane.cards]) {
@@ -884,18 +1037,27 @@ export class TodoView {
         // Kept with the card, so that one that waits before its first step isn't taken for finished, also after a restart.
         if (now === "working" && !l.did) await this.relink(cx, l.id, (_b, card) => t9.setLink(card, { did: 1 }), at);
         this.live.set(l.id, now);
-        if (a && now !== "starting" && this.turns.get(l.id) !== a.since) { this.turns.set(l.id, a.since); await this.recount(cx, c, a, at); if (now !== "working") await this.harvest(cx, c, a, at); }
+        if (a && now !== "starting" && this.turns.get(l.id) !== a.since) { this.turns.set(l.id, a.since); if (l.auto) await this.noteLog(cx, l, a, at); else await this.recount(cx, c, a, at); if (now !== "working" && !l.auto) await this.harvest(cx, c, a, at); }
         // What it sees is needed is there at once, so that others can begin with it beside it.
-        if (a && now === "working" && kind === "doing" && Date.now() - (this.heard.get(l.id) ?? 0) > 5000) { this.heard.set(l.id, Date.now()); await this.harvest(cx, c, a, at, true); }
+        if (a && now === "working" && kind === "doing" && !l.auto && Date.now() - (this.heard.get(l.id) ?? 0) > 5000) { this.heard.set(l.id, Date.now()); await this.harvest(cx, c, a, at, true); }
         if (now === "idle" && kind === "doing") {
           await this.relink(cx, l.id, (b, card, f) => (t9.kindOf(b.lanes[f.lane]) === "doing" ? t9.move(b, card.id, t9.laneOf(b, "review"), 0) : null), at);
           const now_ = t9.cardsOf(this.board).find((x) => t9.link(x).id === l.id);
-          if (now_ && !this.made(now_, "review") && !t9.nextCheck(this.board, now_) && !this.going()) notify({ title: t9.resultOf(now_) && !t9.link(now_).stale ? "Ready to look at" : "It stopped, and didn't say that it is done", body: plainOf(c), level: "success", action: { name: "pane.focus", args: { pane: a.pane } } });
+          if (now_ && !l.auto && !this.made(now_, "review") && !t9.nextCheck(this.board, now_) && !this.going()) notify({ title: t9.resultOf(now_) && !t9.link(now_).stale ? "Ready to look at" : "It stopped, and didn't say that it is done", body: plainOf(c), level: "success", action: { name: "pane.focus", args: { pane: a.pane } } });
         } else if (now === "working" && kind !== "doing") { this.dismiss(c); await this.relink(cx, l.id, (b, card, f) => (t9.kindOf(b.lanes[f.lane]) !== "doing" ? t9.move(b, t9.setLink(card, { rs: null, rev: null, stale: true }).id, t9.laneOf(b, "doing"), 0) : null), at); }
-        if (kind === "review" && !["working", "needs", "starting"].includes(now)) this.judge(cx, l.id, at);
+        if (kind === "review" && (!l.auto || l.rs) && !["working", "needs", "starting"].includes(now)) this.judge(cx, l.id, at);
       }
     }
     if (JSON.stringify([...this.live]) !== had) cx.notify();
+    // The flow that is shown goes along with its agent, and once more when that stops.
+    const f = this.flow, on = f && ["working", "needs"].includes(this.live.get(f.linkId));
+    if (f && !f.loading && (on || f.going) && Date.now() - f.at > 4000) await this.loadFlow(cx, f.cardId);
+  }
+
+  /** Which log is its agent's, so that its steps are still there when the terminal is closed. */
+  async noteLog(cx, l, a, at) {
+    if (spaces().find((s) => s.id === at.space)?.machine) return;
+    try { const { log } = JSON.parse((await exec("node", [`${appHome()}/mods/tern/read-flow.mjs`, a.address, "", "only"], { timeout: 15_000 })).stdout); if (log && log !== l.log) await this.relink(cx, l.id, (_b, c) => t9.setLink(c, { log }), at); } catch {} // the next turn tries again
   }
 
   /** What its agent was asked since, also right in its terminal, is kept on the card. */
@@ -1217,6 +1379,7 @@ export class TodoView {
       .child(div().size(12).flex().flex_none().items_center().justify_center().rounded(3).border_1().border_color(on ? t.accent : t.dim).bg(on ? t.accent : "#00000000").when(on, (e) => e.child(glyph("check", 8, t.accent_foreground)))).child(text);
   }
   boxes(t, card, short = false) {
+    if (t9.link(card).auto) return []; // only followed: nobody is sent to it
     const { me, ai } = t9.checks(this.board, card), set = (k) => (cx) => this.edit(cx, card.id, (b, c) => c && t9.turnCheck(b, c, k)), n = t9.partsOf(this.board, card).length ? t9.checked(this.board, card) : { look: 0, ai: 0 }, but = (x) => (x ? ` (${x} not)` : "");
     return [
       this.box(t, `ai-${card.id}`, ai, short ? "AI" : `AI review${but(n.ai)}`, "Another agent looks at the work: does it fit the whole process, and is the code right? It sends it back when something is wrong", set("ai")),
@@ -1450,7 +1613,7 @@ export class TodoView {
   }
 
   /** One of several tries that only waits to be compared. */
-  made(c, kind) { return kind === "review" && Boolean(t9.resultOf(c)) && !t9.link(c).stale && this.live.get(t9.link(c).id) !== "needs" && t9.contestOf(this.board, c)?.picked.length === 0; }
+  made(c, kind) { return t9.link(c).auto ? kind === "review" && this.live.get(t9.link(c).id) !== "needs" : kind === "review" && Boolean(t9.resultOf(c)) && !t9.link(c).stale && this.live.get(t9.link(c).id) !== "needs" && t9.contestOf(this.board, c)?.picked.length === 0; }
 
   /** Where a to-do is, in a word: its agent's word while that is at it. */
   status(t, c, kind, left) {
@@ -1491,7 +1654,7 @@ export class TodoView {
     const name = plainOf(c), open = this.open === c.id, now = !left && ["doing", "review"].includes(kind) ? this.live.get(t9.link(c).id) : null, needs = (kind === "review" && !this.made(c, kind)) || t9.link(c).old || ["needs", "quiet"].includes(now), fate = this.fates();
     const waits = kind === "todo" && (t9.waits(this.board, c, fate).length > 0 || Boolean(fate.open(c)) || Boolean(t9.link(c).chat)), ink = left ? t.dim : needs ? t.blocked : { doing: t.working, done: t.ansi2 }[kind] ?? (waits ? t.dim : t.accent), acts = !left && !waits && (kind === "todo" || this.sent.get(c.id) === "starting" || (kind === "doing" && ["gone", "quiet"].includes(now)));
     return h_flex().id(`card-${c.id}`).w_full().h(h).flex_none().pl(8).pr(acts ? 3 : 8).gap(6).items_center().overflow_hidden().rounded(6).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left || waits ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
-      .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : kind === "todo" || left ? t.border : tint(ink, "90")).hover((s) => s.bg(t.hover)).tooltip(name).on_click((_e, cx) => this.show(cx, c))
+      .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : kind === "todo" || left ? t.border : tint(ink, "90")).hover((s) => s.bg(t.hover)).tooltip(name).on_click((_e, cx) => { if (t9.link(c).auto && kind !== "idea") return this.openFlow(cx, c); this.show(cx, c); })
       .child(now === "working" ? spinner(ink, 9) : kind === "done" && !left ? glyph(t9.link(c).old ? "reload" : "check", 9, ink) : div().size(6).flex_none().rounded(3).bg(ink)).child(div().flex_1().min_w(0).truncate().child(name)).when(acts, (e) => e.child(this.hands(t, c, kind, 0)));
   }
 
@@ -1510,11 +1673,11 @@ export class TodoView {
     if (thin) return this.thin(t, c, kind, { left, faded, near, h });
     const slim = kind !== "idea" && w < NARROW;
     const m = t9.meta(c.text), open = this.open === c.id, edge = left ? null : this.made(c, kind) ? t.accent : { doing: t.working, review: t.blocked, done: t.ansi2 }[kind], idea = kind === "idea", into = idea && this.goes(c);
-    const who = idea || left ? null : this.whose(t, c, kind), minis = !["idea", "done"].includes(kind) && !left && !t9.link(c).me && w >= 215, hands = idea ? (t9.link(c).chat || t9.partsOf(this.board, c).length ? 6 : 48) : left ? 0 : kind === "todo" && !t9.link(c).me ? (slim ? 22 : 46) : kind === "review" ? 41 : kind === "todo" ? 20 : 0;
+    const who = idea || left ? null : this.whose(t, c, kind), minis = !["idea", "done"].includes(kind) && !left && !t9.link(c).me && !t9.link(c).auto && w >= 215, hands = idea ? (t9.link(c).chat || t9.partsOf(this.board, c).length ? 6 : 48) : left ? 0 : kind === "todo" && !t9.link(c).me ? (slim ? 22 : 46) : kind === "review" ? 41 : kind === "todo" ? 20 : 0;
     const all = [...(idea ? [] : [...this.status(t, c, kind, left), who]), ...this.news(t, c, kind).slice(idea || !this.pulse(t, c, kind) ? 0 : 1), into && wide_(h_flex().h(16).flex_none().px(size(6)).max_w(130).items_center().rounded(8).text_size(size(10)).bg(tint(t.accent, "1c")).text_color(t.accent).child(div().min_w(0).truncate().child(`into ${into}`)), "", Math.min(130, textWide(`into ${into}`, size(10)) + 12)), ...this.chips(t, kind === "done" ? { ...c, body: [] } : c, m)].filter(Boolean);
     const chips = this.fitting(t, all, w - size(9) - 6 - (idea ? 18 : 0) - (hands ? hands + 6 : 0) - (minis ? 50 : 0), who && (() => [who, this.whose(t, c, kind, true)]));
     return h_flex().id(`card-${c.id}`).w_full().h(t9.NODE.h).flex_none().pl(size(9)).pr(4).gap(6).items_center().overflow_hidden().rounded(7).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
-      .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : edge ? tint(edge, "90") : t.border).hover((s) => s.bg(t.hover)).tooltip(m.plain || "Untitled").on_click((_e, cx) => { this.show(cx, c); if (idea && this.open) this.reveal(c.id); })
+      .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : edge ? tint(edge, "90") : t.border).hover((s) => s.bg(t.hover)).tooltip(m.plain || "Untitled").on_click((_e, cx) => { if (!idea && t9.link(c).auto) return this.openFlow(cx, c); this.show(cx, c); if (idea && this.open) this.reveal(c.id); })
       .when(idea, (e) => e.child(this.sign(t, kind, 12)))
       .child(v_flex().flex_1().min_w(0).gap(slim ? 1 : 4).child(div().w_full().when(chips.length > 0, (e) => e.truncate()).when(!chips.length, (e) => e.whitespace_normal().line_height(1.35).max_h(32).overflow_hidden()).child(m.plain || "Untitled")).when(chips.length > 0, (e) => e.child(h_flex().w_full().h(slim ? 22 : 16).gap(4).items_center().child(h_flex().flex_1().min_w(0).h(16).overflow_hidden().gap(4).children(chips)).when(minis, (x) => x.child(this.minis(t, c))).when(slim, (x) => x.child(this.hands(t, c, kind, w))))))
       .when(!slim, (e) => e.child(this.hands(t, c, kind, w)));
@@ -1773,7 +1936,8 @@ export class TodoView {
       go && !stuck && !this.stacks.has(own) && button(t, "sheet-stack", "Stack", (cx) => this.begin(cx, id), { iconName: "stack" }).tooltip("Start a stack: set up, design, tidy, build, check"),
       kind === "doing" && gone && button(t, "sheet-again", busy ? "Starting…" : "Start again", (cx) => this.launch(cx, id), { primary: true, iconName: "reload" }),
       kind === "review" && button(t, "sheet-done", contest && !contest.picked.length ? "Take this one" : "Good: Done", (cx) => this.approve(cx, id), { primary: true, iconName: "check" }),
-      kind === "review" && t9.link(card).rs !== "on" && button(t, "sheet-review", t9.reviewOf(card) ? "Review it again" : "Have it reviewed", (cx) => this.again(cx, id), { iconName: "search" }),
+      kind === "review" && !t9.link(card).auto && t9.link(card).rs !== "on" && button(t, "sheet-review", t9.reviewOf(card) ? "Review it again" : "Have it reviewed", (cx) => this.again(cx, id), { iconName: "search" }),
+      ["doing", "review", "done"].includes(kind) && this.hasFlow(card) && button(t, "sheet-flow", "Steps", (cx) => this.openFlow(cx, card), { iconName: "branch" }).tooltip("What its agent did, step by step"),
     ].filter(Boolean);
     return v_flex().id("todo-sheet").min_h(0).bg(t.surface).when(!full, (e) => e.w(SHEET).flex_none().border_l_1().border_color(t.border)).when(full, (e) => e.flex_1().min_w(0))
       .on_key_down((e, cx) => { if (e.keystroke === "escape") { this.close(); cx.stop_propagation(); cx.notify(); } })
@@ -1785,7 +1949,7 @@ export class TodoView {
         .when(kind === "todo", (e) => e.child(label("Who does it")).child(h_flex().gap(4).child(pick("who-agent", "An agent", (cx) => this.edit(cx, id, (_b, c) => c && t9.setLink(c, { me: false })), !mine)).child(pick("who-me", "Me", (cx) => this.edit(cx, id, (_b, c) => c && t9.setLink(c, { me: true })), mine))))
         .when((kind === "todo" && !mine) || (kind === "doing" && gone), (e) => e.children(this.maker(t, card, pick)))
         .when(kind === "idea", (e) => e.child(label("Who plans it and does its to-dos")).children(this.maker(t, card, pick, true)))
-        .when(kind !== "done" && !mine, (e) => e.child(label(kind === "idea" ? "When a step of it is made" : "When it is made")).child(h_flex().gap(6).children(this.boxes(t, card))))
+        .when(kind !== "done" && !mine && !t9.link(card).auto, (e) => e.child(label(kind === "idea" ? "When a step of it is made" : "When it is made")).child(h_flex().gap(6).children(this.boxes(t, card))))
         .when(Boolean(t9.reviewOf(card)), (e) => e.child(label("What the review said")).child(div().whitespace_normal().text_size(11.5).text_color(t9.link(card).rs === "held" ? t.blocked : t.muted).child(t9.reviewOf(card))))
         .when(kind === "todo" && mine, (e) => e.child(well(div()).py(6).child(Textarea.new(i.result).w_full().text_size(11.5).text_color(t.foreground))).when(!wait.length && !open_ && !left, (x) => x.child(h_flex().child(button(t, "sheet-did", "I did it", (cx) => this.did(cx, id, i.result.value()), { primary: true, iconName: "check" })))))
         .when(kind === "done" && mine, (e) => e.child(h_flex().child(button(t, "sheet-undo", "Not done after all", (cx) => this.edit(cx, id, (b, c) => c && t9.move(b, c.id, t9.laneOf(b, "todo"))), { iconName: "reload" }))))
@@ -1834,9 +1998,84 @@ export class TodoView {
   }
   /** Deletes a block, and stops the agent at it when the person says so. */
   erase(cx, card, stop = false) {
+    const l = t9.link(card);
+    if (l.auto && l.sk) this.suppress(l.sk);
     this.close(); this.dismiss(card);
-    cx.spawn(async (cx) => { const own = t9.link(card).id; await this.change(cx, (b) => { const c = own ? t9.cardsOf(b).find((x) => t9.link(x).id === own) : t9.find(b, card.id)?.card; return c ? t9.remove(b, c.id) : null; }); if (stop && !this.cardOf(own) && this.agentAt(card)) this.shut(t9.link(card).run); });
+    cx.spawn(async (cx) => { const own = l.id; await this.change(cx, (b) => { const c = own ? t9.cardsOf(b).find((x) => t9.link(x).id === own) : t9.find(b, card.id)?.card; return c ? t9.remove(b, c.id) : null; }); if (stop && !this.cardOf(own) && this.agentAt(card)) this.shut(l.run); });
     cx.notify();
+  }
+
+  /** Full Execution Flow view inside the board, with a compact action & details side strip. */
+  execFlowView(t, f) {
+    const card = f.card, l = t9.link(card), kind = t9.kindOf(this.board.lanes[f.lane]);
+    const st = this.flow, sideW = Math.min(300, Math.max(220, Math.round(this.width * 0.28)));
+    const graphW = Math.max(360, this.width - sideW - 2);
+    const rows = st.turns.map((x) => ef.layoutFlow([x], { width: graphW })), wide = Math.max(graphW, ...rows.map((g) => g.width)), nodes = rows.flatMap((g) => g.nodes);
+    if (this.live.get(l.id) === "needs") for (const n of nodes) if (n.kind === "result" && n.status === "working") Object.assign(n, { title: "Needs you", status: "error", kind: "needs", subtitle: "It waits for your answer", full: "It waits for your answer: Open takes you there." });
+    const sel = nodes.find((n) => n.id === st.selected) ?? nodes.findLast((n) => !n.branch) ?? null;
+    const toneOf = (s) => (s === "error" ? t.blocked : s === "working" ? t.working : t.muted);
+    const iconOf = (k) => ({ prompt: "think", read: "read", search: "search", edit: "edit", shell: "terminal", subagent: "branch", plan: "list", error: "close", result: "check", needs: "send" }[k] ?? "tool");
+
+    const drawn = rows.map((g, n) => {
+      const canvas = div().id(`ef-turn-${st.turns[n].index}`).relative().w(wide).h(g.height).flex_none();
+      for (const line of g.lines) {
+        const ink = toneOf(line.state);
+        canvas.child(window.paint_path(curve(line.points, Boolean(line.branch)), tint(ink, line.branch ? "99" : "66")).absolute().top(0).left(0).size_full());
+        if (!line.branch && line.points.length >= 2) canvas.child(window.paint_path(arrow(line.points), tint(ink, "99")).absolute().top(0).left(0).size_full());
+      }
+      for (const n of g.nodes) {
+        const ink = toneOf(n.status), active_ = sel?.id === n.id;
+        canvas.child(
+          v_flex().id(`ef-${n.id}`).absolute().left(n.x).top(n.y).w(n.w).h(n.h).px(10).py(6).gap(3).justify_center().rounded(n.branch ? 8 : 9).cursor_pointer()
+            .bg(active_ ? t.selected : t.raised).border_1().border_color(active_ ? t.accent : n.status === "error" || n.status === "working" ? tint(ink, "77") : t.border).hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => { if (this.flow) { this.flow.selected = n.id; cx.notify(); } })
+            .when(n.kind === "prompt", (e) => e.child(div().w_full().whitespace_normal().line_height(1.35).max_h(32).overflow_hidden().text_size(11).font_medium().text_color(t.foreground).child(n.title)))
+            .when(n.kind !== "prompt", (e) => e.child(h_flex().gap(5).items_center().text_size(10.5).font_medium().text_color(n.status === "error" ? ink : t.foreground)
+              .child(n.status === "working" ? spinner(ink, 9) : glyph(iconOf(n.kind), 10, ink))
+              .child(div().flex_1().min_w(0).truncate().child(n.title)))
+              .when(Boolean(n.subtitle), (x) => x.child(div().w_full().truncate().text_size(10).text_color(t.muted).child(plainly(n.subtitle)))))
+        );
+      }
+      return canvas;
+    });
+
+    const header = h_flex().h(38).flex_none().px(12).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
+      .child(iconButton(t, "ef-back", "back", "Back to the board (Esc)", (cx) => { this.close(); cx.notify(); }))
+      .child(this.sign(t, kind, 12))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().child(plainOf(card)))
+      .when(["screen", "summary"].includes(st.source), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).tooltip("The log of its session isn't there, or it can't be told which one it is").id("ef-source").child(st.source === "screen" ? "Only what its screen shows" : "Only what the card knows")))
+      .when((st.total ?? 0) > st.turns.length, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`Last ${st.turns.length} of ${st.total} turns`)));
+
+    const body = st.loading
+      ? h_flex().flex_1().items_center().justify_center().gap(8).text_color(t.muted).child(spinner(t.accent, 14)).child("Loading execution flow…")
+      : st.turns.length === 0
+        ? v_flex().flex_1().items_center().justify_center().gap(6).text_color(t.dim).child("No steps recorded yet.").when(Boolean(st.error), (e) => e.child(div().text_color(t.blocked).text_size(10.5).child(st.error)))
+        : div().id("exec-flow-scroll").flex_1().min_w(0).min_h(0).overflow_scroll().track_scroll(this.flowScroll).py(8).children(drawn);
+
+    const side = v_flex().w(sideW).flex_none().min_h(0).border_l_1().border_color(t.border).bg(t.surface)
+      .child(v_flex().id("ef-side-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(12).gap(10)
+        .child(h_flex().gap(6).items_center()
+          .when(Boolean(l.chat || this.agentAt(card) || this.paneAt(card)), (e) => e.child(button(t, "ef-jump", "Open", (cx) => this.goTo(cx, card), { primary: true, iconName: "external" })))
+          .when(kind !== "done", (e) => e.child(button(t, "ef-done", "Done", (cx) => { this.flow = null; this.approve(cx, card.id); }, { iconName: "check" })))
+          .child(div().flex_1()).child(iconButton(t, "ef-details", "edit", "The card itself: its title, notes and date", (cx) => { this.flow = null; this.show(cx, card); })))
+        .when(Boolean(sel), (e) => e.child(v_flex().gap(6).pt(6).border_t_1().border_color(t.border)
+          .child(div().text_size(10).font_medium().text_color(t.dim).child(sel.kind === "prompt" ? "Asked" : sel.title))
+          .when(Boolean(sel.full || (sel.subtitle && !sel.items?.length)), (x) => x.child(div().whitespace_normal().text_size(11.5).text_color(t.foreground).child(plainly(sel.full || (sel.items?.length ? "" : sel.subtitle)))))
+          .children((sel.items ?? []).slice(0, 20).map((it, idx) => v_flex().id(`ef-it-${idx}`).p(7).gap(3).rounded(7).bg(t.background).border_1().border_color(t.border)
+            .child(div().whitespace_normal().text_size(10.5).font_medium().text_color(it.status === "failed" || it.status === "error" ? t.blocked : t.foreground).child(it.title))
+            .when(Boolean(it.output), (y) => y.child(div().whitespace_normal().text_size(10).text_color(t.muted).child(String(it.output).slice(0, 320))))))
+          .children((sel.diffs ?? []).slice(0, 10).map((d, idx) => div().id(`ef-diff-${idx}`).px(7).py(4).rounded(6).bg(t.background).text_size(10).text_color(t.muted).child(`${d.path} +${d.added ?? 0} -${d.removed ?? 0}`)))))
+        .when(Boolean(t9.notes(card)), (e) => e.child(v_flex().gap(4).pt(6).border_t_1().border_color(t.border).child(div().text_size(10).font_medium().text_color(t.dim).child("Notes")).child(div().whitespace_normal().text_size(11).text_color(t.muted).child(t9.notes(card))))));
+
+    return v_flex().flex_1().min_h(0).min_w(0)
+      .on_key_down((e, cx) => { if (e.keystroke === "escape") { this.flow = null; this.sized = Date.now(); this.fit(); cx.stop_propagation(); cx.notify(); } })
+      .child(header)
+      .child(h_flex().flex_1().min_h(0).items_stretch().child(body).child(side));
+  }
+
+  trackButton(t) {
+    const on = this.tracking();
+    return iconButton(t, "todo-track", "agents", on ? "The agents and chats of this Space come onto the board by themselves. Click: they don't" : "Agents and chats come onto the board only when you put them there. Click: those of this Space do by themselves", (cx) => { this.setTracking(!on); cx.notify(); }, { on });
   }
 
   autoButton(t, short) {
@@ -1860,7 +2099,7 @@ export class TodoView {
         .on_click((_e, cx) => { this.fold(cx, false); if (this.open !== c.id) this.show(cx, c); }).child(this.sign(t, k, 10)).child(div().min_w(0).truncate().child(plainOf(c))).children(this.news(t, c, k).slice(0, 1)))))
       .when(!folded && (wide || Boolean(this.filter.value())), (e) => e.child(h_flex().h(24).w(wide ? 130 : 90).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(11).text_color(t.foreground))))
       .when(!folded, (e) => e.child(iconButton(t, "todo-hide", "eye-off", p.hideDone ? "Show what is done" : "Hide what is done", (cx) => { save({ hideDone: !p.hideDone }); cx.notify(); }, { on: p.hideDone }))
-        .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" })))
+        .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" })).child(this.trackButton(t)))
       .child(this.autoButton(t, tiny))
       .child(h_flex().id("todo-boss").h(24).px(8).gap(5).flex_none().items_center().rounded(7).cursor_pointer().text_size(11).bg(tint(t.accent, this.boss() ? "26" : "14")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip("Ask about this board, or have it changed: a chat that knows every card and agent here")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.openBoss(cx)).child(this.hiring ? spinner(t.accent, 11) : glyph("bot", 13, t.accent)).when(this.width >= 760, (x) => x.child("Manager")))
@@ -1879,9 +2118,10 @@ export class TodoView {
   covered() { return Boolean(this.open || this.gate || this.late) && this.width < SHEET + 420; }
 
   render() {
-    const t = theme(), p = prefs(), folded = p.folded, found = this.open ? t9.find(this.board, this.open) : null, door = !found && this.gate ? doors.gateAt(this.board, this.gate.id) : null, full = Boolean(found || door || this.late) && this.width < SHEET + 420;
+    const t = theme(), p = prefs(), folded = p.folded, flowCard = this.flowAt(), found = !flowCard && this.open ? t9.find(this.board, this.open) : null, door = !flowCard && !found && this.gate ? doors.gateAt(this.board, this.gate.id) : null, full = Boolean(found || door || this.late) && this.width < SHEET + 420;
     const root = v_flex().id("tern-todo").relative().size_full().overflow_hidden().rounded(12).bg(t.background).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground).on_size_change((s, cx) => this.resized(s, cx)).child(this.bar(t, folded));
     if (folded) return root;
+    if (flowCard) return root.child(div().h(1).w_full().flex_none().bg(t.border)).child(this.execFlowView(t, flowCard));
     const lanes = full ? null : this.lanes(t);
     root.child(div().h(1).w_full().flex_none().bg(t.border)).when(Boolean(this.problem), (e) => e.child(div().px(12).py(4).text_size(10.5).text_color(t.blocked).child(this.problem)))
       .child(h_flex().flex_1().min_h(0).items_stretch().when(!full, (e) => e.child(lanes)).when(Boolean(found), (e) => e.child(this.sheet(t, found, full))).when(Boolean(door), (e) => e.child(this.gateSheet(t, door, full))).when(Boolean(this.late), (e) => e.child(this.lateSheet(t, full))));

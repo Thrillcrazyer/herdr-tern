@@ -232,13 +232,13 @@ export const link = byBody((card) => {
   const m = card.body.map((l) => LINK.exec(l)?.[1]).find((x) => x != null) ?? "", v = Object.fromEntries(m.trim().split(" ").filter(Boolean).map((x) => { const at = x.indexOf("="); return [x.slice(0, at), x.slice(at + 1)]; }));
   return { id: v.id || null, after: v.after ? v.after.split(",") : [], near: v.near ? v.near.split(",") : [], in: v.in || null, loop: v.loop || null, into: v.into || null, from: v.from || null, n: Number(v.n) || 0, chat: v.chat || null, run: v.run || null, did: v.did || null, at: Number(v.at) || 0, on: Number(v.on) || 0, keep: v.keep || null,
     by: v.by || null, found: v.found ? v.found.split(",") : [], skip: open(v.skip), copy: open(v.copy), turn: Number(v.turn) || 0, fresh: Boolean(v.fresh), me: Boolean(v.me), part: Boolean(v.part), pass: Boolean(v.pass), lost: Boolean(v.lost), who: v.who || null, ran: open(v.ran), pick: open(v.pick), dir: open(v.dir),
-    look: v.look || null, ai: v.ai || null, rs: v.rs || null, rev: v.rev || null, rat: Number(v.rat) || 0, tries: Number(v.tries) || 0, stale: Boolean(v.stale), old: Boolean(v.old), redo: Boolean(v.redo) };
+    look: v.look || null, ai: v.ai || null, rs: v.rs || null, rev: v.rev || null, rat: Number(v.rat) || 0, tries: Number(v.tries) || 0, stale: Boolean(v.stale), old: Boolean(v.old), redo: Boolean(v.redo), auto: Boolean(v.auto), sk: v.sk || null, log: open(v.log) };
 });
 export function setLink(card, change) {
   const v = { ...link(card), ...change };
   v.id ??= newId();
   card.body = card.body.filter((l) => !LINK.test(l));
-  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "loop", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "part", "pass", "lost", "who", "ran", "pick", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale", "old", "redo"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "part", "pass", "lost", "stale", "old", "redo"].includes(k) ? (v[k] ? 1 : "") : ["dir", "skip", "copy", "ran", "pick"].includes(k) ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
+  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "loop", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "part", "pass", "lost", "who", "ran", "pick", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale", "old", "redo", "auto", "sk", "log"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "part", "pass", "lost", "stale", "old", "redo", "auto"].includes(k) ? (v[k] ? 1 : "") : ["dir", "skip", "copy", "ran", "pick", "log"].includes(k) ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
   return card;
 }
 /** What its agent said it did, for the to-dos after it, or "". Commands stay as they are: only what would end the comment changes. */
@@ -834,7 +834,8 @@ export function nextCheck(board, card) {
   if (contest) return rs === "on" ? "cancel" : !contest.picked.length || contest.won !== id || rs === "held" || !resultOf(card) || stale || old || me ? null : "finish";
   if (rs === "on") return ai ? "hear" : "cancel";
   // Without its word that it is done, it may have stopped to ask.
-  if (rs === "held" || !resultOf(card) || stale || old) return null;
+  // One that is only followed is the person's own work: no agent is sent to it.
+  if (rs === "held" || !resultOf(card) || stale || old || link(card).auto) return null;
   return ai && rs !== "ok" ? "review" : me ? null : "finish";
 }
 /** What a finished card makes possible: to-dos after it that wait for nothing else, {agents, mine, asks}. `mine`: the person
@@ -857,7 +858,7 @@ function trusted(board, card) {
 export const thoughtUp = (board, f = fates(board)) => ready(board, null, f).filter((c) => link(c).by && trusted(board, c));
 /** What waits for the person in Review: `good` only for their look, `stuck` for something they have to settle. */
 export function waiting(board, busy = () => false) {
-  const list = board.lanes[laneOf(board, "review")].cards.filter((c) => link(c).run && !busy(c) && !nextCheck(board, c) && !(tried(board, c) && contestOf(board, c)?.picked.length === 0)), fine = (c) => Boolean(resultOf(c)) && !link(c).stale && !link(c).old && link(c).rs !== "held", end = over(board);
+  const list = board.lanes[laneOf(board, "review")].cards.filter((c) => link(c).run && !link(c).auto && !busy(c) && !nextCheck(board, c) && !(tried(board, c) && contestOf(board, c)?.picked.length === 0)), fine = (c) => Boolean(resultOf(c)) && !link(c).stale && !link(c).old && link(c).rs !== "held", end = over(board);
   // A finished one that may no longer hold, once all before it is settled again.
   const settled = (c, seen = new Set()) => before(board, c).every((x) => seen.has(x) || (seen.add(x), end(x) && settled(x, seen))), old = cardsOf(board).filter((c) => end(c) && link(c).old && settled(c));
   return { good: list.filter(fine), stuck: [...list.filter((c) => !fine(c)), ...old] };
@@ -865,7 +866,7 @@ export function waiting(board, busy = () => false) {
 /** Is there nothing left that could go on: no agent at work or looking, no step of the person, no choice to make, no questions about a to-do? */
 export function still(board, f = fates(board)) {
   const lane = (k) => board.lanes[laneOf(board, k)].cards;
-  return !asking(board, f).some((g) => g.ai || ["while", "best"].includes(g.kind)) && !lane("doing").length && !lane("review").some((c) => nextCheck(board, c)) && !lane("todo").some((c) => !f.left(c) && !waits(board, c, f).length && (link(c).me || link(c).chat || f.open(c)));
+  return !asking(board, f).some((g) => g.ai || ["while", "best"].includes(g.kind)) && !lane("doing").some((c) => !link(c).auto) && !lane("review").some((c) => nextCheck(board, c)) && !lane("todo").some((c) => !f.left(c) && !waits(board, c, f).length && (link(c).me || link(c).chat || f.open(c)));
 }
 /** A block made by hand that says nothing yet. */
 export const blank = (c) => meta(c.text).plain === "New block" && !notes(c) && !subs(c).length;
@@ -1059,3 +1060,75 @@ export function weeks(year, month) {
   return Array.from({ length: n }, (_, w) => Array.from({ length: 7 }, (_, d) => plus(from, w * 7 + d)));
 }
 export const monthName = (year, month) => `${MONTHS[month]} ${year}`;
+
+// ---- auto-tracking: live agent sessions in the Space grouped under one Idea card
+
+export const LIVE_TITLE = "Live in Space";
+const PLACEHOLDER_TITLE = /^(new chat|untitled|claude|claude code|codex|antigravity|agy)$/i;
+/** Finds the Idea card that groups auto-tracked sessions in this Space. */
+export const liveIdea = (board) => (board.lanes[laneOf(board, "idea")]?.cards ?? []).find((c) => link(c).auto && !link(c).from) ?? null;
+/** Ensures the "Live in Space" Idea card exists (marked keep=1 so it isn't auto-archived). */
+export function ensureLiveIdea(board) {
+  const had = liveIdea(board);
+  if (had) return had;
+  const card = add(board, laneOf(board, "idea"), LIVE_TITLE);
+  return setLink(card, { auto: true, keep: "1" });
+}
+/** Finds any card (manual or auto) already owning a given session (`sk`, `run`, `tab`, or `chat`). */
+export function ownerOf(board, { sk = null, run = null, tab = null, chat = null }) {
+  return cardsOf(board).find((c) => {
+    const l = link(c);
+    if (sk && l.sk === sk) return true;
+    if (chat && l.chat === chat) return true;
+    if (run && (l.run === run || l.rev === run)) return true;
+    if (tab && (l.run === tab || l.rev === tab)) return true;
+    return false;
+  }) ?? null;
+}
+/** Cleans a session title for display on a board card. */
+export const sessionTitle = (text, fallback = "Live session") => {
+  const s = String(text ?? "").replace(/\s+/g, " ").trim().replace(/^\[ . \] Action Required\b[\s|:-]*/, "").replace(/^#+\s*/, "").slice(0, 90);
+  return s && !PLACEHOLDER_TITLE.test(s) ? s : fallback;
+};
+/** Syncs one live session into the board. Returns the created/updated card, or null if skipped. */
+export function syncSession(board, s, now = Date.now()) {
+  if (!s?.sk) return null;
+  const existing = ownerOf(board, s);
+  if (existing) {
+    const l = link(existing);
+    if (!l.auto) return null; // manual card owns this session
+    const laneIdx = board.lanes.findIndex((ln) => ln.cards.includes(existing));
+    const f = laneIdx >= 0 ? { lane: laneIdx, at: board.lanes[laneIdx].cards.indexOf(existing), card: existing } : null;
+    const kind = f && kindOf(board.lanes[f.lane]);
+    let touched = false;
+    const nextRun = s.run || l.run || null;
+    const nextChat = s.chat || l.chat || null;
+    if (nextRun !== l.run || nextChat !== l.chat || (s.agent && s.agent !== l.who)) { setLink(existing, { run: nextRun, chat: nextChat, who: s.agent ?? l.who, on: now }); touched = true; }
+    const cur = meta(existing.text).plain, nextTitle = s.title ? sessionTitle(s.title, "") : "";
+    if (nextTitle && (!cur || PLACEHOLDER_TITLE.test(cur) || cur === "Live session" || cur === `${l.who} session`)) { existing.text = compose({ ...meta(existing.text), plain: nextTitle }); touched = true; }
+    const active = s.state === "working" || s.state === "needs";
+    if (active && kind !== "doing" && f) { move(board, existing.id, laneOf(board, "doing"), 0); touched = true; }
+    else if (!active && kind === "doing" && f) { move(board, existing.id, laneOf(board, "review"), 0); touched = true; }
+    return touched ? existing : null;
+  }
+  if (!s.active) return null; // wait until real work has started
+  const idea = ensureLiveIdea(board);
+  const ideaId = link(idea).id;
+  const n = partsOf(board, idea).filter((c) => c !== idea).length + 1;
+  const target = s.state === "working" || s.state === "needs" ? "doing" : "review";
+  const card = add(board, laneOf(board, target), sessionTitle(s.title, s.agent ? `${s.agent} session` : "Live session"), true);
+  setLink(card, {
+    from: ideaId,
+    n,
+    auto: true,
+    sk: s.sk,
+    who: s.agent ?? null,
+    run: s.run ?? null,
+    chat: s.chat ?? null,
+    did: s.state === "working" || s.state === "needs" ? 1 : null,
+    at: now,
+    on: now,
+    dir: s.cwd ? { at: s.cwd } : null,
+  });
+  return card;
+}
