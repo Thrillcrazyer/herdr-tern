@@ -438,7 +438,7 @@ export class ChatView {
   top(t, h) {
     return h_flex().h(40).flex_none().px(this.width < 300 ? 8 : 12).gap(this.width < 300 ? 4 : 8).items_center().overflow_hidden().border_b_1().border_color(t.border)
       .when(Boolean(h?.bot), (e) => e.child(div().id("bot-page").cursor_pointer().tooltip(`${h.bot?.name}'s page`).on_click(() => openBot(h.bot.id, "right")).child(botFace(t, h.bot, 22))))
-      .child(mark(t, this.agent, 15, h?.state === "working" ? "working" : h?.state === "ready" && this.entries.size ? "idle" : null))
+      .child(mark(t, this.agent, h?.state === "working" ? 20 : 15, h?.state === "working" ? "working" : h?.state === "ready" && this.entries.size ? "idle" : null))
       .when(this.width >= 300, (e) => e.child(div().id("mode").flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "22")).text_color(t.accent).text_size(9.5).font_bold().tooltip("Chat mode · Ctrl+Shift+M switches to the terminal").child("CHAT")))
       .when(Boolean(this.machine), (e) => e.child(div().flex_none().max_w(110).truncate().px(5).py(1).rounded(4).bg(tint(t.working, "22")).text_color(t.working).text_size(10.5).child(this.machine)))
       .child(this.naming ? div().flex_1().min_w(0).child(Input.new(this.name).w_full().text_size(12.5).text_color(t.foreground))

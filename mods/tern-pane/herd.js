@@ -6,6 +6,9 @@ const AT = "mods/tern/icons/herdy/";
 /** Which of the three a program's icon is of, or null: any other program keeps its own. */
 export const herdy = (path) => /(?:^icons|\/herdy)\/(claude|codex|antigravity)\.svg$/.exec(path ?? "")?.[1] ?? null;
 
+/** Larger while there is something to see: at work, and done until somebody looked. */
+export const grown = (size, status) => (status === "working" || status === "done" ? Math.round(size * 1.3) : size);
+
 /** `status` is an agent's: "working" hops, "done" sleeps with a z going up, "idle" sleeps still, any other is awake.
  *  Moved natively, without a render. Herdr paints a picture at the size its file says and shrinks that coarsely, so large ones have their own. */
 export function herd(who, size, status = null, color = "#ffffff") {
