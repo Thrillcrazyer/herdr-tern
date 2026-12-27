@@ -32,7 +32,8 @@ test("the command goes to the folder and hands the task over unchanged", { timeo
   const r = spawnSync(cmd, args, { input: "", stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, SHELL: cmd === "sh" ? "/bin/sh" : process.env.SHELL ?? "" }, encoding: "utf8" });
   assert.ok(r.stdout?.includes("@@"), `${r.error ?? r.status}: ${r.stdout}`);
   const got = JSON.parse(r.stdout.split("@@")[1].split("\n")[0]);
-  assert.equal(fs.realpathSync(got[0]), fs.realpathSync(dir)); assert.equal(got[1], task);
+  const real = fs.realpathSync.native; // also makes one of Windows' short names (RUNNER~1) and the long one
+  assert.equal(real(got[0]), real(dir)); assert.equal(got[1], task);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
