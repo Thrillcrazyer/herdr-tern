@@ -73,7 +73,7 @@ Running AI coding agents inside raw terminal panes means scrolling past walls of
 ## 🧩 Features Built Into the Layout
 
 ### 💬 Native Multi-Agent Chat Panes
-- **Three Agents, One Layout**: Start **Claude Code**, **Codex**, and **Antigravity** from the launcher (`Ctrl+P`), or directly from a terminal pane's header button and right-click menu (`mods/tern-pane`).
+- **Three Agents, One Layout**: Start **Claude Code**, **Codex**, and **Antigravity** from the launcher (`Ctrl+P`), or directly from a terminal pane's header button and right-click menu (`mods/tern-pane`). A chat's right-click menu has the same: another chat, Split right or down, Rename, Zoom and End chat.
 - **Structured Transcripts**: Finished turns fold into a single summary line (elapsed time, tool count, +/- lines) that expands on click. Tool approvals and interactive questions (`AskUserQuestion`, `request_user_input`, `ask_question`, MCP form elicitation) appear as clean cards right above the composer.
 - **Power Composer**: Thin context meter, model/effort/mode chips, usage limits, token counts, image paste/drop/attach, `@` file picker (local & remote), **LaTeX math** via MathJax, `Ctrl+F` search & Markdown copy, inline rename, delete, and rewind (`session/rewind` on Claude Code).
 - **Unified History (`/resume`)**: Search past conversations in the current folder or across all folders — including conversations started in terminals. Open Codex terminal sessions are safely inspected via a temporary fork that deletes itself unless you write in it.

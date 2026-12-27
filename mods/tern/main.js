@@ -1,5 +1,6 @@
 // Tern's agent chat, for Herdr. One mod, a few faces (props.view):
 //   chat   an agent (Claude Code, Codex, Antigravity) over the Agent Client Protocol, drawn natively
+//   chat-menu   a chat's right-click menu
 //   page   an HTML page or a PDF read without a web view: as text, or as it looks
 //   bot, bot-edit   a bot's page (no id: all of them), and the dialog that makes or changes one
 //   bots   the sidebar's Bots list
@@ -14,6 +15,7 @@
 import { View } from "gpui-kit";
 import { props } from "herdr";
 import { ChatView } from "./chat.js";
+import { ChatMenu } from "./chatmenu.js";
 import { PageView } from "./page.js";
 import { LaunchView } from "./launch.js";
 import { RosterView } from "./roster.js";
@@ -28,7 +30,7 @@ import { UsageView } from "./usage.js";
 export default class Tern extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    const Face = p.view === "agents" ? RosterView : p.view === "chat" ? ChatView : p.view === "page" ? PageView : p.view === "bots" ? BotList : p.view === "bot" ? BotView : p.view === "bot-edit" ? BotEdit : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "machines" ? MachinesView : p.view === "stack" ? SetupView : p.view === "usage" ? UsageView
+    const Face = p.view === "agents" ? RosterView : p.view === "chat" ? ChatView : p.view === "chat-menu" ? ChatMenu : p.view === "page" ? PageView : p.view === "bots" ? BotList : p.view === "bot" ? BotView : p.view === "bot-edit" ? BotEdit : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "machines" ? MachinesView : p.view === "stack" ? SetupView : p.view === "usage" ? UsageView
       : p.view === "widgets" ? WidgetsView : p.view === "meter" ? MeterView : LaunchView;
     this.face = new Face(p, cx);
   }
