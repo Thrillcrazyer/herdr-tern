@@ -366,7 +366,7 @@ export const undecided = (board, cards, f = fates(board)) => cards.flatMap((c) =
 export function asking(board, f = fates(board)) {
   return cardsOf(board).flatMap((c) => gates(c)).filter((g) => {
     if (g.picked.length || (g.kind === "and" && !g.ai) || f.gone(g)) return false;
-    const prior = g.after.map((x) => f.all.get(x)).filter(Boolean); if (!prior.length && !cardsOf(board).some((c) => link(c).in?.startsWith(`${g.id}:`))) return false;
+    const prior = g.after.map((x) => f.all.get(x)).filter(Boolean); if (!prior.length && !cardsOf(board).some((c) => link(c).in?.startsWith(`${g.id}:`) || heads(link(c), g))) return false;
     if (g.kind === "best" && !prior.some((c) => !f.left(c))) return false;
     return prior.every((c) => (f.end(c) || f.left(c) || (g.kind === "best" && tried(board, c))) && !link(c).old) && !bodyOf(board, g).some((c) => ["doing", "review"].includes(stage(board, c)) || link(c).old);
   });
