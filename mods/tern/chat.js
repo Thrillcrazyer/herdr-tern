@@ -6,6 +6,7 @@ import { theme, settings, window as win, focused, panes, notify, run, exec, setS
 import { AGENTS, agentOf, announce, api, arrived, baseName, drafts, elsewhere, gather, join, leave, next, openChat, openPage, newKey, ownPane, rooms, openTerminal, pickPages } from "./api.js";
 import { botFace, openBot } from "./bots.js";
 import { button, chip, compact, duration, glyph, iconButton, mark, mono, needs, spinner, tint } from "./ui.js";
+import { swatch } from "./palette.js";
 import { begin, body, pieces, prepare } from "./math.js";
 import { GAP, PAD, Window } from "./window.js";
 import { agentsCard, agentsOf, agentsPanel, grouped, runningAgents, syncAgents } from "./agents.js";
@@ -483,7 +484,7 @@ export class ChatView {
           .child(end ? `Worked for ${duration(end.took)}` : "Work")
           .child(div().text_color(t.dim).child(`${tools.length} tool${tools.length === 1 ? "" : "s"}`))
           .when(failed > 0, (e) => e.child(div().text_color(t.blocked).child(`${failed} failed`)))
-          .when(added + removed > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${added}`)).child(div().text_color(t.ansi1).child(`−${removed}`)))) });
+          .when(added + removed > 0, (e) => e.child(div().text_color(swatch("jasmine")).child(`+${added}`)).child(div().text_color(swatch("coral")).child(`−${removed}`)))) });
         for (const e of grouped(work.filter((x) => open || ["plan", "note", "agent"].includes(x.kind)))) out.push(row(e, false));
         const pages = open ? [] : [...new Set(tools.flatMap((e) => e.diffs.map((d) => d.path)).filter(isHtml))];
         if (pages.length) out.push({ key: `${id}-pages`, make: () => this.column(h_flex().flex_wrap().gap(6).children(pages.slice(0, 6).map((p, n) => this.preview(t, `${id}-page-${n}`, p)))) });
@@ -579,7 +580,7 @@ export class ChatView {
       .child(h_flex().id(id).h(28).px(open ? 10 : 0).gap(8).items_center().text_size(12.5).when(body, (el) => el.cursor_pointer().on_click((_e, cx) => { this.open.set(id, !open); cx.notify(); }))
         .child(running ? spinner(t.working) : glyph(TOOL_ICON[e.tool] ?? "tool", 13, color))
         .child(div().min_w(0).truncate().text_color(color).when(e.tool === "execute", (el) => el.font_family(mono()).text_size(12)).child(title))
-        .when(added + removed > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${added}`)).child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${removed}`)))
+        .when(added + removed > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(swatch("jasmine")).child(`+${added}`)).child(div().flex_none().text_size(11.5).text_color(swatch("coral")).child(`−${removed}`)))
         .when(failed, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.blocked).child(e.exit ? `Exit ${e.exit}` : "Failed")))
         .when(e.status === "cancelled", (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child("Cancelled")))
         .when(body, (el) => el.child(glyph(open ? "down" : "right", 10, t.dim)))
@@ -600,7 +601,7 @@ export class ChatView {
   }
 
   diff(t, d) {
-    const paint = { "+": [t.ansi2, tint(t.ansi2, "1a")], "-": [t.ansi1, tint(t.ansi1, "1a")], " ": [t.muted, "#00000000"] };
+    const paint = { "+": [swatch("jasmine"), tint(swatch("jasmine"), "1a")], "-": [swatch("coral"), tint(swatch("coral"), "1a")], " ": [t.muted, "#00000000"] };
     return v_flex().w_full().gap(4).child(div().truncate().text_color(t.dim).child(d.path))
       .child(v_flex().w_full().rounded(6).overflow_hidden().children(d.lines.map((l) => h_flex().w_full().px(6).gap(8).bg(paint[l.t][1]).text_color(paint[l.t][0])
         .child(div().w(8).flex_none().child(l.t)).child(div().flex_1().min_w(0).whitespace_normal().child(l.s || " "))))
