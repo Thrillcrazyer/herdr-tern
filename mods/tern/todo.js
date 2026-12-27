@@ -149,6 +149,9 @@ export class TodoView {
   /** Which file, taken once: the person may go to another Space while something is under way. */
   at() { return { space: this.space, path: t9.spaceFile(appHome(), this.space ? { id: this.space } : null) }; }
 
+  topic() { return active()?.id ?? null; }
+  wake(cx) { this.turn(cx); }
+
   /** Another Space is shown: so is its board. */
   turn(cx) {
     const now = active()?.id ?? null;
@@ -1541,6 +1544,37 @@ export class TodoView {
         .when(kept && this.board.lanes[t9.doneLane(this.board)].cards.length > 0, (e) => { const n = this.board.lanes[t9.doneLane(this.board)].cards.length; return e.child(h_flex().id("todo-clear").flex_none().mt(4).px(8).py(5).gap(8).items_center().rounded(7).cursor_pointer().text_size(11.5).text_color(this.sure ? t.blocked : t.muted).bg(this.sure ? tint(t.blocked, "18") : "#00000000").hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.clear(cx, t9.doneLane(this.board)); }).child(glyph("trash", 11, this.sure ? t.blocked : t.dim)).child(this.sure ? "Click again: they are gone for good" : `Delete the ${n} finished on the board`)); })));
   }
 
+  // ---- deleting whole processes: one, or all of the board
+
+  /** What "wipe:<name>" is about: the process of that idea, the blocks without one ("loose"), or every one ("all"). */
+  doomed(of) { return t9.processesOf(this.board).filter((p) => of === "all" || (p.idea ? t9.nameOf(p.idea) : "loose") === of); }
+  /** Asks first, under the bar. */
+  wipeList(t) {
+    const of = this.menu.slice(5), list = this.doomed(of); if (!list.length) return null;
+    const n = list.reduce((s, p) => s + p.parts.length, 0), at = list.flatMap((p) => p.parts).filter((c) => this.agentAt(c)).length, blocks = `${n} block${n === 1 ? "" : "s"}`, close = (cx) => { this.menu = null; cx.notify(); };
+    const what = of !== "all" ? `Delete ${list[0].idea ? `"${plainOf(list[0].idea)}"` : "what has no idea"} with its ${blocks}?` : `Delete ${list.length === 1 ? "the one process" : `all ${list.length} processes`} on this board, ${blocks}?`;
+    const more = [at && `${at} agent${at === 1 ? " is" : "s are"} still there.`, "This can't be undone. Files that were changed stay.", of === "all" && "Ideas not planned yet stay too."].filter(Boolean).join(" ");
+    return div().id("todo-wipe-back").absolute().left(0).right(0).top(BAR).bottom(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => close(cx))
+      .child(div().absolute().right(8).top(2).w(Math.min(330, this.width - 16)).child(v_flex().id("todo-wipe").w_full().p(10).gap(8).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg().on_click((_e, cx) => cx.stop_propagation())
+        .child(div().whitespace_normal().text_size(12).font_medium().child(what)).child(div().whitespace_normal().text_size(10.5).text_color(t.dim).child(more))
+        .child(h_flex().flex_wrap().justify_end().gap(6).child(button(t, "wipe-not", "Keep", close)).when(at > 0, (e) => e.child(button(t, "wipe-only", "Delete only the blocks", (cx) => this.wipe(cx, list)))).child(button(t, "wipe-yes", at ? "Stop agents and delete" : "Delete", (cx) => this.wipe(cx, list, at > 0), { danger: true, iconName: "trash" })))));
+  }
+  /** Deletes these processes. Agents that only review or decide for them are stopped always, those that do the work with `stop`. */
+  wipe(cx, list, stop = false) {
+    const cards = list.flatMap((p) => [p.idea, ...p.parts]).filter(Boolean), names = cards.map(t9.nameOf), doing = cards.filter((c) => this.agentAt(c)).map((c) => t9.link(c).run), deciding = cards.flatMap((c) => t9.gates(c));
+    this.menu = null; this.close(); this.wire = this.cutting = null;
+    const at = this.at();
+    cx.spawn(async (cx) => {
+      await this.change(cx, (b) => t9.wipe(b, names), at);
+      if (this.space !== at.space || t9.cardsOf(this.board).some((c) => names.includes(t9.nameOf(c)))) return; // it wasn't saved: nothing is stopped
+      for (const c of cards) { if (t9.link(c).auto && t9.link(c).sk) this.suppress(t9.link(c).sk, at.space); this.dismiss(c); }
+      for (const g of deciding) { this.live.delete(`gate:${g.id}`); if (g.rev) this.shut(g.rev); }
+      if (stop) for (const x of doing) this.shut(x);
+      cx.notify();
+    });
+    cx.notify();
+  }
+
   /** How wide a process's head is: what of the flow can be seen without scrolling. */
   headWide(wide) { return Math.min(wide, this.room()); }
 
@@ -1760,7 +1794,8 @@ export class TodoView {
       all.child(h_flex().absolute().left(g.x).top(g.y).h(head).w(own).gap(less ? 3 : 6).items_center().text_size(11).child(div().flex_1().min_w(0).truncate().font_medium().text_color(g.over ? t.dim : t.muted).child(g.idea ? plainOf(g.idea) : "Without an idea"))
         .when(can.length > 1, (e) => e.child(h_flex().id(`all-${g.idea?.id ?? "loose"}`).h(18).px(7).gap(4).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).bg(tint(t.accent, "26")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip(`Start side by side, each with a copy of the code of its own: ${can.map(plainOf).join(", ")}`).on_click((_e, cx) => this.startAll(cx, g.idea)).child(this.many ? spinner(t.accent, 9) : glyph("play", 9, t.accent)).child(less ? String(can.length) : `Start ${can.length} together`)))
         .when(Boolean(g.idea) && !bare, (e) => e.children(this.boxes(t, g.idea, less)))
-        .child(small(key, less ? "+" : "+ Add", "Add a block or a question to this process", this.menu === key ? t.accent : t.muted, (cx) => { this.menu = this.menu === key ? null : key; cx.notify(); })));
+        .child(small(key, less ? "+" : "+ Add", "Add a block or a question to this process", this.menu === key ? t.accent : t.muted, (cx) => { this.menu = this.menu === key ? null : key; cx.notify(); }))
+        .when(!bare, (e) => { const mine = `wipe:${g.idea ? t9.nameOf(g.idea) : "loose"}`; return e.child(iconButton(t, `wipe-${g.idea?.id ?? "loose"}`, "trash", "Delete this whole process", (cx) => { this.menu = this.menu === mine ? null : mine; cx.notify(); }, { on: this.menu === mine, color: t.dim }).size(20)); }));
     }
     const sorted = [...f.lines].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state)).map((l) => { const [x, y] = l.points.at(-1); return { ...l, points: [...l.points.slice(0, -1), l.back ? [x, y - 3] : l.b.type === "option" ? [x, y] : [x - 5, y]] }; }); // a little air before the card
     for (const l of sorted) draw(curve(l.points, l.state === "out"), this.cutting && this.cutting === this.ends(l)?.join(">") ? t.blocked : ink[l.state]);
@@ -2099,7 +2134,8 @@ export class TodoView {
         .on_click((_e, cx) => { this.fold(cx, false); if (this.open !== c.id) this.show(cx, c); }).child(this.sign(t, k, 10)).child(div().min_w(0).truncate().child(plainOf(c))).children(this.news(t, c, k).slice(0, 1)))))
       .when(!folded && (wide || Boolean(this.filter.value())), (e) => e.child(h_flex().h(24).w(wide ? 130 : 90).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(11).text_color(t.foreground))))
       .when(!folded, (e) => e.child(iconButton(t, "todo-hide", "eye-off", p.hideDone ? "Show what is done" : "Hide what is done", (cx) => { save({ hideDone: !p.hideDone }); cx.notify(); }, { on: p.hideDone }))
-        .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" })).child(this.trackButton(t)))
+        .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" }))
+        .when(lanes.some((l) => t9.kindOf(l) !== "idea" && l.cards.length), (x) => x.child(iconButton(t, "todo-wipe-all", "trash", "Delete all processes", (cx) => { this.menu = this.menu === "wipe:all" ? null : "wipe:all"; cx.notify(); }, { on: this.menu === "wipe:all" }))).child(this.trackButton(t)))
       .child(this.autoButton(t, tiny))
       .child(h_flex().id("todo-boss").h(24).px(8).gap(5).flex_none().items_center().rounded(7).cursor_pointer().text_size(11).bg(tint(t.accent, this.boss() ? "26" : "14")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip("Ask about this board, or have it changed: a chat that knows every card and agent here")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.openBoss(cx)).child(this.hiring ? spinner(t.accent, 11) : glyph("bot", 13, t.accent)).when(this.width >= 760, (x) => x.child("Manager")))
@@ -2130,7 +2166,7 @@ export class TodoView {
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) return this.tall(cx, HEIGHT); this.edge = { y: e.position.y, from: this.height }; })
       .on_window_mouse_move((e, cx) => { const g = this.edge; if (!g) return; if (e.pressed_button !== "left") { this.edge = null; return cx.notify(); } this.tall(cx, g.from + (e.position.y - g.y) / zoom()); })
       .on_window_mouse_up("left", (_e, cx) => { if (this.edge) { this.edge = null; cx.notify(); } }));
-    const list = this.menu?.startsWith("add:") ? (full ? null : this.addMenu(t)) : this.menu ? this.pickList(t) : null;
+    const list = this.menu?.startsWith("add:") ? (full ? null : this.addMenu(t)) : this.menu?.startsWith("wipe:") ? this.wipeList(t) : this.menu ? this.pickList(t) : null;
     if (list) root.child(list);
     return root;
   }

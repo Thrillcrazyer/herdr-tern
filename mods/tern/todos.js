@@ -1051,6 +1051,21 @@ export function carry(from, id, to, change = {}) {
   for (const l of from.lanes) for (const c of l.cards) if ((c === idea || link(c).from === id) && !there.has(link(c).id)) { const n = add(to, laneOf(to, kindOf(l)), c.text); n.mark = c.mark; n.body = [...c.body]; setLink(n, change); }
   return idea;
 }
+/** The processes on the board as {idea, parts}; the blocks without an idea are one too, with idea null. */
+export const processesOf = (board) => flow(board).groups.map(({ idea, parts }) => ({ idea, parts }));
+/** What names a card also after others were changed. */
+export const nameOf = (card) => link(card).id ?? card.id;
+/** Deletes the cards with these names, with their questions; what is left no longer waits for them. */
+export function wipe(board, names) {
+  const gone = new Set(names), out = cardsOf(board).filter((c) => gone.has(nameOf(c))), doors = new Set(out.flatMap((c) => gates(c)).map((g) => g.id)), stays = (x) => !gone.has(x);
+  for (const l of board.lanes) l.cards = l.cards.filter((c) => !out.includes(c));
+  for (const c of cardsOf(board)) {
+    const l = link(c), had = gates(c), off = (x) => Boolean(x) && doors.has(x.split(":")[0]);
+    if (had.some((g) => !g.after.every(stays))) setGates(c, had.map((g) => ({ ...g, after: g.after.filter(stays) })));
+    if (!l.after.every(stays) || !l.near.every(stays) || off(l.in) || off(l.loop) || gone.has(l.into)) setLink(c, { after: l.after.filter(stays), near: l.near.filter(stays), in: off(l.in) ? null : l.in, loop: off(l.loop) ? null : l.loop, into: gone.has(l.into) ? null : l.into });
+  }
+  return null;
+}
 /** Takes a process off a board. */
 export function drop(board, id) { for (const l of board.lanes) l.cards = l.cards.filter((c) => link(c).id !== id && link(c).from !== id); }
 
