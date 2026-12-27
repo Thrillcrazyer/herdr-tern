@@ -43,9 +43,9 @@ export class UsageView {
     const now = Date.now(), who = agentOf(a.id), w = nearest(a.windows, now), used = w && Math.round(w.used);
     const color = !w ? t.dim : heat(t, used);
     const value = w ? `${used}%` : a.failed ? "–" : spinner(t.dim, 10);
-    if (rail) return v_flex().id(`use-${a.id}`).items_center().gap(2).child(mark(t, who, 13)).child(div().text_size(10.5).text_color(color).child(value));
+    if (rail) return v_flex().id(`use-${a.id}`).items_center().gap(2).child(mark(t, who, 13, "awake")).child(div().text_size(10.5).text_color(color).child(value));
     return h_flex().id(`use-${a.id}`).h(24).flex_none().gap(7).items_center().text_size(12.5)
-      .child(mark(t, who, 14)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.width < 310 ? who.short : who.name.replace(" Code", "")))
+      .child(mark(t, who, 14, "awake")).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.width < 310 ? who.short : who.name.replace(" Code", "")))
       .child(div().w(34).flex_none().flex().justify_end().font_medium().text_color(color).child(value))
       .child(div().w(28).flex_none().text_size(11).text_color(t.dim).child(w ? brief(w.label) : ""))
       .child(div().w(80).flex_none().text_right().text_size(11).text_color(t.dim).child(w?.resetsAt ? resets(w.resetsAt, now) : ""));
@@ -73,7 +73,7 @@ export class UsageCard {
     return v_flex().id("usage-card").size_full().p(PAD).gap(GAP).bg(t.popover).text_color(t.foreground).text_size(12).overflow_y_scrollbar().children(this.agents.map((a) => {
       const who = agentOf(a.id), list = worth(a.windows);
       return v_flex().id(`card-${a.id}`).flex_none()
-        .child(h_flex().h(HEAD).gap(8).items_center().child(mark(t, who, 14)).child(div().flex_none().font_medium().child(who.name.replace(" Code", "")))
+        .child(h_flex().h(HEAD).gap(8).items_center().child(mark(t, who, 14, "awake")).child(div().flex_none().font_medium().child(who.name.replace(" Code", "")))
           .child(div().id(`card-who-${a.id}`).flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.muted).child(a.account ?? "")))
         .children(list.length ? list.map((x) => {
           const v = nearest([x], now), used = Math.round(v.used);
