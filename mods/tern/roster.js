@@ -8,6 +8,7 @@ import { openBot } from "./bots.js";
 import { helpers, refocus } from "./helpers.js";
 import { gather as readMeters } from "./meters.js";
 import { openSearch } from "./search.js";
+import { hue } from "./spaces.js";
 import { follow, go } from "./trail.js";
 import { glyph, iconButton, mark, sideTheme, spinner, tint } from "./ui.js";
 
@@ -22,6 +23,9 @@ const kept = (name) => { try { const v = JSON.parse(localStorage.getItem(name) ?
 const age = (ms) => { const m = Math.floor(ms / 60000); return m < 1 ? "<1m" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
 // Agents put a spinner or a mark before their title.
 const clean = (s) => String(s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim();
+
+// A shell's own title, "root@host: ~" or the path of a program, says nothing of the work: its Space's name does.
+const bare = (s) => /^[a-z]:[\\/]/i.test(s) || /^[\w.-]+@[\w.-]+(:|$)/.test(s);
 
 function picture(t, p, size) {
   if (!p?.icon) return glyph("terminal", size, t.muted);
@@ -94,6 +98,7 @@ export class RosterView {
   items() {
     const all = panes(), at = new Map(all.map((p) => [p.pane, p])), here = focused()?.pane, pins = shared("tern.pins") ?? {};
     const home = new Map(spaces().flatMap((s) => s.tabs.map((x) => [x.id, s])));
+    const called = (a, { where }) => { const s = clean(a.title); return a.pane_name || (bare(s) && where) || s || a.program?.name || a.address; };
     const place = (pane) => { const s = home.get(at.get(pane)?.tab); return { space: s?.id ?? "", where: s?.name ?? "" }; };
     const live = terminals().filter((k) => k.state === "live" && k.parent), list = agents(), own = new Map(list.map((a) => [a.address, a]));
     const under = (parent, depth = 0) => (depth > 6 ? [] : live.filter((k) => k.parent === parent).flatMap((k) => [
@@ -101,7 +106,7 @@ export class RosterView {
       ...under(k.address, depth + 1)]));
     const helpers = new Map(list.map((a) => [a.address, under(a.address)])), nested = new Set([...helpers.values()].flat().map((k) => k.address));
     const items = [
-      ...list.filter((a) => a.pinned || !nested.has(a.address)).map((a) => ({ id: a.address, kind: "terminal", pane: a.pane, title: a.pane_name || clean(a.title) || a.program?.name || a.address, ...place(a.pane), status: a.status, pinned: a.pinned, focused: a.focused, program: a.program, helpers: helpers.get(a.address), order: a.seq })),
+      ...list.filter((a) => a.pinned || !nested.has(a.address)).map((a) => ({ id: a.address, kind: "terminal", pane: a.pane, title: called(a, place(a.pane)), ...place(a.pane), status: a.status, pinned: a.pinned, focused: a.focused, program: a.program, helpers: helpers.get(a.address), order: a.seq })),
       ...openChats(all).map((c) => ({ id: c.key, kind: "chat", pane: c.pane, title: c.title || agentOf(c.agent).name, ...place(c.pane), folder: baseName(c.cwd), status: CHAT[c.state] ?? "idle", failed: c.state === "failed", pinned: pins[c.key] === true, focused: c.pane === here, agent: agentOf(c.agent), count: c.agents, helpers: [], order: c.opened })),
     ];
     this.settle(items);
@@ -113,7 +118,7 @@ export class RosterView {
   }
 
   /** The list as it is (shell.js): kept, so that a row under the pointer doesn't gather it again. */
-  reads() { follow(); this.model = this.items(); return JSON.stringify([this.model, shared("agents.sort"), layoutOptions()?.helpers, spaces().map((s) => [s.id, s.active])]); }
+  reads() { follow(); this.model = this.items(); return JSON.stringify([this.model, shared("agents.sort"), layoutOptions()?.helpers, spaces().map((s) => [s.id, s.active, hue(s.id)])]); }
 
   pin(x) {
     if (x.kind === "terminal") return run("terminal.pin", { terminal: x.id, pinned: !x.pinned });
@@ -125,25 +130,28 @@ export class RosterView {
     return x.kind === "chat" ? mark(t, x.agent, size) : x.kind === "page" ? glyph(x.pdf ? "read" : "globe", size, t.muted) : picture(t, x.program, size);
   }
 
-  /** `under`: the section it stands in. A state its section names already isn't said again. */
+  /** `under`: the section it stands in. A state its section names already isn't said again. What works, is done or waits has
+   *  two lines, with its Space under its title; what is idle has one, and its Space's color. */
   row(t, x, full, under) {
     const kids = x.helpers.length, forced = x.helpers.some((k) => k.status === "blocked"), folds = kept("roster.helpers");
     const shut = !forced && (folds[x.id] ?? layoutOptions()?.helpers === "folded"), over = this.hovered === x.id;
     const what = { chat: "Chat", terminal: "Terminal", page: x.pdf ? "PDF" : "Page" }[x.kind];
-    const row = h_flex().id(`agent-${x.id}`).h(30).px(8).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
-      .when(x.focused, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).tooltip([what, x.title, x.where, x.folder, x.unread ? "right-click: mark as read" : x.status === "idle" ? "right-click: mark as unread" : null].filter(Boolean).join(" · "))
+    const tall = full && rank(x.status) > 1, calls = x.status === "blocked", since = x.at != null ? age(Date.now() - x.at) : null;
+    const row = h_flex().id(`agent-${x.id}`).h(tall ? 44 : 30).px(8).gap(8).flex_none().items_center().rounded(7).cursor_pointer()
+      .when(calls, (e) => e.bg(tint(t.blocked, "14"))).when(x.focused, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).tooltip([what, x.title, x.where, x.folder, x.unread ? "right-click: mark as read" : x.status === "idle" ? "right-click: mark as unread" : null].filter(Boolean).join(" · "))
       .on_hover((on, cx) => { if (on) this.hovered = x.id; else if (this.hovered === x.id) this.hovered = null; cx.notify(); })
       .on_click(() => run("pane.focus", { pane: x.pane })).when(x.kind !== "page", (e) => e.on_mouse_down("right", () => this.mark(x)))
-      .child(this.icon(t, x, 15))
-      .child(div().flex_1().min_w(0).truncate().text_color(x.focused || rank(x.status) > 1 ? t.foreground : t.muted).child(x.title))
-      .when(Boolean(full && x.where && x.space !== this.now) && !over && this.width >= 230, (e) => e.child(div().flex_none().max_w(this.width < 320 ? 60 : 90).truncate().text_size(11).text_color(t.dim).child(x.where)))
-      .when(x.kind === "terminal" && !over, (e) => e.child(glyph("terminal", 11, t.dim)))
+      .child(h_flex().w(18).flex_none().justify_center().when(x.status === "idle" && !x.focused && !over, (e) => e.opacity(0.6)).child(this.icon(t, x, tall ? 18 : 15)))
+      .child(v_flex().flex_1().min_w(0).gap(1).child(div().w_full().truncate().text_color(x.focused || rank(x.status) > 1 ? t.foreground : t.muted).when(tall, (e) => e.font_medium()).child(x.title))
+        .when(tall, (e) => e.child(h_flex().w_full().gap(5).items_center().text_size(11).text_color(t.dim).when(Boolean(x.space), (e) => e.child(div().size(6).flex_none().rounded(2).bg(hue(x.space))))
+          .child(div().min_w(0).truncate().child([x.where && x.where !== x.title ? x.where : null, since].filter(Boolean).join(" · "))))))
       .when(x.count > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center().text_size(11).text_color(t.working).child(glyph("agents", 11, t.working)).child(String(x.count))))
       .when(kids > 0, (e) => e.child(iconButton(t, `kids-${x.id}`, shut ? "right" : "down", shut ? `Subagents: ${kids}` : "Collapse", (cx) => { localStorage.setItem("roster.helpers", JSON.stringify({ ...folds, [x.id]: !shut })); cx.notify(); }, { disabled: forced })))
       .when(over, (e) => e.child(iconButton(t, `pin-${x.id}`, x.pinned ? "minus" : "up", x.pinned ? "Unpin" : "Pin to the top", () => this.pin(x))))
-      .when(!over && x.at != null, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(age(Date.now() - x.at))))
-      .when(x.kind !== "page" && (x.status !== under || x.failed), (e) => e.child(sign(t, x.status, x.failed)));
-    return [row, ...(shut ? [] : x.helpers.map((k) => h_flex().id(`helper-${x.id}-${k.address}`).h(26).pl(28 + k.depth * 12).pr(8).gap(8).flex_none().items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+      .when(!tall && !over && full && Boolean(x.space), (e) => e.child(div().size(6).flex_none().rounded(2).bg(hue(x.space)).opacity(0.7)))
+      .when(!tall && !over && since != null, (e) => e.child(h_flex().w(24).flex_none().justify_end().text_size(11).text_color(t.dim).child(since)))
+      .when(x.kind !== "page" && x.status !== "idle" && (x.status !== under || x.failed), (e) => e.child(sign(t, x.status, x.failed)));
+    return [row, ...(shut ? [] : x.helpers.map((k) => h_flex().id(`helper-${x.id}-${k.address}`).h(26).pl(34 + k.depth * 12).pr(8).gap(8).flex_none().items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click(() => (k.pane ? run("pane.focus", { pane: k.pane }) : run("terminal.peek", { terminal: k.address })))
       .child(picture(t, k.program, 13)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(k.name)).child(sign(t, k.status))))];
   }
@@ -151,7 +159,6 @@ export class RosterView {
   render() {
     const t = sideTheme(), { items: list, pages } = this.model ?? this.items(), items = [...list], grouped = bySpace(), state = (x) => most([x.status, ...x.helpers.map((k) => k.status)]) ?? "idle";
     const index = new Map(spaces().map((s, i) => [s.id, i]));
-    this.now = spaces().find((s) => s.active)?.id; // its agents don't repeat its name
     items.sort((a, b) => (grouped ? (index.get(a.space) ?? 99) - (index.get(b.space) ?? 99) : rank(state(b)) - rank(state(a)) || b.at - a.at) || b.order - a.order);
     const groups = [], into = (id, label, x) => { const g = groups.find((g) => g.id === id); if (g) g.list.push(x); else groups.push({ id, label, list: [x] }); };
     for (const x of [...items, ...pages].filter((x) => x.pinned)) into("pinned", "Pinned", x);
@@ -174,6 +181,7 @@ export class RosterView {
         return [h_flex().id(`agents-${g.id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().rounded(7).cursor_pointer().text_size(11.5).text_color(["blocked", "done", "working"].includes(g.id) ? t[g.id] : t.muted).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { if (shut) this.folded.delete(g.id); else this.folded.add(g.id); if (g.id === "idle") localStorage.setItem("roster.idle", shut ? "open" : "folded"); cx.notify(); })
           .when(["blocked", "done", "working"].includes(g.id), (e) => e.child(g.id === "working" ? spinner(t.working, 11) : div().size(7).flex_none().rounded(4).bg(t[g.id])))
+          .when(grouped && g.id.startsWith("space-") && g.id !== "space-", (e) => e.child(div().size(7).flex_none().rounded(2).bg(hue(g.id.slice(6)))))
           .child(div().min_w(0).truncate().font_medium().child(g.label)).child(div().text_color(t.dim).child(String(g.list.length))).child(div().flex_1())
           .when(shut && grouped && rank(top) > 1, (e) => e.child(sign(t, top))).when(shut, (e) => e.child(glyph("right", 12, t.dim))),
         ...(shut ? [] : g.list.flatMap((x) => this.row(t, x, !grouped || g.id === "pinned", g.id)))];
