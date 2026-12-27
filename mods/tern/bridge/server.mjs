@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Agent, Chat, AGENTS, DATA, PACKS, available, recentAgents, which } from "./acp.mjs";
 import { fetchFile, installOn, machineOf } from "./remote.mjs";
-import { address, openPage, shotsIn, sweep } from "./page.mjs";
+import { address, openPage, shotsIn, stamp, sweep } from "./page.mjs";
 import { isPdf, openPdf, paint } from "./pdf.mjs";
 import { Bots } from "./bots.mjs";
 import { stats, processes, command as commandOf } from "./stats.mjs";
@@ -221,6 +221,7 @@ function serve() {
       const url = address(target, cwd);
       return isPdf(url) ? openPdf(url) : openPage(url, { dark, home });
     },
+    stamp: async ({ target }) => { let mark = null; try { mark = await stamp(address(target)); } catch {} return { mark }; },
     ...bots.ops,
     stop: () => { setTimeout(quit, 50); },
   };

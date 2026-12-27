@@ -3,7 +3,7 @@ import { div, image } from "gpui-kit";
 import { h_flex, v_flex, Editor, EditorState } from "gpui-base";
 import * as fs from "fs/promises";
 import { appHome, checking, exec, focused, panes, readTextFile, run, settings, shared, theme, writeTextFile, window as win } from "herdr";
-import { MOD, announce, arrived, baseName, ownPane, rooms } from "./api.js";
+import { MOD, announce, api, arrived, baseName, ownPane, rooms } from "./api.js";
 import { fileKind } from "./filekind.js";
 import { lineStart } from "./filesdata.js";
 import { inTab } from "./shell.js";
@@ -52,7 +52,10 @@ export class FileView {
       if (ask.path !== this.path || (ask.on ?? null) !== this.on) this.open(ask.path, ask.on ?? null, ask.line, cx);
       else if (ask.line) this.goTo(ask.line);
     });
-    cx.timer.every(2500, (cx) => { this.present(); if (win()?.visible && this.onScreen() && !this.on) this.recheck(cx); });
+    cx.timer.every(2500, (cx) => { this.present(); if (!win()?.visible || !this.onScreen() || (this.on && Date.now() - (this.far ?? 0) < 10_000)) return;
+      this.far = Date.now();
+      if (this.picture) this.repaint(cx); else this.recheck(cx);
+    });
   }
 
   onScreen() { return inTab(this, focused, panes); }
@@ -150,6 +153,15 @@ export class FileView {
 
   /** What an agent or another program wrote shows by itself, unless there are changes of one's own. */
   async reread() { try { return await readTextFile(this.path, { on: this.on }); } catch { return undefined; } }
+  repaint(cx) {
+    const path = this.path;
+    cx.spawn(async (cx) => {
+      const { mark } = await api("stamp", { target: path }).catch(() => ({}));
+      if (!mark || path !== this.path || this.loading || this.gone) return;
+      if (this.mark?.path !== path) this.mark = { path, now: mark };
+      else if (this.mark.now !== mark) { this.mark.now = mark; this.open(path, this.on, null, cx); }
+    });
+  }
   recheck(cx) {
     if (!this.code || this.dirty || this.saving) return;
     const turn = this.turn;

@@ -3,10 +3,12 @@
 // pages are painted by the bridge as they come into view.
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView, ScrollHandle } from "gpui-base";
-import { theme, settings, appHome, shared, focused, panes, checking, setShared, run, window as win } from "herdr";
+import { exec, theme, settings, appHome, shared, focused, panes, checking, setShared, run, window as win } from "herdr";
 import { announce, api, arrived, openChats, agentOf, ownPane, rooms } from "./api.js";
 import { button, darkGround, iconButton, needs, spinner } from "./ui.js";
 import { inTab } from "./shell.js";
+
+const FAR = 5000, REST = 3000; // how often a file elsewhere is looked at, and the least time between two drawings of a page
 
 export class PageView {
   constructor(p, cx) {
@@ -36,6 +38,7 @@ export class PageView {
     cx.timer.after(60, settle);
     if (p.url) this.open(p.url, cx);
     cx.timer.every(250, (cx) => this.turnPages(cx));
+    cx.timer.every(1000, (cx) => this.follows(cx));
   }
 
   close() { this.gone = true; if (this.pane) rooms.delete(this.pane); announce("tern.pages", this.key, null); }
@@ -56,30 +59,65 @@ export class PageView {
     announce("tern.pages", this.key, { pane: this.pane, from: this.from, title: this.page ? this.page.title || file : null, pdf: this.page?.kind === "pdf" });
   }
 
-  open(target, cx, { back = false, again = false } = {}) {
+  /** How the file shown stands, as text; null for what isn't a file, or isn't there just now. */
+  async mark(target) {
+    if (!this.machine || /^[a-z]+:\/\//i.test(target)) return (await api("stamp", { target })).mark;
+    const path = /^\//.test(target) ? target : `${this.cwd ?? "."}/${target}`;
+    const r = await exec("sh", ["-c", 'stat -c "%Y:%s" "$1" 2>/dev/null || stat -f "%m:%z" "$1"', "tern", path], { on: this.machine, timeout: 10_000 });
+    return r.code === 0 ? r.stdout.trim() : null;
+  }
+
+  /** A page or a PDF that was written again shows by itself, once it has stood still for a look, and stays where it was read. */
+  follows(cx) {
+    const target = this.source, now = Date.now(), far = this.machine && !/^[a-z]+:\/\//i.test(target ?? "");
+    if (!this.page || !target || this.loading || this.asking || /^https?:/i.test(target) || !win()?.visible || !this.onScreen() || now - (this.asked ?? 0) < (far ? FAR : 900) || now - (this.drawn ?? 0) < REST) return;
+    this.asking = true;
+    this.asked = now;
+    cx.spawn(async (cx) => {
+      try {
+        const mark = await this.mark(target);
+        if (mark && target === this.source && !this.loading) {
+          this.seen ??= mark;
+          if (mark !== this.seen && mark === this.before) this.open(target, cx, { again: true, quiet: true });
+          this.before = mark;
+        }
+      } catch {} // the bridge or the computer is away: at the next look
+      this.asking = false;
+    });
+  }
+
+  /** `quiet`: the same page again by itself; what shows stays until the new one is there, and what is typed above too. */
+  open(target, cx, { back = false, again = false, quiet = false } = {}) {
     target = String(target ?? "").trim();
     if (!target) return;
     const turn = this.turn = (this.turn ?? 0) + 1;
     this.loading = target;
-    this.error = this.need = null;
-    this.input.set_value(target);
-    cx.notify();
+    if (!quiet) { this.error = this.need = null; this.input.set_value(target); cx.notify(); }
     cx.spawn(async (cx) => {
+      let mark = null;
       try {
+        mark = await this.mark(target).catch(() => null); // before it is read: a change meanwhile is seen after
         const page = await api("page", { target, cwd: this.cwd, machine: this.machine, dark: darkGround(), home: appHome() });
         if (turn !== this.turn) return;
         if (this.page && !back && this.page.url !== page.url) this.trail.push(this.page.url);
+        const same = again && this.page?.kind === page.kind;
         this.page = page;
-        this.mode = page.kind === "pdf" ? shared("tern.pdfMode") ?? "page" : shared("tern.pageMode") ?? "reader";
-        this.input.set_value(page.url);
+        this.source = target;
+        this.seen = mark;
+        this.tries = 0;
+        if (!same) this.mode = page.kind === "pdf" ? shared("tern.pdfMode") ?? "page" : shared("tern.pageMode") ?? "reader";
+        if (!quiet) this.input.set_value(page.url);
         this.present();
         if (!again) { this.scroll.release(); this.scroll = ScrollHandle.new(); }
         this.error = page.warning ?? null;
-        this.shots = new Map();
-        this.at = 1;
-        this.zoom = 1;
-      } catch (e) { if (turn === this.turn) { this.need = e.need ?? null; this.error = e.need ? null : e.message; } }
-      if (turn === this.turn) this.loading = null;
+        // The old pictures stand until the new ones are painted, so that nothing blinks.
+        this.shots = new Map(same ? [...this.shots].map(([n, s]) => [n, { ...s, width: 0 }]) : []);
+        if (!same) { this.at = 1; this.zoom = 1; }
+      } catch (e) {
+        // Half written, perhaps: what shows stays, and it is tried again a few times.
+        if (quiet && turn === this.turn && (this.tries = (this.tries ?? 0) + 1) < 5) { /* the next look asks again */ }
+        else if (turn === this.turn) { if (quiet) this.seen = mark; this.need = e.need ?? null; this.error = e.need ? null : e.message; } }
+      if (turn === this.turn) { this.loading = null; this.drawn = Date.now(); }
       cx.notify();
     });
   }
