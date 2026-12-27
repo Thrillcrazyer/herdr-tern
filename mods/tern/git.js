@@ -83,6 +83,10 @@ export class GitView {
     });
   }
 
+  onScreen() { return Boolean(this.pin) || visible(this.at0); }
+  topic() { return this.pin ? null : spaces().find((s) => s.active)?.id ?? null; }
+  wake(cx) { if (!this.busy && win()?.visible && this.onScreen() && JSON.stringify(this.where()) !== this.place) cx.spawn((cx) => this.look(cx)); }
+
   // ---- reading
 
   where() {

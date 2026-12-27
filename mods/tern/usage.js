@@ -13,9 +13,10 @@ function follow(face, cx, fresh) {
   const ask = async (cx, fresh = false) => {
     if (face.asking || !win()?.visible) return;
     face.asking = true;
+    const was = face.told;
     try { face.agents = (await api("limits", { fresh })).agents; face.error = null; } catch (e) { face.error = e.message; }
     face.asking = false;
-    cx.notify();
+    if (was !== (face.told = JSON.stringify([face.agents, face.error]))) cx.notify();
   };
   cx.spawn((cx) => ask(cx, fresh));
   cx.timer.every(fresh ? 1000 : EVERY, (cx) => cx.spawn((cx) => ask(cx)));
@@ -30,6 +31,8 @@ export class UsageView {
     this.agents = null;
     if (!checking()) follow(this, cx, false);
   }
+
+  reads() { return String(Math.floor(Date.now() / 60_000)); } // the rest it hears from the bridge
 
   card() {
     const l = this.agents ?? [], height = 2 * PAD + 2 + l.reduce((n, a) => n + HEAD + ROW * Math.max(1, worth(a.windows).length), 0) + GAP * Math.max(0, l.length - 1);

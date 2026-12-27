@@ -33,7 +33,7 @@ Instead of replacing Herdr or forcing you into a separate app, **Tern** extends 
 
 ```text
 ┌───────────────┬─────────────────────────────────────────┬──────────────────┐
-│ Search / Run  │  Tabs                  Files │ Resource │                  │
+│ Search / Run  │  Tabs                  Files │Search│Res│                  │
 ├───────────────┼─────────────────────────────────────────┤   Files Tree     │
 │ Claude│Codex│A│  ▼ TODO Board (Todo │ Doing │ Done)     │ ──────────────── │
 │ Bots          ├────────────────────┬────────────────────┤   Git & Graph    │
@@ -46,10 +46,10 @@ Instead of replacing Herdr or forcing you into a separate app, **Tern** extends 
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left Sidebar**: **Agent usage** (used % and reset time for Claude, Codex and Antigravity), a **Bots** list, Herdr's **Spaces**, and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
+- **Left Sidebar**: **Agent usage** (used % and reset time for Claude, Codex and Antigravity), a **Bots** list, your **Spaces** by machine (agents, commits to push or pull), and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
 - **Main Stage**: Card-styled split panes with customizable gaps (4 / 8 / 12 px), a collapsible **Kanban TODO board** above the panes, and terminal headers/menus upgraded with instant **Chatting** buttons.
-- **Right Side Panel**: Toggle between **Files + Git** (commit graph, working tree, rich diff viewer) and **Resource** (multi-machine CPU/RAM/GPU/VRAM/network monitor).
-- **Bottom Footer (32 px)**: Active folder/branch plus clickable live widgets for CPU, memory, GPU, disk, and clock.
+- **Right Side Panel**: Toggle between **Files + Git** (file tree with a built-in editor, commit graph, working tree, rich diff viewer), **Search** (words in every file, on any machine with git) and **Resource** (multi-machine CPU/RAM/GPU/VRAM/network monitor).
+- **Bottom Footer (32 px)**: Active folder/branch plus clickable live widgets for CPU, memory, GPU, disk, and clock, and **Back / Forward** through the tabs you looked at.
 
 ---
 
@@ -178,6 +178,8 @@ node install.mjs --switch
 | `J` / `K` | Next / previous changed file |
 | `S` / `W` | Toggle side-by-side view / toggle whole-file view |
 | `Ctrl+Shift+L` | Switch Herdr layouts |
+| `Ctrl+S` | Save the file open in a file pane |
+| `tern.search` · `tern.back` · `tern.forward` | Search in files · previous / next tab you looked at *(bindable in `keys.json`)* |
 | `tern.mode` | Command palette action to toggle between terminal and chat *(bindable in `keys.json`, e.g. `ctrl-shift-m`)* |
 
 ---

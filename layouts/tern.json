@@ -388,9 +388,9 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "tern",
                 "props": {
-                  "part": "spaces"
+                  "view": "spaces"
                 }
               }
             },
@@ -560,9 +560,9 @@
                               },
                               "min": 120,
                               "content": {
-                                "mod": "files",
+                                "mod": "tern",
                                 "props": {
-                                  "bare": true
+                                  "view": "files"
                                 }
                               }
                             },
@@ -582,6 +582,16 @@
                               }
                             }
                           ]
+                        },
+                        {
+                          "id": "search",
+                          "type": "block",
+                          "content": {
+                            "mod": "tern",
+                            "props": {
+                              "view": "search"
+                            }
+                          }
                         },
                         {
                           "id": "resources",

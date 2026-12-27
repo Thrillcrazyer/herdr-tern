@@ -103,7 +103,8 @@ export const folderHere = () => { const h = here(); return h.machine ? home() : 
 // ---- who is open: chats and pages say so in shared state, by key
 
 const entries = (name) => { const v = shared(name); return v && typeof v === "object" ? v : {}; };
-export const openChats = () => Object.values(entries("tern.chats")).filter((c) => panes().some((p) => p.pane === c.pane));
+/** `all`: the panes, by who has asked for them already. Each `panes()` copies the whole list. */
+export function openChats(all = panes()) { const at = new Set(all.map((p) => p.pane)); return Object.values(entries("tern.chats")).filter((c) => at.has(c.pane)); }
 
 export function announce(name, key, value) {
   const all = { ...entries(name) };
@@ -127,7 +128,7 @@ export function ownPane(clicked = false) {
   if (making && !clicked) return null;
   const pane = focused()?.pane;
   if (!pane || all.find((p) => p.pane === pane)?.mod !== MOD) return null;
-  const taken = [...Object.values(entries("tern.chats")), ...Object.values(entries("tern.pages"))].some((o) => o.pane === pane);
+  const taken = [...Object.values(entries("tern.chats")), ...Object.values(entries("tern.pages")), ...Object.values(entries("tern.files"))].some((o) => o.pane === pane);
   if (taken && !clicked) return null;
   localStorage.setItem("pane", pane);
   return pane;
@@ -156,7 +157,7 @@ export function otherMode() {
 
 const LEAST = { w: 240, h: 240 };
 
-export const openPages = () => Object.entries(entries("tern.pages")).filter(([, p]) => p.bot == null && panes().some((x) => x.pane === p.pane)).map(([key, p]) => ({ key, ...p }));
+export const openPages = (all = panes()) => Object.entries(entries("tern.pages")).filter(([, p]) => p.bot == null && all.some((x) => x.pane === p.pane)).map(([key, p]) => ({ key, ...p }));
 
 /** A pane's size: a terminal says how many cells it has, about 9 by 21 each. */
 export function roomOf(p) {
@@ -312,3 +313,16 @@ export function openPage(url, { from = null, cwd = null, machine = null, where =
   if (mine) return setShared("tern.goto", { key: mine[0], url, cwd, machine, n: Date.now() });
   place(where, { view: "page", key: newKey(), url, cwd, ...(machine ? { machine } : {}), from }, "Page");
 }
+
+/** Shows a file: a page or a PDF as one, else its text, in the file pane this tab has unless that holds changes not saved. `path` is absolute. */
+export function openFile(path, { on = null, line = null } = {}) {
+  const f = focused(), where = f?.pane ? "right" : "tab";
+  if (/\.(x?html?|pdf)$/i.test(path)) return openPage(path, { machine: on, from: `files-${f?.tab}`, where });
+  const at = new Map(panes().map((p) => [p.pane, p.tab])), mine = Object.entries(entries("tern.files")).filter(([, o]) => at.has(o.pane) && at.get(o.pane) === f?.tab);
+  const spot = mine.find(([, o]) => o.path === path && (o.on ?? null) === on) ?? mine.find(([, o]) => !o.dirty);
+  if (!spot) return place(where, { view: "file", key: newKey(), path, ...(on ? { on } : {}), ...(line ? { line } : {}) }, "File");
+  setShared("tern.show", { key: spot[0], path, on, line, n: Date.now() });
+  run("pane.focus", { pane: spot[1].pane });
+}
+/** The file shown in this tab, for the tree's highlight. */
+export function fileHere(tab = focused()?.tab, all = panes()) { return Object.values(entries("tern.files")).find((o) => all.some((p) => p.pane === o.pane && p.tab === tab)) ?? null; }

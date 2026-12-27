@@ -3,7 +3,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { window as win, agents, focused, layout, panes, openOverlay, layoutOptions, settings, checking } from "herdr";
 import { MOD, api, baseName, openChats } from "./api.js";
-import { glyph, mono, sideTheme, spinner, tint } from "./ui.js";
+import { canGo, go } from "./trail.js";
+import { glyph, iconButton, mono, sideTheme, spinner, tint } from "./ui.js";
 
 const EVERY = 2000;
 export const gb = (n) => { const v = n / 1073741824; return v >= 1000 ? `${(v / 1024).toFixed(1)} TB` : v >= 100 ? `${Math.round(v)} GB` : `${v.toFixed(1)} GB`; };
@@ -20,9 +21,11 @@ function follow(face, cx) {
   const ask = async (cx) => {
     if (face.asking || !win()?.visible) return;
     face.asking = true;
+    const was = face.told;
     try { face.stats = await api("stats"); face.error = null; } catch (e) { face.error = e.message; }
     face.asking = false;
-    cx.notify();
+    // The same numbers aren't drawn again: a drawing is the whole window's.
+    if (was !== (face.told = JSON.stringify([face.stats, face.error]))) cx.notify();
   };
   cx.spawn(ask);
   cx.timer.every(EVERY, (cx) => cx.spawn(ask));
@@ -33,6 +36,14 @@ const barred = (n = layout()) => Boolean(n && !n.hidden && (n.id === "status" ||
 
 export class WidgetsView {
   constructor(_p, cx) { this.width = 1200; if (!checking()) follow(this, cx); }
+
+  /** What the bar says about the window itself. */
+  facts() {
+    const all = panes(), chats = openChats(all), f = focused(), pane = all.find((p) => p.pane === f?.pane), chat = chats.find((c) => c.pane === f?.pane);
+    const list = [...agents().map((a) => a.status), ...chats.map((c) => (c.state === "failed" ? "blocked" : c.state))];
+    return { folder: chat?.cwd ?? pane?.cwd ?? f?.cwd, branch: pane?.branch ?? null, working: list.filter((x) => x === "working").length, blocked: list.filter((x) => x === "blocked").length, barred: barred(), way: canGo() };
+  }
+  reads() { this.now = this.facts(); return JSON.stringify([this.now, layoutOptions(), Math.floor(Date.now() / 60_000)]); }
 
   // A card stands over its widget, at the window's foot.
   card(e, kind) { openOverlay({ mod: MOD, kind: "popup", at: "pointer", width: 340, height: 400, props: { view: "meter", kind } }); }
@@ -45,15 +56,12 @@ export class WidgetsView {
 
   render() {
     const t = sideTheme(), s = this.stats, o = layoutOptions() ?? {}, on = (k) => o[`widget_${k}`] !== false;
-    const f = focused(), pane = panes().find((p) => p.pane === f?.pane), chat = openChats().find((c) => c.pane === f?.pane);
-    const folder = chat?.cwd ?? pane?.cwd ?? f?.cwd, roomy = this.width > 900;
-    const list = [...agents().map((a) => a.status), ...openChats().map((c) => (c.state === "failed" ? "blocked" : c.state))];
-    const working = list.filter((x) => x === "working").length, blocked = list.filter((x) => x === "blocked").length;
+    const { folder, branch, working, blocked, barred, way } = this.now ?? this.facts(), roomy = this.width > 900;
     const time = new Date(), two = (n) => String(n).padStart(2, "0");
     return h_flex().id("tern-widgets").size_full().px(8).gap(2).items_center().text_color(t.muted)
       .on_size_change((z, cx) => { this.width = z.width / (settings()?.zoom ?? 1); cx.notify(); })
       .when(Boolean(folder), (e) => e.child(this.item(t, "w-dir", "terminal", div().max_w(220).truncate().child(baseName(folder)), folder, null)))
-      .when(Boolean(pane?.branch) && !barred(), (e) => e.child(this.item(t, "w-branch", "branch", div().max_w(180).truncate().child(pane.branch), "Git branch", null)))
+      .when(Boolean(branch) && !barred, (e) => e.child(this.item(t, "w-branch", "branch", div().max_w(180).truncate().child(branch), "Git branch", null)))
       .child(div().flex_1())
       .when(working + blocked > 0, (e) => e.child(h_flex().h(24).px(8).gap(6).items_center().flex_none().text_size(11.5)
         .when(working > 0, (x) => x.child(spinner(t.working, 11)).child(`Working ${working}`)).when(blocked > 0, (x) => x.child(div().size(7).rounded(4).bg(t.blocked)).child(`Waiting ${blocked}`))))
@@ -62,7 +70,8 @@ export class WidgetsView {
       .when(Boolean(s?.gpu?.length && on("gpu")), (e) => e.child(this.item(t, "w-gpu", "gpu", div().w(28).text_right().child(`${s.gpu[0].use}%`), `${s.gpu[0].name} · ${gb(s.gpu[0].used)} / ${gb(s.gpu[0].total)}`, (ev) => this.card(ev, "gpu"), roomy ? bars(t, s.history.gpu, 14, 13, 2, 1) : null)))
       .when(Boolean(s?.disk && on("disk") && roomy), (e) => e.child(this.item(t, "w-disk", "disk", gb(s.disk.free), `Disk ${gb(s.disk.free)} free of ${gb(s.disk.total)}`, null)))
       .when(Boolean(!s && this.error), (e) => e.child(this.item(t, "w-error", "close", "Widgets offline", this.error, null)))
-      .when(on("clock"), (e) => e.child(this.item(t, "w-clock", "clock", `${two(time.getHours())}:${two(time.getMinutes())}`, time.toLocaleDateString(), null)));
+      .when(on("clock"), (e) => e.child(this.item(t, "w-clock", "clock", `${two(time.getHours())}:${two(time.getMinutes())}`, time.toLocaleDateString(), null)))
+      .child(iconButton(t, "w-back", "back", "Back to the tab before", () => go(-1), { disabled: !way.back }).size(24)).child(iconButton(t, "w-forward", "right", "Forward", () => go(1), { disabled: !way.forward }).size(24));
   }
 }
 

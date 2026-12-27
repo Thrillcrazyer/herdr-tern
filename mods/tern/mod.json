@@ -9,7 +9,7 @@
   "link_handlers": [
     {
       "kind": "file",
-      "pattern": "(?i)\\.(x?html?|pdf)$"
+      "pattern": "."
     }
   ],
   "palette": [
@@ -33,6 +33,24 @@
       "command": "tern.bots",
       "group": "Agents",
       "words": "bot automation schedule memory session 봇 예약 기억 세션"
+    },
+    {
+      "title": "Tern: Search in Files",
+      "command": "tern.search",
+      "group": "Search",
+      "words": "find grep files 검색 찾기"
+    },
+    {
+      "title": "Tern: Back",
+      "command": "tern.back",
+      "group": "Tabs",
+      "words": "history previous tab 뒤로"
+    },
+    {
+      "title": "Tern: Forward",
+      "command": "tern.forward",
+      "group": "Tabs",
+      "words": "history next tab 앞으로"
     }
   ]
 }
