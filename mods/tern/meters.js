@@ -20,11 +20,11 @@ exit 0`;
 const PS = String.raw`$o=Get-CimInstance Win32_OperatingSystem;$c=(Get-CimInstance Win32_Processor|Measure-Object LoadPercentage -Average).Average;"pct $c $env:NUMBER_OF_PROCESSORS";"mem $($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)";"up $([int]((Get-Date)-$o.LastBootUpTime).TotalSeconds)";Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3'|select -First 4|%{"disk $([math]::Floor($_.Size/1024)) $([math]::Floor($_.FreeSpace/1024)) $($_.DeviceID)"};$n=Get-NetAdapterStatistics -ErrorAction SilentlyContinue;"net $(($n|measure ReceivedBytes -Sum).Sum) $(($n|measure SentBytes -Sum).Sum)";if(Get-Command nvidia-smi -ErrorAction SilentlyContinue){nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,name --format=csv,noheader,nounits|%{"gpu $_"}}`;
 
 // The programs, asked only for the computer that is open: a second of `top`, the largest, and who is on the GPUs.
-const TOP = String.raw`LC_ALL=C top -b -d 1 -n 2 -w 200 2>/dev/null | awk '/^ *PID +USER/{n=0;h=1;next} h&&NF>=12&&n<8{l[n++]="cpu "$1" "$2" "$9" "$6" "$12} END{for(i=0;i<n;i++)print l[i]}'
-ps -eo pid=,user=,pcpu=,rss=,comm= --sort=-rss 2>/dev/null | head -8 | sed 's/^ */mem /'
+const TOP = String.raw`LC_ALL=C top -b -d 1 -n 2 -w 200 2>/dev/null | awk '/^ *PID +USER/{n=0;h=1;next} h&&NF>=12&&n<25{l[n++]="cpu "$1" "$2" "$9" "$6" "$12} END{for(i=0;i<n;i++)print l[i]}'
+ps -eo pid=,user=,pcpu=,rss=,comm= --sort=-rss 2>/dev/null | head -25 | sed 's/^ */mem /'
 command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-compute-apps=pid,used_memory,process_name --format=csv,noheader,nounits 2>/dev/null | sort -t, -k2 -rn | head -8 | while IFS=, read -r p m n; do echo "gpu $p $(ps -o user= -p $p 2>/dev/null || echo -) 0 $m $n"; done
 exit 0`;
-const PSTOP = "Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Property Name,PercentProcessorTime,WorkingSetPrivate | ? { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' } | % { \"$($_.Name)`t$($_.PercentProcessorTime)`t$($_.WorkingSetPrivate)\" }";
+const PSTOP = "Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Property Name,IDProcess,PercentProcessorTime,WorkingSetPrivate | ? { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' } | % { \"$($_.Name)`t$($_.PercentProcessorTime)`t$($_.WorkingSetPrivate)`t$($_.IDProcess)\" }";
 
 export function parse(text) {
   const out = { cpu: null, cores: [], pct: null, count: null, mem: null, swap: null, load: null, up: null, net: null, io: null, disks: [], gpu: [] };
@@ -95,7 +95,7 @@ export function gather() {
     book.set(name, b);
     // A copy of the mod that closed never hears its answer: after a while somebody else asks.
     if (t - b.asking < 30_000) continue;
-    const gap = b.error ? 45_000 : b.points.length === 1 ? 2000 : !seen ? 30_000 : name === open.name ? 4000 : 12_000;
+    const gap = b.error ? 45_000 : b.points.length === 1 ? 2000 : !seen ? 30_000 : name === open.name ? (name ? 4000 : 2000) : 12_000;
     if (t - b.at < gap) continue;
     b.asking = t;
     look(name, b, t);
@@ -125,16 +125,54 @@ export function parseTop(text) {
   return out;
 }
 
-/** The programs on a computer, for the list under its graphs. */
-export async function programs(name) {
+/** The programs on a computer: {cpu, mem, gpu}, each the largest first. */
+async function programs(name) {
   if (!name) {
-    const r = await api("processes"), n = book.get("")?.now?.count ?? 1, to = (x) => ({ name: x.count > 1 ? `${x.name} ×${x.count}` : x.name, cores: x.cpu * n / 100, mem: x.mem });
+    const r = await api("processes"), n = book.get("")?.now?.count ?? 1, to = ({ cpu, pids, ...x }) => ({ ...x, pid: pids[0], pids, cores: cpu * n / 100 });
     return { cpu: r.cpu.map(to), mem: r.mem.map(to), gpu: [] };
   }
   const r = await ask(name, TOP, PSTOP, (s) => s.trim());
   if (!r.windows) return parseTop(r.text);
   const by = new Map();
-  for (const l of r.text.split(/\r?\n/)) { const [a, c, m] = l.split("\t"); if (m == null) continue; const k = a.replace(/#\d+$/, ""), g = by.get(k) ?? { name: k, cores: 0, mem: 0 }; g.cores += Number(c) / 100; g.mem += Number(m); by.set(k, g); }
-  const top = (k) => [...by.values()].sort((a, b) => b[k] - a[k]).slice(0, 8);
+  for (const l of r.text.split(/\r?\n/)) { const [a, c, m, pid] = l.split("\t"); if (pid == null) continue; const k = a.replace(/#\d+$/, ""), g = by.get(k) ?? { name: k, cores: 0, mem: 0, count: 0, pid: Number(pid) }; g.cores += Number(c) / 100; g.mem += Number(m); g.count++; by.set(k, g); }
+  const top = (k) => [...by.values()].sort((a, b) => b[k] - a[k]).slice(0, 25);
   return { cpu: top("cores"), mem: top("mem"), gpu: [] };
+}
+
+/** One look at the programs added to those before: each has a `key` and its `points`, the figures over time. */
+export function follow(before, { cpu, mem, gpu }, at) {
+  const keyOf = (r) => (r.count ? r.name : `${r.pid} ${r.name}`), rows = new Map(), old = new Map((before ?? []).map((r) => [r.key, r]));
+  for (const r of cpu) rows.set(keyOf(r), { ...r });
+  // One that only the list by memory has: `ps` tells its average since it began, so with a list by CPU it counts as idle.
+  for (const r of mem) if (!rows.has(keyOf(r))) rows.set(keyOf(r), { ...r, cores: cpu.length && !r.count ? 0 : r.cores });
+  for (const r of gpu) { const k = keyOf(r), was = rows.get(k); rows.set(k, { ...(was ?? { ...r, mem: null }), vram: r.mem }); }
+  for (const [key, r] of rows) { r.key = key; r.points = [...(old.get(key)?.points ?? []).filter((p) => at - p.at < LOOKBACK), { at, cores: r.cores, mem: r.mem, vram: r.vram ?? null }]; }
+  // Those that fell off the lists are kept a while: they come back with their past.
+  for (const [key, r] of old) if (!rows.has(key) && at - (r.gone ?? at) < 60_000) rows.set(key, { ...r, gone: r.gone ?? at, points: [...r.points, { at, cores: 0, mem: null, vram: null }] });
+  return [...rows.values()];
+}
+const LOOKBACK = 900_000;
+
+/** The largest by `k`, going by the last few looks: a list that jumps at each can't be read. */
+export function largest(rows, k, count = 8) {
+  const of = (r) => { const l = r.points.slice(-3).map((p) => p[k]).filter((v) => v != null); return l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0; };
+  return rows.filter((r) => !r.gone).map((r) => [of(r), r]).filter(([v]) => v > (k === "cores" ? 0.005 : 0)).sort((a, b) => b[0] - a[0]).slice(0, count).map(([, r]) => r);
+}
+
+export const tops = new Map(); // machine -> {rows, at, asking, took, error}
+/** Looks at the programs of the computer that is shown, when it is time to. */
+export function survey(name) {
+  const top = tops.get(name) ?? { rows: null, at: 0, asking: 0, took: 0, error: null }, t = Date.now();
+  tops.set(name, top);
+  if (!book.get(name)?.now || t - top.asking < 30_000 || t - top.at < Math.max(top.error ? 15_000 : 2500, 2 * top.took)) return;
+  top.asking = t;
+  programs(name).then((r) => { if (top.asking === t) { top.at = Date.now(); top.rows = follow(top.rows, r, top.at); top.error = null; } }, (e) => { if (top.asking === t) { top.at = Date.now(); top.error = e.message; } })
+    .then(() => { if (top.asking === t) { top.took = Date.now() - t; top.asking = 0; } });
+}
+
+/** The command line of a program, or null. */
+export async function command(name, pid) {
+  if (!name) return (await api("command", { pid })).command;
+  const r = await ask(name, `ps -o args= -p ${Number(pid)} || echo`, `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CommandLine`, () => true);
+  return r.text.trim().slice(0, 600) || null;
 }
