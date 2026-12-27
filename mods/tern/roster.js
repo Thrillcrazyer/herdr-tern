@@ -7,7 +7,7 @@ import { agentOf, baseName, openChats, openPages, otherMode, reap, unstick } fro
 import { openBot } from "./bots.js";
 import { helpers, refocus } from "./helpers.js";
 import { gather as readMeters } from "./meters.js";
-import { herd, herdy } from "./herd.js";
+import { grown, herd, herdy } from "./herd.js";
 import { openSearch } from "./search.js";
 import { hue } from "./spaces.js";
 import { follow, go } from "./trail.js";
@@ -143,7 +143,7 @@ export class RosterView {
       .when(calls, (e) => e.bg(tint(t.blocked, "14"))).when(x.focused, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).tooltip([what, x.title, x.where, x.folder, x.unread ? "right-click: mark as read" : x.status === "idle" ? "right-click: mark as unread" : null].filter(Boolean).join(" · "))
       .on_hover((on, cx) => { if (on) this.hovered = x.id; else if (this.hovered === x.id) this.hovered = null; cx.notify(); })
       .on_click(() => run("pane.focus", { pane: x.pane })).when(x.kind !== "page", (e) => e.on_mouse_down("right", () => this.mark(x)))
-      .child(h_flex().w(18).flex_none().justify_center().when(x.status === "idle" && !x.focused && !over, (e) => e.opacity(0.6)).child(this.icon(t, x, tall ? 18 : 15)))
+      .child(h_flex().w(tall ? 26 : 18).flex_none().justify_center().when(x.status === "idle" && !x.focused && !over, (e) => e.opacity(0.6)).child(this.icon(t, x, x.kind === "page" ? 15 : !tall ? 15 : x.kind === "chat" || herdy(x.program?.icon) ? 26 : 18)))
       .child(v_flex().flex_1().min_w(0).gap(1).child(div().w_full().truncate().text_color(x.focused || rank(x.status) > 1 ? t.foreground : t.muted).when(tall, (e) => e.font_medium()).child(x.title))
         .when(tall, (e) => e.child(h_flex().w_full().gap(5).items_center().text_size(11).text_color(t.dim).when(Boolean(x.space), (e) => e.child(div().size(6).flex_none().rounded(2).bg(hue(x.space))))
           .child(div().min_w(0).truncate().child([x.where && x.where !== x.title ? x.where : null, since].filter(Boolean).join(" · "))))))
@@ -155,7 +155,7 @@ export class RosterView {
       .when(x.kind !== "page" && x.status !== "idle" && (x.status !== under || x.failed), (e) => e.child(sign(t, x.status, x.failed)));
     return [row, ...(shut ? [] : x.helpers.map((k) => h_flex().id(`helper-${x.id}-${k.address}`).h(26).pl(34 + k.depth * 12).pr(8).gap(8).flex_none().items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click(() => (k.pane ? run("pane.focus", { pane: k.pane }) : run("terminal.peek", { terminal: k.address })))
-      .child(picture(t, k.program, 13, k.status)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(k.name)).child(sign(t, k.status))))];
+      .child(picture(t, k.program, grown(13, k.status), k.status)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(k.name)).child(sign(t, k.status))))];
   }
 
   render() {
@@ -171,7 +171,7 @@ export class RosterView {
       .on_size_change((s, cx) => { const w = s.width / (settings()?.zoom ?? 1); if (Math.abs(w - this.width) > 1) { this.width = w; cx.notify(); } });
     if (this.width < 130) return root.child(v_flex().id("tern-agents").flex_1().min_h(0).py(6).gap(1).overflow_y_scrollbar().children(groups.flatMap((g) => g.list).map((x) => h_flex().flex_none().justify_center()
       .child(h_flex().id(`agent-${x.id}`).w(36).h(26).gap(3).items_center().justify_center().rounded(6).cursor_pointer().when(x.focused, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).tooltip([x.title, x.where].filter(Boolean).join(" · "))
-        .on_click(() => run("pane.focus", { pane: x.pane })).child(this.icon(t, x, 15)).when(rank(x.status) > 1, (e) => e.child(div().size(6).flex_none().rounded(3).bg(t[x.status])))))));
+        .on_click(() => run("pane.focus", { pane: x.pane })).child(this.icon(t, x, grown(15, x.status))).when(rank(x.status) > 1, (e) => e.child(div().size(6).flex_none().rounded(3).bg(t[x.status])))))));
     const need = items.filter((x) => state(x) === "blocked").length;
     return root
       .child(h_flex().h(30).mt(6).mx(8).px(8).gap(6).flex_none().items_center().text_size(11.5).font_medium().text_color(t.muted).child("Agents")

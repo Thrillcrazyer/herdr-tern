@@ -3,11 +3,11 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home } from "herdr";
 import { agentIn, chatBeside, chatIcon, pickAgent } from "./chat.js";
-import { herd, herdy } from "./herd.js";
+import { grown, herd, herdy } from "./herd.js";
 
 function icon(p, size, color, status) {
   if (!p?.icon) return null;
-  if (herdy(p.icon)) return herd(herdy(p.icon), size, status, color);
+  if (herdy(p.icon)) return herd(herdy(p.icon), grown(size, status), status, color);
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
