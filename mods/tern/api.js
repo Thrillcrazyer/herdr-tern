@@ -179,8 +179,8 @@ export async function pickPages(where = placeNow(), from = null) {
 }
 
 /** The pane to split in a tab, so that all stay about as large, and which way. */
-function roomiest(tab) {
-  const all = panes().filter((p) => p.tab === tab).map((p) => ({ pane: p.pane, ...roomOf(p) })).filter((r) => r.w).sort((a, b) => b.w * b.h - a.w * a.h);
+function roomiest(tab, but = null) {
+  const all = panes().filter((p) => p.tab === tab && p.pane !== but).map((p) => ({ pane: p.pane, ...roomOf(p) })).filter((r) => r.w).sort((a, b) => b.w * b.h - a.w * a.h);
   for (const r of all) {
     const wide = r.w > r.h * 1.15, right = r.w / 2 >= (r.cells ? 340 : LEAST.w), down = r.h / 2 >= LEAST.h;
     if (right || down) return { pane: r.pane, direction: (wide && right) || !down ? "right" : "down" };
@@ -193,7 +193,10 @@ function roomiest(tab) {
 const jobs = [];
 let making = null; // {key, at, before}
 
+/** `where`: one of PLACES, or {bot: id} for the bots' own Space (below). */
 export function place(where, props, name) {
+  // A double click asks twice for a bot's page.
+  if (where?.bot && props.view === "bot" && (jobs.some((j) => j.where?.bot === where.bot && j.props.view === "bot") || (making?.page === where.bot && Date.now() - making.at < 3000))) return;
   jobs.push({ where, props, name });
   if (!making || Date.now() - making.at > 3000) more();
 }
@@ -203,6 +206,7 @@ export function more() {
   making = null;
   const job = jobs.shift();
   if (!job) return;
+  if (job.where?.bot) return inBots(job);
   making = { key: job.props.key, at: Date.now(), before: new Set(panes().map((p) => p.pane)) };
   const { where, props, name } = job, tab = focused()?.tab;
   if (where === "right" || where === "down") return run("pane.split", { direction: where, mod: MOD, props });
@@ -218,9 +222,51 @@ export function more() {
   run("pane.split", { pane: spot.pane, direction: spot.direction, mod: MOD, props });
 }
 
+// ---- the bots' own Space, "Bot" on this computer: a tab for each bot, its page with its chats beside it
+
+const HERE = "tern.bots.space"; // its id, so that it may be renamed
+let roomAsked = 0, spare = null; // a new Space comes with a terminal, which goes once a bot is in
+export function botSpace() {
+  const all = spaces().filter((s) => !s.machine), kept = shared(HERE), s = all.find((x) => x.id === kept) ?? all.find((x) => x.named && x.name === "Bot") ?? null;
+  if (s && s.id !== kept) setShared(HERE, s.id);
+  return s;
+}
+/** A bot's open page; one in that Space before any other. */
+export function botPage(id) {
+  const at = new Map(panes().map((p) => [p.pane, p.tab])), all = Object.values(entries("tern.pages")).filter((p) => p.bot === id && at.has(p.pane)), tabs = new Set(botSpace()?.tabs.map((x) => x.id));
+  return all.find((p) => tabs.has(at.get(p.pane))) ?? all[0] ?? null;
+}
+
+function inBots(job) {
+  const { where, props, name } = job, space = botSpace();
+  if (!space) {
+    // Made once; this goes on when it is there (unstick), and in the shown Space when it doesn't come.
+    if (!roomAsked) { roomAsked = Date.now(); run("space.new", { name: "Bot", folder: home(), machine: "" }); }
+    if (Date.now() - roomAsked < 6000) return void jobs.unshift(job);
+    roomAsked = 0;
+    jobs.unshift({ ...job, where: "tab" });
+    return more();
+  }
+  if (roomAsked) { spare = space.tabs.length === 1 ? space.tabs[0].id : null; roomAsked = 0; }
+  making = { key: props.key, at: Date.now(), before: new Set(panes().map((p) => p.pane)), page: props.view === "bot" ? where.bot : null };
+  const page = props.view === "chat" ? botPage(where.bot) : null, tab = page && panes().find((p) => p.pane === page.pane)?.tab;
+  if (!tab || !space.tabs.some((x) => x.id === tab)) return run("tab.new", { space: space.id, name, mod: MOD, props });
+  // The first chat stands right of the page; the next ones share that side.
+  const chats = panes().filter((p) => p.tab === tab && p.pane !== page.pane), spot = chats.length ? roomiest(tab, page.pane) : { pane: page.pane, direction: "right" };
+  if (!spot) return run("tab.new", { space: space.id, name, mod: MOD, props });
+  const r = rooms.get(spot.pane);
+  if (r) rooms.set(spot.pane, spot.direction === "right" ? { ...r, w: r.w / 2 } : { ...r, h: r.h / 2 });
+  run("pane.focus", { pane: spot.pane });
+  run("pane.split", { pane: spot.pane, direction: spot.direction, mod: MOD, props });
+}
+
 /** Nothing arrived (the command failed, or the window was busy): go on without it. */
-export function unstick() { if (making && Date.now() - making.at > 3000) more(); }
-export function arrived(key) { if (making?.key === key) more(); }
+export function unstick() { if (making ? Date.now() - making.at > 3000 : roomAsked && (botSpace() || Date.now() - roomAsked > 6000)) more(); }
+export function arrived(key) {
+  if (making?.key !== key) return;
+  if (spare) { run("tab.close", { id: spare }); spare = null; }
+  more();
+}
 
 /** `at`: {cwd, machine}, by default where the person is. */
 export function openChat(agent, where = placeNow(), at = here(), past = {}) {

@@ -4,6 +4,7 @@ import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, checking, focused, layoutOptions, nextCommand, openOverlay, panes, run, setAgentOrder, setShared, shared, spaces, terminals, theme, settings, window as win } from "herdr";
 import { agentOf, baseName, openChats, openPages, otherMode, reap, unstick } from "./api.js";
+import { openBot } from "./bots.js";
 import { helpers, refocus } from "./helpers.js";
 import { gather as readMeters } from "./meters.js";
 import { glyph, iconButton, mark, spinner, tint } from "./ui.js";
@@ -44,7 +45,7 @@ export class RosterView {
     cx.timer.every(700, () => { unstick(); helpers(); reap(); });
     cx.timer.every(40, () => refocus());
     cx.timer.every(2000, () => readMeters()); // the Resource panel's graphs go on while it is closed
-    cx.spawn(async () => { for (;;) if (await nextCommand() === "mode") otherMode(); });
+    cx.spawn(async () => { for (;;) { const c = await nextCommand(); if (c === "mode") otherMode(); else if (c === "bots") openBot(); } });
   }
 
   /** Idle agents marked unread are drawn as done until they're looked at again. A terminal's mark is the

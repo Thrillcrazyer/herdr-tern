@@ -84,6 +84,9 @@ const TOLD_TAG = /<tern-bot>[\s\S]*?<\/tern-bot>\s*/g;
 /** The text outside code, where a tag is meant and not shown. */
 const outside = (text, fn) => text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).map((s, i) => (i % 2 ? s : fn(s))).join("");
 
+/** The last answer in one line, for the routine's row. */
+const said = (chat) => { const text = chat.entries.findLast((e) => e.kind === "assistant" && e.text?.trim())?.text; return text ? line(text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(#+|[-*>]|\d+\.)\s+/gm, "").replace(/[*_`]{1,3}/g, ""), 240) || undefined : undefined; };
+
 class BotChat extends Chat {
   constructor(options, bots, bot, spec) {
     super(options, (entry) => bots.keep(bot, entry), ...(spec ? [spec] : []));
@@ -250,7 +253,8 @@ export class Bots {
     if (!old) {
       mkdirSync(this.dir(bot), { recursive: true });
       this.record(bot, { home: true });
-      for (const s of schedules) bot.automations.push({ id: newId(), name: line(s.name, 60), prompt: String(s.prompt), cron: checked(s.when), enabled: false, proposed: true, nextAt: null, runs: [] });
+      // One the person left on in the dialog starts at once.
+      for (const s of schedules) { const cron = checked(s.when), on = s.on === true; bot.automations.push({ id: newId(), name: line(s.name, 60), prompt: String(s.prompt), cron, enabled: on, proposed: !on, nextAt: on ? nextRun(cron) : null, runs: [] }); }
       write(join(this.dir(bot), "MEMORY.md"), "");
       this.all.set(bot.id, bot);
     } else if (moved) {
@@ -466,7 +470,7 @@ For a longer change in a git repository, start a worker in a worktree of its own
     chat.run = null;
     if (a) {
       const r = a.runs.find((x) => x.state === "running");
-      if (r) Object.assign(r, { state: reason === "end_turn" ? "done" : reason === "cancelled" ? "cancelled" : "failed", took: Date.now() - r.at, error: error ? line(error, 300) : undefined });
+      if (r) Object.assign(r, { state: reason === "end_turn" ? "done" : reason === "cancelled" ? "cancelled" : "failed", took: Date.now() - r.at, error: error ? line(error, 300) : undefined, said: said(chat) });
       a.running = null;
     }
     this.save(bot);

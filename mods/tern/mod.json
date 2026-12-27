@@ -30,15 +30,7 @@
     },
     {
       "title": "Tern: Bots",
-      "command": "tab.new",
-      "args": {
-        "name": "Bots",
-        "mod": "tern",
-        "props": {
-          "view": "bot",
-          "key": "bots"
-        }
-      },
+      "command": "tern.bots",
       "group": "Agents",
       "words": "bot automation schedule memory session 봇 예약 기억 세션"
     }
