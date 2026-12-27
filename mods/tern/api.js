@@ -159,7 +159,7 @@ const LEAST = { w: 240, h: 240 };
 export const openPages = () => Object.entries(entries("tern.pages")).filter(([, p]) => p.bot == null && panes().some((x) => x.pane === p.pane)).map(([key, p]) => ({ key, ...p }));
 
 /** A pane's size: a terminal says how many cells it has, about 9 by 21 each. */
-function roomOf(p) {
+export function roomOf(p) {
   const known = rooms.get(p.pane), x = !known && p.terminal ? terminals().find((k) => k.address === p.terminal) : null;
   return known ?? (x?.cols && x.rows ? { w: x.cols * 9 + 16, h: x.rows * 21 + 40, cells: true } : null);
 }

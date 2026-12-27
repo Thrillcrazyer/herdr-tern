@@ -164,6 +164,7 @@ export function remove(board, id) {
   const f = find(board, id), own = f && link(f.card);
   if (!f) return null;
   board.lanes[f.lane].cards.splice(f.at, 1);
+  tidyOption(board, own.in);
   // A choice that came after it comes after what was before it.
   if (own.id) for (const c of cardsOf(board)) { const had = gates(c); if (had.some((g) => g.after.includes(own.id))) setGates(c, had.map((g) => ({ ...g, after: [...new Set(g.after.flatMap((x) => (x === own.id ? own.after : [x])))] }))); }
   if (own.id) for (const c of cardsOf(board)) { const l = link(c); if (l.after.includes(own.id)) setLink(c, { after: [...new Set(l.after.flatMap((x) => (x === own.id ? own.after : [x])))] }); }
@@ -173,7 +174,7 @@ export function remove(board, id) {
 /** A card's lines below its first: tasks among them are subtasks, the rest its notes. */
 export const subs = (card) => card.body.map((l, i) => { const m = SUB.exec(l); return m ? { at: i, done: isDone(m[2]), text: m[4] } : null; }).filter(Boolean);
 const STACK = /^\s*<!-- stack:([a-z0-9]+) -->\s*$/; // the card's stack (stack.js), out of a reader's sight
-const LINK = /^\s*<!-- flow((?: [a-z]+=[^\s>]*)*) -->\s*$/, GATE = /^\s*<!-- gate id=(\S+) kind=(xor|or) after=(\S*) picked=(\S*) \| (.*) -->\s*$/, ASKED = /^\s*<!-- asked at=(\d*) turn=(\d*) run=([^\s>]*) \| (.*) -->\s*$/, RESULT = /^\s*<!-- result \| (.*) -->\s*$/, own = (l) => STACK.test(l) || RESULT.test(l) || LINK.test(l) || ASKED.test(l) || GATE.test(l);
+const LINK = /^\s*<!-- flow((?: [a-z]+=[^\s>]*)*) -->\s*$/, GATE = /^\s*<!-- gate id=(\S+) kind=(xor|or|and) after=(\S*) picked=(\S*) \| (.*) -->\s*$/, ASKED = /^\s*<!-- asked at=(\d*) turn=(\d*) run=([^\s>]*) \| (.*) -->\s*$/, RESULT = /^\s*<!-- result \| (.*) -->\s*$/, REVIEW = /^\s*<!-- review \| (.*) -->\s*$/, own = (l) => STACK.test(l) || REVIEW.test(l) || RESULT.test(l) || LINK.test(l) || ASKED.test(l) || GATE.test(l);
 export const stackOf = (card) => card.body.map((l) => STACK.exec(l)?.[1]).find(Boolean) ?? null;
 export function setStack(card, id) { card.body = card.body.filter((l) => !STACK.test(l)); if (id) card.body.push(`  <!-- stack:${id} -->`); return card; }
 export const notes = (card) => card.body.filter((l) => !SUB.test(l) && !own(l)).map((l) => l.replace(/^(\t| {1,4})/, "")).join("\n").trim();
@@ -190,7 +191,11 @@ export function dropSub(card, at) { card.body.splice(at, 1); return card; }
 export function addNote(card, text) { const had = notes(card), more = String(text ?? "").trim(); return more ? setNotes(card, had ? `${had}\n\n${more}` : more) : card; }
 
 // ---- the flow. A card keeps, in a comment under it: its own id, the cards it comes after, the idea it came from and
-// its place among that one's (n), the chat that shapes an idea, the tab its agent runs in and since when.
+// its place among that one's (n), the chat that shapes an idea, the tab its agent runs in, since when and in which folder
+// (dir). `me`: the person does it, not an agent. On an idea, `hold`: its steps don't start by themselves.
+// `look` and `ai`, "1" or "0", on an idea or on one card against it: the person checks, another agent reviews. How that review
+// stands: `rs` (on, ok, held: the person has to look), `rev` its terminal, `rat` since when, `tries` how often it was sent back.
+// `stale`: what its agent said it did is from before the last fix.
 
 export const newId = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
 export const cardsOf = (board) => board.lanes.flatMap((l) => l.cards);
@@ -199,22 +204,27 @@ const open = (x) => { try { return x ? JSON.parse(decodeURIComponent(x)) : null;
 export function link(card) {
   const m = card.body.map((l) => LINK.exec(l)?.[1]).find((x) => x != null) ?? "", v = Object.fromEntries(m.trim().split(" ").filter(Boolean).map((x) => { const at = x.indexOf("="); return [x.slice(0, at), x.slice(at + 1)]; }));
   return { id: v.id || null, after: v.after ? v.after.split(",") : [], near: v.near ? v.near.split(",") : [], in: v.in || null, into: v.into || null, from: v.from || null, n: Number(v.n) || 0, chat: v.chat || null, run: v.run || null, did: v.did || null, at: Number(v.at) || 0, on: Number(v.on) || 0, keep: v.keep || null,
-    by: v.by || null, found: v.found ? v.found.split(",") : [], skip: open(v.skip), copy: open(v.copy), turn: Number(v.turn) || 0, fresh: Boolean(v.fresh) };
+    by: v.by || null, found: v.found ? v.found.split(",") : [], skip: open(v.skip), copy: open(v.copy), turn: Number(v.turn) || 0, fresh: Boolean(v.fresh), me: Boolean(v.me), hold: Boolean(v.hold), dir: open(v.dir),
+    look: v.look || null, ai: v.ai || null, rs: v.rs || null, rev: v.rev || null, rat: Number(v.rat) || 0, tries: Number(v.tries) || 0, stale: Boolean(v.stale) };
 }
 export function setLink(card, change) {
   const v = { ...link(card), ...change };
   v.id ??= newId();
   card.body = card.body.filter((l) => !LINK.test(l));
-  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : k === "fresh" ? (v[k] ? 1 : "") : k === "skip" || k === "copy" ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
+  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "hold", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "hold", "stale"].includes(k) ? (v[k] ? 1 : "") : k === "dir" || k === "skip" || k === "copy" ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
   return card;
 }
 /** What its agent said it did, for the to-dos after it, or "". Commands stay as they are: only what would end the comment changes. */
 export const resultOf = (card) => card.body.map((l) => RESULT.exec(l)?.[1]).find(Boolean) ?? "";
-export function setResult(card, text) {
-  const s = String(text ?? "").replace(/\s+/g, " ").replace(/--(!?)>/g, "--$1›").trim().slice(0, 1500);
-  card.body = [...card.body.filter((l) => !RESULT.test(l)), ...(s ? [`  <!-- result | ${s} -->`] : [])];
+const setLine = (card, is, name, text, n) => {
+  const s = String(text ?? "").replace(/\s+/g, " ").replace(/--(!?)>/g, "--$1›").trim().slice(0, n);
+  card.body = [...card.body.filter((l) => !is.test(l)), ...(s ? [`  <!-- ${name} | ${s} -->`] : [])];
   return card;
-}
+};
+export const setResult = (card, text) => setLine(card, RESULT, "result", text, 1500);
+/** What the agent that reviewed it said, or "". */
+export const reviewOf = (card) => card.body.map((l) => REVIEW.exec(l)?.[1]).find(Boolean) ?? "";
+export const setReview = (card, text) => setLine(card, REVIEW, "review", text, 3000);
 /** What a card's agent was asked after its first task: [{at, turn, run, text}]. `turn`: which of the agent's turns in that tab
  *  it was, 0 until the agent took it up. */
 export const asked = (card) => card.body.map((l) => ASKED.exec(l)).filter(Boolean).map((m) => ({ at: Number(m[1]) || 0, turn: Number(m[2]) || 0, run: m[3], text: m[4] }));
@@ -222,6 +232,8 @@ export function setAsked(card, list) {
   card.body = [...card.body.filter((l) => !ASKED.test(l)), ...list.map((x) => `  <!-- asked at=${x.at} turn=${x.turn} run=${x.run ?? ""} | ${x.text.replace(/\s+/g, " ").replace(/--+/g, "—").replace(/>/g, "›").trim().slice(0, 600)} -->`)];
   return card;
 }
+/** The card's agent is known by another name from now on. */
+export const moved = (card, run) => { const was = link(card).run; setAsked(card, asked(card).map((x) => (x.run === was ? { ...x, run } : x))); return setLink(card, { run }); };
 /** Which turn of the agent in the card's tab was last accounted for: the first is the task itself, or the one it had it at
  *  when the agent was at the to-do before already (`turn`). */
 export const turnOf = (card) => Math.max(1, link(card).turn, ...asked(card).filter((x) => x.run === link(card).run).map((x) => x.turn));
@@ -257,6 +269,20 @@ export function setGates(idea, list) {
   idea.body = [...idea.body.filter((l) => !GATE.test(l)), ...list.map((g) => `  <!-- gate id=${g.id} kind=${g.kind} after=${g.after.join(",")} picked=${g.picked.join(",")} | ${[g.question, ...g.options].map(safe).join(" || ")} -->`)];
   return idea;
 }
+/** An option's name: its own, or that of the to-dos behind it. */
+export const labelOf = (board, g, n) => g.options[n] || cardsOf(board).filter((c) => link(c).in === `${g.id}:${n}`).map((c) => meta(c.text).plain).join(", ") || "Nothing";
+/** Takes an option away; its to-dos stay, and no longer hang on the choice. */
+export function dropOption(board, id, n) {
+  const idea = cardsOf(board).find((c) => gates(c).some((g) => g.id === id)), down = (x) => (x > n ? x - 1 : x);
+  if (!idea) return null;
+  for (const c of cardsOf(board)) { const [g, x] = (link(c).in ?? "").split(":"); if (g === id) setLink(c, { in: Number(x) === n ? null : `${id}:${down(Number(x))}` }); }
+  return setGates(idea, gates(idea).map((g) => (g.id === id ? { ...g, options: g.options.filter((_, i) => i !== n), picked: g.picked.filter((x) => x !== n).map(down) } : g)));
+}
+/** An option that had no name but its to-dos goes with the last of them. */
+export function tidyOption(board, at) {
+  const [id, x] = (at ?? "").split(":"), n = Number(x), g = id && cardsOf(board).flatMap((c) => gates(c)).find((y) => y.id === id);
+  if (g && g.options[n] === "" && !cardsOf(board).some((c) => link(c).in === at)) dropOption(board, id, n);
+}
 /** What the choices make of the board: which to-dos are left out, and which choice one still hangs on. */
 export function fates(board) {
   const all = byLink(board), end = over(board), kinds = new Map(board.lanes.flatMap((l) => l.cards.map((c) => [c, kindOf(l)]))), gate = new Map(cardsOf(board).flatMap((c) => gates(c)).map((g) => [g.id, g])), known = new Map();
@@ -278,7 +304,7 @@ export function fates(board) {
 /** Takes an option of a choice, or gives it back. A string: why it can't. */
 export function choose(board, id, n) {
   const idea = cardsOf(board).find((c) => gates(c).some((g) => g.id === id)), list = idea ? gates(idea) : [], g = list.find((x) => x.id === id);
-  if (!g || !g.options[n]) return "The choice is gone";
+  if (!g || g.kind === "and" || g.options[n] == null) return "The choice is gone";
   const now = g.picked.includes(n) ? g.picked.filter((x) => x !== n) : g.kind === "xor" ? [n] : [...g.picked, n].sort((a, b) => a - b), dropped = g.picked.filter((x) => !now.includes(x));
   for (const l of board.lanes) if (kindOf(l) !== "todo") for (const c of l.cards) if (dropped.some((x) => link(c).in === `${id}:${x}`)) return `"${meta(c.text).plain}" was begun already`;
   g.picked = now;
@@ -287,8 +313,8 @@ export function choose(board, id, n) {
 }
 /** Takes exactly the options with these labels. A string: why it can't. */
 export function take(board, id, labels) {
-  const g = cardsOf(board).flatMap((c) => gates(c)).find((x) => x.id === id), want = g ? [...new Set(labels.map((x) => g.options.findIndex((o) => o.toLowerCase() === x.toLowerCase())))] : [];
-  if (!g) return "The choice is gone";
+  const g = cardsOf(board).flatMap((c) => gates(c)).find((x) => x.id === id), want = g ? [...new Set(labels.map((x) => g.options.findIndex((_o, i) => labelOf(board, g, i).toLowerCase() === x.toLowerCase())))] : [];
+  if (!g || g.kind === "and") return "The choice is gone";
   if (want.includes(-1)) return "It has no such option";
   if (g.kind === "xor" && want.length > 1) return "Only one of them can be taken";
   let now = null;
@@ -299,7 +325,7 @@ export function take(board, id, labels) {
 /** One of several, or one or more. */
 export function setKind(board, id, kind) {
   const idea = cardsOf(board).find((c) => gates(c).some((g) => g.id === id));
-  return idea ? setGates(idea, gates(idea).map((g) => (g.id === id ? { ...g, kind, picked: kind === "xor" ? g.picked.slice(0, 1) : g.picked } : g))) : null;
+  return idea ? setGates(idea, gates(idea).map((g) => (g.id === id && g.kind !== "and" ? { ...g, kind, picked: kind === "xor" ? g.picked.slice(0, 1) : g.picked } : g))) : null;
 }
 /** Takes a choice away: what stood in its options then counts for all. */
 export function ungate(board, id) {
@@ -311,10 +337,12 @@ export function ungate(board, id) {
 
 /** The cards that have to be done before this one can begin. */
 export function waits(board, card, f = fates(board)) { const { all, end } = f, ids = [...link(card).after, ...(f.of(card)?.g.after ?? [])]; return [...new Set(ids)].map((id) => all.get(id)).filter((c) => c && !end(c) && !f.left(c)); }
-export const before = (board, card) => { const all = byLink(board); return link(card).after.map((id) => all.get(id)).filter(Boolean); };
+/** What a card comes after, as the lines say it: also through an XOR, OR or AND. */
+const idsBefore = (board, card, list = null) => { const [id] = (link(card).in ?? "").split(":"), g = id && (list ?? cardsOf(board).flatMap((c) => gates(c))).find((x) => x.id === id); return [...new Set([...link(card).after, ...(g ? g.after : [])])]; };
+export const before = (board, card) => { const all = byLink(board); return idsBefore(board, card).map((id) => all.get(id)).filter(Boolean); };
 /** Whether `card` could come after `other` without the flow running in a circle. */
 export function canFollow(board, card, other) {
-  const all = byLink(board), me = link(card).id, seen = new Set(), look = (c) => { const l = link(c); if (l.id && l.id === me) return true; if (seen.has(l.id)) return false; seen.add(l.id); return l.after.some((x) => all.get(x) && look(all.get(x))); };
+  const all = byLink(board), list = cardsOf(board).flatMap((c) => gates(c)), me = link(card).id, seen = new Set(), look = (c) => { const l = link(c); if (l.id && l.id === me) return true; if (seen.has(l.id)) return false; seen.add(l.id); return idsBefore(board, c, list).some((x) => all.get(x) && look(all.get(x))); };
   return card !== other && !(me && look(other));
 }
 /** The to-dos that came from an idea, in their order. */
@@ -329,7 +357,7 @@ export function told(board, idea) {
   const home = link(idea).into ?? link(idea).id, short = (x) => x.replace(/\s+/g, " ").trim().slice(0, 300), f = fates(board);
   return board.lanes.flatMap((l) => { const own = (c) => Boolean(home) && link(c).from === home, list = l.cards.filter((c) => c !== idea && link(c).id), last = kindOf(l) === "done" ? 12 : 40; return list.filter((c, i) => own(c) || i < last).map((c) => {
     const from = ideaOf(board, c), o = f.of(c);
-    return { id: link(c).id, title: meta(c.text).plain, stage: f.left(c) ? "Left out" : l.title, idea: from ? meta(from.text).plain : "", after: link(c).after, notes: short(notes(c)), own: own(c) || link(c).id === link(idea).into, ...(o ? { choice: `${o.g.question}: ${o.g.options[o.n]}` } : {}) };
+    return { id: link(c).id, title: meta(c.text).plain, stage: f.left(c) ? "Left out" : l.title, idea: from ? meta(from.text).plain : "", after: link(c).after, notes: short(notes(c)), ...(link(c).me ? { me: true } : {}), own: own(c) || link(c).id === link(idea).into, ...(o && o.g.kind !== "and" ? { choice: `${o.g.question}: ${labelOf(board, o.g, o.n)}` } : {}) };
   }); });
 }
 
@@ -353,7 +381,7 @@ export function applyPlan(board, asked_, plan) {
     const card = add(board, todo, compose({ plain: x.title, tags: [...new Set([...meta(idea.text).tags, ...x.tags.map(tagOf).filter(Boolean)])], due: null }));
     for (const s of x.subtasks) addSub(card, s);
     if (x.notes) setNotes(card, x.notes);
-    setLink(card, { from: link(idea).id, n: had.length + i + 1, fresh: x.fresh });
+    setLink(card, { from: link(idea).id, n: had.length + i + 1, fresh: x.fresh, me: x.me });
     made.set(x.id, card);
   });
   // What it has to do with the rest of the board: a new to-do can wait for a card there, and one in Todo for a new one.
@@ -377,34 +405,76 @@ export function applyPlan(board, asked_, plan) {
   return [...made.values()];
 }
 
+/** The person draws a line: `next` comes after `first`. Returns `next`, or why not. */
+export function connect(board, first, next) {
+  const name = (c) => `"${meta(c.text).plain}"`, kind = (c) => kindOf(board.lanes[find(board, c.id)?.lane ?? 0]);
+  if (first === next) return "A block can't come after itself";
+  if ([first, next].some((c) => kind(c) === "idea")) return "Only blocks can be connected";
+  if (kind(next) !== "todo") return `${name(next)} was begun already: only what is still to do can be put after something`;
+  for (const c of [first, next]) if (!link(c).id) setLink(c, {});
+  if (link(next).after.includes(link(first).id)) return "They are connected already";
+  if (!canFollow(board, next, first)) return `That would run in a circle: ${name(first)} comes after ${name(next)}`;
+  if (!canFollow(board, first, next)) return `${name(next)} comes after ${name(first)} already, with others in between`;
+  return setLink(next, { after: [...link(next).after, link(first).id] });
+}
+/** Takes that line away. Null: there was none. */
+export function disconnect(first, next) {
+  const { id } = link(first), had = link(next).after;
+  return id && had.includes(id) ? setLink(next, { after: had.filter((x) => x !== id) }) : null;
+}
+/** Which block, choice or option of a drawn flow is at a point, or a little beside it. */
+export const blockAt = (f, x, y, near = 6) => f.nodes.find((n) => ["task", "gate", "option"].includes(n.type) && x >= n.x - near && x <= n.x + n.w + near && y >= n.y - near && y <= n.y + n.h + near) ?? null;
+
+/** A block made by hand: a to-do in the process of `idea`, or of the card it comes after or before, or of none. */
+export function block(board, { idea = null, after = null, before: next = null } = {}) {
+  const beside = after ?? next, home = idea ?? (beside && ideaOf(board, beside)), parts = home ? partsOf(board, home) : [];
+  for (const c of [home, beside]) if (c && !link(c).id) setLink(c, {});
+  const card = add(board, laneOf(board, "todo"), compose({ plain: "New block", tags: home ? meta(home.text).tags : [], due: null }));
+  setLink(card, { from: home ? link(home).id : null, n: Math.max(0, ...parts.map((c) => link(c).n)) + 1, after: after ? [link(after).id] : [], in: !after && next ? link(next).in : null });
+  if (next) setLink(next, { after: [...link(next).after, link(card).id] });
+  return card;
+}
+/** The to-dos of agents a card comes after, also those with one of the person's own in between. */
+function agentsBefore(board, card, seen = new Set()) {
+  return before(board, card).flatMap((c) => (seen.has(c) ? [] : (seen.add(c), link(c).me ? agentsBefore(board, c, seen) : [c])));
+}
+/** The folder a process is worked on in: where the last of its agents was started, or null. */
+export function folderOf(board, card) {
+  const idea = ideaOf(board, card), last = (list) => list.filter((c) => link(c).dir).sort((a, b) => link(b).at - link(a).at)[0], c = last(agentsBefore(board, card)) ?? (idea && last(partsOf(board, idea)));
+  return c ? link(c).dir : null;
+}
+
 /** The finished to-do whose agent can go on with this one, in the same session: the latest it comes after. Not one that worked
  *  in a copy of the code: what others brought over since isn't there. */
 export function heirOf(board, card) {
   const l = link(card), end = over(board);
-  if (l.fresh || l.run || l.copy) return null;
-  return before(board, card).filter((c) => end(c) && link(c).run && !link(c).copy).sort((a, b) => link(b).at - link(a).at)[0] ?? null;
+  if (l.fresh || l.run || l.copy || l.me) return null;
+  return agentsBefore(board, card).filter((c) => end(c) && link(c).run && !link(c).copy).sort((a, b) => link(b).at - link(a).at)[0] ?? null;
 }
 
 /** What a card's agent is told: the work, what it is part of, what came before and what is not its own. `on`: the to-do it
  *  has just done itself, when it goes on in the same session. */
 export function order(board, card, fix = null, on = null) {
-  const idea = ideaOf(board, card), name = (c) => `- ${meta(c.text).plain}`, since = asked(card).filter((x) => x.text).map((x) => `- ${x.text}`), prior = before(board, card), fate = fates(board), taken = fate.of(card), { copy } = link(card), rest = idea ? partsOf(board, idea).filter((c) => c !== card && !prior.includes(c) && !fate.left(c)) : [];
+  const idea = ideaOf(board, card), name = (c) => `- ${meta(c.text).plain}`, since = asked(card).filter((x) => x.text).map((x) => `- ${x.text}`), prior = before(board, card), fate = fates(board), taken = fate.of(card), { copy } = link(card), rest = idea ? partsOf(board, idea).filter((c) => c !== card && c !== on && !prior.includes(c) && !fate.left(c)) : [];
+  // The flow as it stands: who does each of the others, how far it is, and what came of it.
+  const end = over(board), kinds = new Map(board.lanes.flatMap((l) => l.cards.map((c) => [c, kindOf(l)]))), stands = (c) => [link(c).me && "the person does it", end(c) ? "done" : { doing: "under way", review: "being looked at" }[kinds.get(c)], end(c) && resultOf(c).slice(0, 300)].filter(Boolean).map((x) => `: ${x}`).join("");
   return [
     on && `Your last step, "${meta(on.text).plain}", was looked at and is good. Go on with the next one:`,
     fix ? `This was looked at and needs a fix:\n\n${fix.trim()}\n\nThe task it is about:\n\n${said(card)}` : said(card),
     fix && resultOf(card) && `What was done so far: ${resultOf(card)}`,
     since.length && `Asked for since then:\n${since.join("\n")}`,
     idea && `It is one step of this idea: ${meta(idea.text).plain}${notes(idea) ? `\n${notes(idea)}` : ""}`,
-    taken && `Decided: ${taken.g.question} ${taken.g.options[taken.n]}`,
-    prior.length && `Done before it:\n${prior.filter((c) => !fate.left(c)).map((c) => `${name(c)}${c !== on && resultOf(c) ? `\n  What its agent said: ${resultOf(c)}` : ""}`).join("\n")}`,
+    taken && taken.g.kind !== "and" && `Decided: ${taken.g.question} ${labelOf(board, taken.g, taken.n)}`,
+    prior.length && `Done before it:\n${prior.filter((c) => !fate.left(c)).map((c) => `${name(c)}${c !== on && resultOf(c) ? `\n  What ${link(c).me ? "the person who did it" : "its agent"} said: ${resultOf(c)}` : ""}`).join("\n")}`,
     copy && `You are in a copy of the code of your own, \`${copy.at}\`: others work at other steps in theirs at the same time. Stay in it, and leave \`${copy.root}\` and the branches alone: what you change here is brought over there, joined with theirs, when the person says it is good. What git ignores isn't here (packages, .env): install or copy what you need.`,
-    rest.length && `Other steps, which are not yours${copy ? "" : " (some may be under way in the same folder now: touch only what your step needs)"}:\n${rest.map((c) => `${name(c)}${link(c).id ? ` (@${link(c).id})` : ""}`).join("\n")}`,
-    `Do only this step. When you are done, say in a few lines what you changed and how to check it: the person looks at it next. End with one line of this form, also after each later request, then with all that this step came to; the agents of the steps after it read it:
+    rest.length && `Other steps, which are not yours${copy ? "" : " (some may be under way in the same folder now: touch only what your step needs)"}:\n${rest.map((c) => `${name(c)}${link(c).id ? ` (@${link(c).id})` : ""}${stands(c)}`).join("\n")}`,
+    `Read from this where the whole stands and build on it. Do only this step. When you are done, say in a few lines what you changed and how to check it: it is looked at next. When you can't finish or have to ask, say that and leave out the line below. End with one line of this form, also after each later request, then with all that this step came to; the agents of the steps after it read it:
 [[did: <what changed and in which files, what was decided and why, what the next one has to know>]]`,
     `If the work shows that something else has to be done, leave it and say so at the end of your message, in lines of just this form; each becomes a to-do of its own or changes one:
 [[todo first: <title> | <what and why>]] has to be done before the steps after this one can go on
 [[todo next: <title> | <what and why>]] can only be done after this step
 [[todo beside: <title> | <what and why>]] hangs on nothing, it can be done at the same time
+If only the person can do it (ask someone, get access), write \`me\` before the colon: [[todo first me: <title> | <what and why>]]
 ${rest.length ? "[[note <@id>: <what its agent has to know now>]] and [[skip <@id>: <why it is no longer needed>]] for the other steps\n" : ""}Only what is really needed, usually nothing.`,
   ].filter(Boolean).join("\n\n");
 }
@@ -418,16 +488,16 @@ export function didIn(screen) {
 export function tell(board, card, text) {
   if (!text) return null;
   const had = resultOf(card), now = resultOf(setResult({ body: [] }, text));
-  if (now === had || before(board, card).some((c) => resultOf(c) === now)) return null;
-  return setResult(card, text);
+  if (now === had || agentsBefore(board, card).some((c) => resultOf(c) === now)) return null;
+  return setLink(setResult(card, text), { stale: false });
 }
 /** What an agent said that came up, read off its screen: [{do: first | next | beside | note | skip, title, text, card}]. */
 export function foundIn(screen) {
   const flat = String(screen ?? "").split(/\r?\n/).map((l) => l.trim()).join(" "), out = [];
-  for (const m of flat.matchAll(/\[\[\s*(?:todo\s+(first|next|beside)\s*:|(note|skip)\s+@?([\w-]+)\s*:)\s*((?:(?!\[\[|\]\]).)+?)\s*\]\]/gi)) {
-    const [title, ...more] = m[4].split("|").map((x) => x.replace(/\s+/g, " ").trim());
+  for (const m of flat.matchAll(/\[\[\s*(?:todo\s+(first|next|beside)(\s+me)?\s*:|(note|skip)\s+@?([\w-]+)\s*:)\s*((?:(?!\[\[|\]\]).)+?)\s*\]\]/gi)) {
+    const [title, ...more] = m[5].split("|").map((x) => x.replace(/\s+/g, " ").trim());
     if (!title || /<[^>]*>/.test(title)) continue; // what it was told, not what it says
-    out.push(m[1] ? { do: m[1].toLowerCase(), title: title.slice(0, 240), text: more.join(" ").slice(0, 2000) } : { do: m[2].toLowerCase(), card: m[3], text: [title, ...more].join(" ").slice(0, 2000) });
+    out.push(m[1] ? { do: m[1].toLowerCase(), title: title.slice(0, 240), text: more.join(" ").slice(0, 2000), ...(m[2] ? { me: true } : {}) } : { do: m[3].toLowerCase(), card: m[4], text: [title, ...more].join(" ").slice(0, 2000) });
   }
   return out;
 }
@@ -449,20 +519,54 @@ export function grow(board, card, list) {
     if (mine.some((c) => hash(meta(c.text).plain) === hash(x.title))) continue;
     const c = add(board, laneOf(board, "todo"), x.title);
     if (x.text) addNote(c, x.text);
-    setLink(c, { from: me.from, n: ++n, by: me.id, in: x.do === "beside" ? me.in : null, after: x.do === "beside" ? [] : [me.id] });
+    setLink(c, { from: me.from, n: ++n, by: me.id, me: x.me, in: x.do === "beside" ? me.in : null, after: x.do === "beside" ? [] : [me.id] });
     if (x.do === "first") for (const b of behind) setLink(b, { after: [...new Set([...link(b).after, link(c).id])] });
     out.made.push(c);
   }
   setLink(card, { found: [...seen].slice(-60) });
   return out;
 }
-/** What can be started now: to-dos that wait for nothing and hang on no open choice. */
+/** Who looks at a card's work: {me: the person, ai: an agent that didn't do it}. The card's own word, or that of its idea. */
+export function checks(board, card) {
+  const mine = link(card), of = ideaOf(board, card) ?? card, all = link(of);
+  return { me: (mine.look ?? all.look ?? "1") === "1", ai: (mine.ai ?? all.ai ?? "1") === "1" };
+}
+/** Turns one of the two (`look`: the person, `ai`) over: on an idea for its to-dos, on a to-do for itself. A to-do that is then
+ *  like its process follows that again. */
+export function turnCheck(board, card, k) {
+  const now = checks(board, card)[k === "look" ? "me" : "ai"] ? "0" : "1", idea = ideaOf(board, card);
+  return setLink(card, { [k]: idea && (link(idea)[k] ?? "1") === now ? null : now });
+}
+/** A process's to-dos for agents that aren't done: how many the person checks, how many not, and how many differ from the
+ *  process in `look` or `ai`. */
+export function checked(board, idea) {
+  const end = over(board), fate = fates(board), own = partsOf(board, idea).filter((c) => !link(c).me && !end(c) && !fate.left(c)), all = checks(board, idea), is = own.map((c) => checks(board, c));
+  return { me: is.filter((x) => x.me).length, alone: is.filter((x) => !x.me).length, look: is.filter((x) => x.me !== all.me).length, ai: is.filter((x) => x.ai !== all.ai).length };
+}
+/** What is next for a card in Review whose agent has stopped: review | hear | cancel | finish, or null: it is the person's. */
+export function nextCheck(board, card) {
+  const { me, ai } = checks(board, card), { rs, stale } = link(card);
+  if (rs === "on") return ai ? "hear" : "cancel";
+  // Without its word that it is done, it may have stopped to ask.
+  if (rs === "held" || !resultOf(card) || stale) return null;
+  return ai && rs !== "ok" ? "review" : me ? null : "finish";
+}
+/** What a finished card makes possible: to-dos after it that wait for nothing else, {agents, mine, asks}. `mine`: the person
+ *  does them; `asks`: an agent came up with them, so the person looks before one starts, unless the process runs without
+ *  them (then what those come up with in turn is asked). None where the process is on hold. */
+export function opened(board, id, f = fates(board)) {
+  const all = byLink(board), alone = (c) => { const idea = ideaOf(board, c), by = all.get(link(c).by); return Boolean(idea && link(idea).look === "0" && by && !link(by).by); };
+  const list = board.lanes[laneOf(board, "todo")].cards.filter((c) => (link(c).after.includes(id) || (link(c).by === id && alone(c)) || f.of(c)?.g.after.includes(id)) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && link(c).skip == null).sort((a, b) => link(a).n - link(b).n);
+  const free = list.filter((c) => !link(c).me), hold = (c) => { const idea = ideaOf(board, c); return Boolean(idea && link(idea).hold); };
+  return { mine: list.filter((c) => link(c).me), agents: free.filter((c) => (!link(c).by || alone(c)) && !hold(c)), asks: free.filter((c) => link(c).by && !alone(c) && !hold(c)) };
+}
+/** What agents can start on now: to-dos that wait for nothing and hang on no open choice. */
 export function ready(board, idea = null, f = fates(board)) {
   const list = board.lanes[laneOf(board, "todo")].cards;
-  return list.filter((c) => (!idea || link(c).from === link(idea).id) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && link(c).skip == null).sort((a, b) => link(a).n - link(b).n);
+  return list.filter((c) => (!idea || link(c).from === link(idea).id) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && link(c).skip == null && !link(c).me).sort((a, b) => link(a).n - link(b).n);
 }
 
-export const NODE = { w: 200, h: 54, gapY: 10, gutter: 36, pad: 12, head: 26 };
+export const NODE = { w: 232, h: 54, gapY: 10, gutter: 36, pad: 12, head: 26 };
 const SIZE = { start: [12, 12], option: [120, 26], ref: [150, 26], end: [66, 26] };
 /** The processes, each from its start to its end: {groups: [{idea, parts, over, x, y}], nodes, lines, width, height}.
  *  Steps go to the right; what can go side by side stands under each other. A node is {type, x, y, w, h, …}: `task` {card, kind,
@@ -479,13 +583,14 @@ export function flow(board, shows = () => true) {
   const out = groups.filter(shows).sort((a, b) => a.over - b.over);
   for (const g of out) {
     const task = new Map(g.parts.map((c) => [link(c).id ?? c, { type: "task", card: c, kind: kinds.get(c), left: fate.left(c), w, h }])), own = [...task.values()], at = (id) => task.get(id), edges = [];
-    const state = (x) => (x.type === "task" || x.type === "ref" ? (fate.left(x.card) ? "out" : end_(x.card) ? "done" : ["doing", "review"].includes(kinds.get(x.card)) ? "active" : "waiting") : x.type === "start" ? "done" : x.type === "option" ? (x.gate.picked.includes(x.n) ? "done" : x.gate.picked.length || fate.gone(x.gate) ? "out" : "waiting") : fate.gone(x.gate) ? "out" : x.gate.picked.length ? "done" : "waiting");
+    const state = (x) => (x.type === "task" || x.type === "ref" ? (fate.left(x.card) ? "out" : end_(x.card) ? "done" : ["doing", "review"].includes(kinds.get(x.card)) ? "active" : "waiting") : x.type === "start" ? "done" : x.type === "option" ? (x.gate.picked.includes(x.n) ? "done" : x.gate.picked.length || fate.gone(x.gate) ? "out" : "waiting") : fate.gone(x.gate) ? "out" : x.gate.kind === "and" ? (x.gate.after.every((id) => !all.has(id) || end_(all.get(id)) || fate.left(all.get(id))) ? "done" : "waiting") : x.gate.picked.length ? "done" : "waiting");
     const start = { type: "start" }, last = { type: "end" }, choice = [], refs = new Map();
     const prior = (id) => at(id) ?? (all.has(id) && !end_(all.get(id)) && kinds.get(all.get(id)) !== "idea" ? refs.get(id) ?? refs.set(id, { type: "ref", card: all.get(id), kind: kinds.get(all.get(id)) }).get(id) : null);
     const from = (x, ids) => { for (const y of new Set(ids.map(prior))) if (y && y !== x) edges.push([y, x]); };
     for (const gate of g.idea ? gates(g.idea) : []) {
-      const node = { type: "gate", gate, left: fate.gone(gate), w, h }, options = gate.options.map((_, n) => ({ type: "option", gate, n }));
+      const node = { type: "gate", gate, left: fate.gone(gate), ...(gate.kind === "and" ? { w: 58, h: 28 } : { w, h }) }, options = (gate.kind === "and" ? [] : gate.options).map((_, n) => ({ type: "option", gate, n }));
       choice.push(node, ...options); from(node, gate.after);
+      if (gate.kind === "and") { const mine = own.filter((x) => link(x.card).in === `${gate.id}:0`), ids = mine.map((x) => link(x.card).id); for (const x of mine) if (!link(x.card).after.some((y) => ids.includes(y))) edges.push([node, x]); }
       for (const o of options) { edges.push([node, o]); const mine = own.filter((x) => link(x.card).in === `${gate.id}:${o.n}`), ids = mine.map((x) => link(x.card).id); for (const x of mine) if (!link(x.card).after.some((y) => ids.includes(y))) edges.push([o, x]); }
     }
     for (const x of own) from(x, link(x.card).after);
@@ -522,7 +627,7 @@ export function flow(board, shows = () => true) {
       const via = b.col === a.col + 1 || open(a.row) ? ya : open(b.row) && !mixed ? yb : y0 + a.row * (h + gapY) + h + gapY / 2;
       const raw = b.col === a.col + 1 ? [[a.x + a.w, ya], [sa, ya], [sa, yb], [b.x, yb]] : [[a.x + a.w, ya], [sa, ya], [sa, via], [sb, via], [sb, yb], [b.x, yb]], once = raw.filter((p, i) => !i || p[0] !== raw[i - 1][0] || p[1] !== raw[i - 1][1]);
       const s = b.type === "option" ? state(b) : b.type === "end" || a.type === "start" ? (state(a) === "done" && b.type !== "end" ? (b.left ? "out" : state(b) === "waiting" ? "waiting" : state(b)) : state(a)) : b.left ? "out" : state(a);
-      lines.push({ state: s, points: once.filter((p, i) => !i || i === once.length - 1 || !((once[i - 1][0] === p[0] && p[0] === once[i + 1][0]) || (once[i - 1][1] === p[1] && p[1] === once[i + 1][1]))) });
+      lines.push({ state: s, a, b, ...(a.card && b.card ? { first: a.card, next: b.card } : {}), points: once.filter((p, i) => !i || i === once.length - 1 || !((once[i - 1][0] === p[0] && p[0] === once[i + 1][0]) || (once[i - 1][1] === p[1] && p[1] === once[i + 1][1]))) });
     }
     const counted = g.parts.filter((c) => !fate.left(c)); last.done = g.over; last.count = `${counted.filter(end_).length}/${counted.length}`;
     nodes.push(...everything);
@@ -541,15 +646,19 @@ export function report(board, { space, machine, folder }, state) {
       const x = state(c) ?? {}, from = ideaOf(board, c), prior = before(board, c), wait = waits(board, c, fate), near = related(board, c), all = subs(c), text = notes(c).replace(/\s+/g, " ").slice(0, 500);
       out.push("", `### ${meta(c.text).plain}`, `- id: ${ref(c)}`);
       if (from) out.push(`- of the idea: ${meta(from.text).plain} (${ref(from)})`);
-      if (kindOf(l) === "idea") { const parts = partsOf(board, c); out.push(parts.length ? `- its to-dos: ${parts.map(ref).join(", ")}` : "- not planned yet"); for (const g of gates(c)) out.push(`- choice @${g.id} (${g.kind === "xor" ? "one of" : "one or more of"}): ${g.question} ${g.options.map((o, n) => `${o}${g.picked.includes(n) ? " [taken]" : ""}`).join(" / ")}${g.picked.length ? "" : "; open, the person decides"}`); }
+      if (kindOf(l) === "idea") { const parts = partsOf(board, c); out.push(parts.length ? `- its to-dos: ${parts.map(ref).join(", ")}` : "- not planned yet"); for (const g of gates(c).filter((x) => x.kind !== "and")) out.push(`- choice @${g.id} (${g.kind === "xor" ? "one of" : "one or more of"}): ${g.question} ${g.options.map((_o, n) => `${labelOf(board, g, n)}${g.picked.includes(n) ? " [taken]" : ""}`).join(" / ")}${g.picked.length ? "" : "; open, the person decides"}`); }
       if (prior.length) out.push(`- after: ${prior.map((p) => `${meta(p.text).plain} (${ref(p)})`).join(", ")}${wait.length ? `; still waits for ${wait.map(ref).join(", ")}` : "; all of it is done"}`);
-      const o = fate.of(c); if (o) out.push(`- only if "${o.g.options[o.n]}" is taken in the choice @${o.g.id}${fate.left(c) ? ": it wasn't, so this is left out" : ""}`);
+      const o = fate.of(c); if (o && o.g.kind !== "and") out.push(`- only if "${labelOf(board, o.g, o.n)}" is taken in the choice @${o.g.id}${fate.left(c) ? ": it wasn't, so this is left out" : ""}`);
+      if (link(c).me) out.push("- the person does this one, no agent");
+      if (link(c).hold) out.push("- its steps wait for the person to start them");
       if (link(c).skip != null) out.push(`- an agent said it is no longer needed: ${link(c).skip}`);
       if (link(c).copy) out.push(`- worked on in a copy of its own: ${link(c).copy.at}`);
       if (near.length) out.push(`- related: ${near.map(ref).join(", ")}`);
       if (x.now) out.push(`- ${kindOf(l) === "idea" ? "its questions" : "agent"}: ${x.agent ?? ""} ${x.now}${x.address ? `, address \`${x.address}\`` : ""}`.replace(/  +/g, " "));
       asked(c).forEach((q, i) => out.push(`- asked again (${i + 2}): ${q.text || "something, in its terminal"}`));
-      if (resultOf(c)) out.push(`- its agent said it did: ${resultOf(c)}`);
+      if (resultOf(c)) out.push(`- ${link(c).me ? "the person" : "its agent"} said it did: ${resultOf(c)}`);
+      if (kindOf(l) === "review") { const ch = checks(board, c), s = link(c).rs; out.push(`- review: ${s === "on" ? "an agent reviews it now" : s === "ok" ? "an agent found it good" : s === "held" ? "the person has to look" : "none yet"}${ch.me ? "; the person checks it" : "; done without the person when it is good"}`); }
+      if (reviewOf(c)) out.push(`- the review said: ${reviewOf(c)}`);
       if (all.length) out.push(`- subtasks: ${all.map((q) => `${q.done ? "[x]" : "[ ]"} ${q.text}`).join("; ")}`);
       if (text) out.push(`- notes: ${text}`);
     }

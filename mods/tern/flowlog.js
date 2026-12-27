@@ -4,7 +4,7 @@
 import { cardsOf, done, kindOf, link, meta, waits } from "./todos.js";
 
 /** The phases, and how each is said. `needs` and `stopped` are told by the agent, the rest by where the card is. */
-export const PHASES = { idea: "Idea", planning: "Planning", waits: "Waits for others", todo: "Can start", doing: "Working", needs: "Needs you", stopped: "Stopped", review: "Review", done: "Done", other: "Elsewhere", gone: "Off the board" };
+export const PHASES = { idea: "Idea", planning: "Planning", waits: "Waits for others", todo: "Can start", doing: "Working", needs: "Needs you", stopped: "Stopped", checking: "Agent reviews", review: "Waits for your check", done: "Done", other: "Elsewhere", gone: "Off the board" };
 const RUNNING = ["doing", "needs", "stopped"], YOU = ["needs", "review"];
 export const LIMIT = 700_000; // Herdr reads files up to 1 MiB
 export const logFile = (boardPath) => boardPath.replace(/\.md$/, "-log.jsonl");
@@ -24,8 +24,9 @@ export function phaseOf(board, lane, card, live, was) {
   const kind = kindOf(lane);
   if (kind === "done" || done(card)) return "done";
   if (kind === "idea") return link(card).chat ? "planning" : "idea";
-  if (kind === "todo") return waits(board, card).length ? "waits" : "todo";
+  if (kind === "todo") return waits(board, card).length ? "waits" : link(card).me ? "needs" : "todo";
   if (kind === "doing") return live === "needs" || live === "quiet" ? "needs" : live === "gone" ? "stopped" : live === undefined && RUNNING.includes(was) ? was : "doing";
+  if (kind === "review" && link(card).rs === "on") return "checking";
   return kind ?? "other";
 }
 
@@ -79,8 +80,8 @@ export function process(events, idea, now) {
   const from = Math.min(planned?.from ?? Infinity, ...all.map((s) => s.from));
   const ends = parts.map((p) => { const s = p.spans.at(-1); return s.phase === "done" ? s.from : s.to; }), open = ends.includes(null);
   const sum = (phases) => all.filter((s) => phases.includes(s.phase)).reduce((n, s) => n + (s.to ?? now) - s.from, 0);
-  const fixes = parts.reduce((n, p) => n + p.spans.filter((s, i) => i && RUNNING.includes(s.phase) && p.spans[i - 1].phase === "review").length, 0);
-  return { parts, planned: planned ?? null, from, to: open ? now : Math.max(...ends), open, agents: sum(["doing"]), you: sum(YOU), fixes };
+  const fixes = parts.reduce((n, p) => n + p.spans.filter((s, i) => i && RUNNING.includes(s.phase) && ["review", "checking"].includes(p.spans[i - 1].phase)).length, 0);
+  return { parts, planned: planned ?? null, from, to: open ? now : Math.max(...ends), open, agents: sum(["doing", "checking"]), you: sum(YOU), fixes };
 }
 
 /** A length of time in a word or two. */

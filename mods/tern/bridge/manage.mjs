@@ -17,7 +17,7 @@ export function brief({ space, file, folder = null, there = null }) {
 
 # How the board works
 
-An idea is planned with me into to-dos, which make up its process: what comes after what, side by side, or in the options of a choice (one of them, or one or more), of which I take what I want; I start each; its agent works in a tab (Doing), then I look at it (Review / Fix), then it is Done. What an agent is asked later stays on the same card. New work always begins as an idea, never as a to-do.
+An idea is planned with me into to-dos, which make up its process: what comes after what, side by side, or in the options of a choice (one of them, or one or more), of which I take what I want; I start the first; its agent works in a tab (Doing), then it is reviewed (Review / Fix): by another agent, which sends it back when something is wrong, by me, or by both, as I set it for the process or the card. Then it is Done, and what came after it starts by itself unless I turned that off for the process. Some to-dos are mine: no agent does them, I do, and say what came of it. What an agent is asked later stays on the same card. New work always begins as an idea, never as a to-do.
 
 # What you do
 
@@ -33,13 +33,13 @@ An idea is planned with me into to-dos, which make up its process: what comes af
   {"do": "tell", "card": "@id", "text": "What its agent should do as well"},
   {"do": "after", "card": "@id", "after": ["@id"]},
   {"do": "edit", "card": "@id", "title": "...", "notes": "..."},
-  {"do": "done", "card": "@id"},
+  {"do": "done", "card": "@id", "text": "What came of it: only for a to-do of mine, from what I told you"},
   {"do": "choose", "card": "@id of a choice", "options": ["What to take"]},
   {"do": "delete", "card": "@id"}, ...
 ]}
 \`\`\`
 
-\`plan\` is for ideas and opens the questions that make its to-dos. \`start\`, \`after\` are for cards in Todo; \`after\` is the whole list of what it waits for, \`[]\` for nothing. \`tell\` is for cards in Doing, Review / Fix or Done: small things that belong to that card; anything else is an idea. \`edit\` replaces what it names. \`choose\` names everything that is to be taken, by its label. An idea that belongs in a process that is there: \`"into": "@id"\` with that process's idea. Propose only what I asked for or what clearly helps, and nothing when I only asked a question.
+\`plan\` is for ideas and opens the questions that make its to-dos. \`start\`, \`after\` are for cards in Todo; \`after\` is the whole list of what it waits for, \`[]\` for nothing. \`tell\` is for cards in Doing, Review / Fix or Done: small things that belong to that card; anything else is an idea. \`edit\` replaces what it names. \`done\` is for cards in Review / Fix, and for my own in Todo once I said that I did it. \`choose\` names everything that is to be taken, by its label. An idea that belongs in a process that is there: \`"into": "@id"\` with that process's idea. Propose only what I asked for or what clearly helps, and nothing when I only asked a question.
 
 Begin now: read the board and tell me in a few lines where things stand.`;
 }
@@ -58,6 +58,7 @@ export function actionsIn(text) {
     const a = { do: what, ...(what === "idea" ? {} : { card }) };
     if (what === "idea") { a.title = str(x.title, 240).replace(/\s+/g, " "); a.notes = str(x.notes, 4000); a.plan = x.plan === true; if (str(x.into, 40)) a.into = str(x.into, 40).replace(/^@/, ""); return a.title ? a : null; }
     if (what === "tell") { a.text = str(x.text, 4000); return a.text ? a : null; }
+    if (what === "done" && str(x.text, 1500)) a.text = str(x.text, 1500);
     if (what === "after") { if (!Array.isArray(x.after)) return null; a.after = x.after.map((y) => str(y, 40).replace(/^@/, "")).filter(Boolean); }
     if (what === "edit") { if (typeof x.title === "string" && x.title.trim()) a.title = str(x.title, 240).replace(/\s+/g, " "); if (typeof x.notes === "string") a.notes = str(x.notes, 4000); if (a.title == null && a.notes == null) return null; }
     if (what === "choose") { a.options = (Array.isArray(x.options) ? x.options : []).map((y) => str(y, 120)).filter(Boolean); if (!a.options.length) return null; }
@@ -71,7 +72,7 @@ export function inWords(a, names = {}) {
   const name = (id) => names[id] ?? "a card that is gone";
   if (a.do === "idea") return { verb: a.plan ? "New idea, then plan it" : "New idea", what: a.title, more: [a.into && `into: ${name(a.into)}`, a.notes].filter(Boolean).join("\n") };
   const verb = { plan: "Plan", start: "Start", tell: "Ask its agent", after: "Order", edit: "Edit", done: "Done", delete: "Delete", choose: "Take" }[a.do];
-  const more = a.do === "tell" ? a.text : a.do === "choose" ? a.options.join(", ") : a.do === "after" ? (a.after.length ? `after ${a.after.map(name).join(", ")}` : "waits for nothing") : a.do === "edit" ? [a.title && `Title: ${a.title}`, a.notes != null && `Notes: ${a.notes || "none"}`].filter(Boolean).join("\n") : "";
+  const more = a.do === "tell" || (a.do === "done" && a.text) ? a.text : a.do === "choose" ? a.options.join(", ") : a.do === "after" ? (a.after.length ? `after ${a.after.map(name).join(", ")}` : "waits for nothing") : a.do === "edit" ? [a.title && `Title: ${a.title}`, a.notes != null && `Notes: ${a.notes || "none"}`].filter(Boolean).join("\n") : "";
   return { verb, what: name(a.card), more };
 }
 

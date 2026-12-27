@@ -22,3 +22,7 @@ test("actions in words name the cards as the board does", () => {
   assert.equal(inWords({ do: "after", card: "b", after: [] }, n).more, "waits for nothing"); assert.equal(inWords({ do: "delete", card: "q" }, n).what, "a card that is gone");
   const x = block({ actions: [{ do: "start", card: "@a" }] }); assert.equal(idOf("k", x), idOf("k", x)); assert.notEqual(idOf("k", x), idOf("k", block({ actions: [{ do: "start", card: "@b" }] })));
 });
+test("the manager can say what came of a step of the person", () => {
+  const [a, b] = actionsIn(block({ actions: [{ do: "done", card: "@a", text: "They agreed" }, { do: "done", card: "@b" }] }));
+  assert.deepEqual([a, b], [{ do: "done", card: "a", text: "They agreed" }, { do: "done", card: "b" }]); assert.equal(inWords(a, { a: "Ask" }).more, "They agreed");
+});

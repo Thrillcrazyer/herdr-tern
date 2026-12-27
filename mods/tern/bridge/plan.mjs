@@ -7,7 +7,7 @@ const ASK = "Interview me about the idea below";
 /** The first message of the chat. `board`: the other cards, {id, title, stage, idea, after,
  *  notes, own}, to see what the idea has to do with them; `own`: those of the process it is, or is added to. `into`: that process. `there`: where the code is when the chat can't run beside it. */
 export function interview({ idea, notes = "", board = [], into = null, there = null }) {
-  const own = board.filter((c) => c.own), others = board.filter((c) => !c.own), row = (c) => `- \`@${c.id}\` [${c.stage}] ${c.title}${c.idea && !c.own ? ` (of the idea: ${c.idea})` : ""}${c.choice ? ` (only if: ${c.choice})` : ""}${c.after?.length ? ` (after ${c.after.map((x) => `@${x}`).join(", ")})` : ""}${c.notes ? `\n  ${c.notes}` : ""}`;
+  const own = board.filter((c) => c.own), others = board.filter((c) => !c.own), row = (c) => `- \`@${c.id}\` [${c.stage}] ${c.title}${c.me ? " (I do this one myself)" : ""}${c.idea && !c.own ? ` (of the idea: ${c.idea})` : ""}${c.choice ? ` (only if: ${c.choice})` : ""}${c.after?.length ? ` (after ${c.after.map((x) => `@${x}`).join(", ")})` : ""}${c.notes ? `\n  ${c.notes}` : ""}`;
   return `${ASK} until it is clear, the way a "grill me" session does. Then turn it into to-dos.
 
 # The idea
@@ -25,6 +25,7 @@ ${board.length ? `- Look at what the idea has to do with each card on the board:
 - One to-do is the rule: one agent, in one session, does the whole of it, and its steps are \`subtasks\`. Each to-do more costs me a look at it and loses what the agent before had learned. Make another one only where
   - both can really be done at the same time, in different files;
   - I have to look at something or choose before the rest can go on;
+  - only I can do it (ask someone, get access, try it on a device): that one is mine, with \`"who": "me"\`. Looking at an agent's work is none: I do that after every to-do anyway;
   - it is too much for one session, or belongs in another folder or on another computer.
   Steps that only follow each other, change the same files, or are the tests and docs of a change are no reason.
 ${board.length ? `- I write down many ideas and keep adding to them, so look first whether this fits into a card that is still in Todo: then it goes there as a note and needs no to-do of its own. A card that is under way or done is never added to; make a to-do after it.
@@ -50,19 +51,19 @@ Only then, end your message with this block, exactly once. The board reads it an
 ${board.length ? `
 ${into || own.length ? "" : "`into`: `@id` of an idea whose process this belongs in, if I agreed to add it there; else null. "}\`after\` may also name cards of the board, as \`@id\`. \`changes\`: only cards in Todo that have to wait for a new to-do or need a note, and only what I agreed to. \`related\`: a new to-do and a card that touch each other without one having to wait. Leave both empty when there is nothing. When all of it fits into cards in Todo, \`tasks\` is empty and each \`note\` says the whole of what is added there.
 ` : ""}
-Each to-do is given to a fresh agent that sees only its own card and the summary, so write down what it needs. One that comes after others is also told what those said they did, and may go on in the session of the one before; set \`"fresh": true\` on it when it was split off because it is too much for one session. \`after\` holds the ids of the to-dos that must be done first; leave out what isn't really needed, so that the rest can go side by side. Two that change the same files are one to-do, or go one after the other if I have to look in between. No more to-dos than the reasons above ask for.`;
+When a to-do was reviewed and is good, the ones that come after it start by themselves. Each is given to a fresh agent that sees only its own card and the summary, so write down what it needs. One that comes after others is also told what those said they did, and may go on in the session of the one before; set \`"fresh": true\` on it when it was split off because it is too much for one session. \`after\` holds the ids of the to-dos that must be done first; leave out what isn't really needed, so that the rest can go side by side. Two that change the same files are one to-do, or go one after the other if I have to look in between. No more to-dos than the reasons above ask for.`;
 }
 
 const line = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const list = (x) => (Array.isArray(x) ? x : []);
 
-/** The plan in an agent's message: {summary, tasks: [{id, title, after, tags, subtasks, notes, fresh?}], changes: [{card, after, note}],
+/** The plan in an agent's message: {summary, tasks: [{id, title, after, tags, subtasks, notes, fresh?, me?}], changes: [{card, after, note}],
  *  related: [{a, b, why}], choices: [{kind, question, after, options: [{label, tasks}]}], into}, or null. A card of the board is `@id`. */
 export function planIn(text) {
   const blocks = [...String(text ?? "").matchAll(/^ {0,3}(`{3,}|~{3,})[ \t]*tern-plan[ \t]*\r?\n([\s\S]*?)^ {0,3}\1[ \t]*$/gm)];
   let raw;
   try { raw = JSON.parse(blocks.at(-1)?.[2] ?? "null"); } catch { return null; }
-  const tasks = list(raw?.tasks).slice(0, 30).map((x, i) => ({ id: line(x?.id, 40) || `#${i}`, title: line(x?.title, 240), after: list(x?.after).map((a) => line(a, 40)), tags: list(x?.tags).map((a) => line(a, 40)).slice(0, 3), subtasks: list(x?.subtasks).map((a) => line(a, 240)).filter(Boolean).slice(0, 12), notes: String(x?.notes ?? "").trim().slice(0, 4000), ...(x?.fresh === true ? { fresh: true } : {}) })).filter((x) => x.title);
+  const tasks = list(raw?.tasks).slice(0, 30).map((x, i) => ({ id: line(x?.id, 40) || `#${i}`, title: line(x?.title, 240), after: list(x?.after).map((a) => line(a, 40)), tags: list(x?.tags).map((a) => line(a, 40)).slice(0, 3), subtasks: list(x?.subtasks).map((a) => line(a, 240)).filter(Boolean).slice(0, 12), notes: String(x?.notes ?? "").trim().slice(0, 4000), ...(x?.fresh === true ? { fresh: true } : {}), ...(x?.who === "me" ? { me: true } : {}) })).filter((x) => x.title);
   const changes = list(raw?.changes).slice(0, 30).map((x) => ({ card: line(x?.card, 40), after: list(x?.after).map((a) => line(a, 40)), note: String(x?.note ?? "").trim().slice(0, 4000) })).filter((x) => x.card.startsWith("@"));
   // All of it can go into cards that are there.
   if (!tasks.length && !changes.some((x) => x.note)) return null;
@@ -91,6 +92,6 @@ export function readable(text) {
     if (!plan) return "_The to-dos…_";
     const at = new Map(plan.tasks.map((x, i) => [x.id, i + 1]));
     if (!plan.tasks.length) return `**Added to to-dos that are there**\n\n${plan.changes.filter((x) => x.note).map((x) => `- ${x.note.replace(/\s+/g, " ")}`).join("\n")}`;
-    return `**To-dos for the board**\n\n${plan.tasks.map((x, i) => `${i + 1}. ${x.title}${x.after.length ? ` (after ${x.after.map((a) => at.get(a) ?? "a card on the board").join(", ")})` : ""}`).join("\n")}${plan.choices.map((g) => `\n\n**${g.kind === "xor" ? "One of" : "One or more of"}:** ${g.question}\n${g.options.map((o) => `- ${o.label}${o.tasks.length ? ` (${o.tasks.map((a) => at.get(a)).join(", ")})` : ""}`).join("\n")}`).join("")}`;
+    return `**To-dos for the board**\n\n${plan.tasks.map((x, i) => `${i + 1}. ${x.title}${x.me ? " (yours)" : ""}${x.after.length ? ` (after ${x.after.map((a) => at.get(a) ?? "a card on the board").join(", ")})` : ""}`).join("\n")}${plan.choices.map((g) => `\n\n**${g.kind === "xor" ? "One of" : "One or more of"}:** ${g.question}\n${g.options.map((o) => `- ${o.label}${o.tasks.length ? ` (${o.tasks.map((a) => at.get(a)).join(", ")})` : ""}`).join("\n")}`).join("")}`;
   });
 }

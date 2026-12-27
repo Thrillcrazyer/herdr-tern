@@ -54,3 +54,8 @@ test("one to-do is the rule, and an addition can go into a card that is there", 
   assert.equal(planIn(block({ tasks: [], changes: [{ card: "@k1", after: [] }] })), null);
   assert.deepEqual(planIn(block({ tasks: [{ title: "a", fresh: true }, { title: "b", fresh: "no" }] })).tasks.map((x) => x.fresh), [true, undefined]);
 });
+test("a plan can hold steps of the person", () => {
+  const b = block({ tasks: [{ id: "a", title: "Ask", who: "me" }, { id: "b", title: "Build", after: ["a"], who: "you" }] });
+  assert.deepEqual(planIn(b).tasks.map((x) => x.me), [true, undefined]); assert.match(readable(b), /1\. Ask \(yours\)\n2\. Build \(after 1\)/);
+  assert.match(interview({ idea: "x", board: [{ id: "k", title: "Ask", stage: "Todo", me: true }] }), /Ask \(I do this one myself\)/);
+});
