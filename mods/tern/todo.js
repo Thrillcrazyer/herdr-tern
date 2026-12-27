@@ -36,9 +36,9 @@ const zoom = () => settings()?.zoom ?? 1;
 const read = (text) => t9.whole(t9.parse(text ?? t9.NEW));
 const active = () => spaces().find((s) => s.active) ?? null;
 const OLD = () => t9.spaceFile(appHome(), null); // the one board there was before each Space had its own
-// The categories' colors, on a dark theme and on a light one: none that says something else on the board (blue is a button,
+// The categories' colors, on a dark theme and on a light one: none that says something else on the board (the accent, a blue-green, is a button,
 // yellow at work, green done, red needs you).
-const HUES = [["#a78bfa", "#6d28d9"], ["#2dd4bf", "#0f766e"], ["#f472b6", "#be185d"], ["#fb923c", "#c2410c"], ["#a3e635", "#4d7c0f"], ["#e879f9", "#a21caf"]];
+const HUES = [["#a78bfa", "#6d28d9"], ["#6ea8fe", "#1d4ed8"], ["#f472b6", "#be185d"], ["#fb923c", "#c2410c"], ["#a3e635", "#4d7c0f"], ["#e879f9", "#a21caf"]];
 const bright = (c) => { const n = parseInt(/^#([0-9a-f]{6})/i.exec(c ?? "")?.[1] ?? "0", 16); return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 128; };
 const hue = (t, tag) => { const at = prefs().colors?.[tag.toLowerCase()]; return at == null ? t.muted : HUES[at % HUES.length][bright(t.background) ? 1 : 0]; };
 const plainOf = (c) => t9.meta(c.text).plain || "Untitled";

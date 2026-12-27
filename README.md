@@ -21,7 +21,7 @@
 <br />
 
 > [!NOTE]
-> **Tern for Herdr** is a drop-in **Herdr Layout** (`layouts/tern.json`) powered by three companion mods (`tern`, `tern-tabs`, `tern-pane`), themed in Herdr's own **Atom One Dark** and **Paper**. It adds a complete chat-first multi-agent workspace on top of Herdr without altering your existing layouts — switch back anytime with `Ctrl+Shift+L`.
+> **Tern for Herdr** is a drop-in **Herdr Layout** (`layouts/tern.json`) powered by three companion mods (`tern`, `tern-tabs`, `tern-pane`), themed in its own soft teal, dark and light (`themes/`). It adds a complete chat-first multi-agent workspace on top of Herdr without altering your existing layouts — switch back anytime with `Ctrl+Shift+L`.
 >
 > The idea is inspired by [Tern](https://github.com/stencil-hq/tern); the code is written from scratch. This project is independent and not affiliated with Tern, Herdr, or the makers of the AI agents.
 
@@ -146,7 +146,7 @@ node install.mjs --switch
 <summary><b>Uninstall the layout</b></summary>
 
 1. Switch to another layout (`Ctrl+Shift+L`).
-2. Delete `mods/tern`, `mods/tern-tabs`, `mods/tern-pane`, and `layouts/tern.json` from your Herdr home (`~/.config/herdr-app`).
+2. Delete `mods/tern`, `mods/tern-tabs`, `mods/tern-pane`, `layouts/tern.json`, and `themes/tern-teal*.json` from your Herdr home (`~/.config/herdr-app`).
 3. Delete `~/.local/share/herdr-tern`.
 
 </details>

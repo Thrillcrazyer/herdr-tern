@@ -639,8 +639,8 @@
   ],
   "title": "Tern",
   "theme": {
-    "light": "paper",
-    "dark": "atom-one-dark"
+    "light": "tern-teal-light",
+    "dark": "tern-teal"
   },
   "terminal_menu": "tern-pane",
   "link_handlers": [
