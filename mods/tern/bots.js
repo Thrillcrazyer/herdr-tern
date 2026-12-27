@@ -173,16 +173,19 @@ function moodOf(bot) {
 /** Each bot blinks at a pace of its own, so that a list of them doesn't blink as one. */
 const blinkEvery = (id) => 3400 + [...String(id ?? "")].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1700, 0) * 577 % 1700;
 
-/** Herdy, after the ram in Herdr's logo: wool in the bot's color, and over it horns, face and eyes. */
+const EYES = "#15171b";
+/** A sheepdog, over the herd of agents: one shape in the bot's color with drooping ears and two eyes, no more. */
 function face(t, bot, size, mood = moodOf(bot.chats ? bot : botOf(bot.id))) {
-  const layer = (part, color) => div().absolute().top(0).left(0).child(glyph(`herdy/${part}`, size, color));
-  const busy = mood === "work", hop = Math.max(1.5, size * 0.07);
-  const ram = div().absolute().top(0).left(0).size(size).child(layer("wool", soft(bot.color))).child(layer("face", "#2b2f36")).child(layer(mood, "#f0eee9"))
-    // At work it hops a little and its cursor blinks: drawn natively, without a render.
-    .when(busy, (e) => e.child(layer("cursor", "#f0eee9").loop("opacity", { from: 1, to: 0.1, period: 1100 })).loop("top", { from: hop / 2, to: -hop / 2, period: 900 }))
+  const layer = (part, color) => div().absolute().top(0).left(0).child(glyph(`dog/${part}`, size, color));
+  const busy = mood === "work", hop = Math.max(1.5, size * 0.07), coat = soft(bot.color);
+  const ears = div().absolute().top(0).left(0).size(size).child(layer("ears", coat)).child(layer("ears", "#0000003d"));
+  const dog = div().absolute().top(0).left(0).size(size).child(layer("head", coat)).child(layer(mood, EYES))
+    // At work it hops a little, its ears flap and its cursor blinks: drawn natively, without a render.
+    .when(busy, (e) => e.child(layer("cursor", EYES).loop("opacity", { from: 1, to: 0.1, period: 1100 })))
     // Otherwise its eyes shut for a moment now and then. Far below 0 most of the way, the lids show only at the top of the swing.
-    .when(["idle", "ask", "done"].includes(mood), (e) => e.child(div().absolute().top(0).left(0).size(size).child(layer("lids", "#2b2f36")).child(layer("shut", "#f0eee9")).loop("opacity", { from: -90, to: 1, period: blinkEvery(bot.id) })));
-  return div().relative().size(size).flex_none().child(ram);
+    .when(["idle", "ask", "done"].includes(mood), (e) => e.child(div().absolute().top(0).left(0).size(size).child(layer("lids", coat)).child(layer("shut", EYES)).loop("opacity", { from: -90, to: 1, period: blinkEvery(bot.id) })))
+    .child(busy ? ears.loop("top", { from: size * 0.03, to: -size * 0.06, period: 450 }) : ears);
+  return div().relative().size(size).flex_none().child(busy ? dog.loop("top", { from: hop / 2, to: -hop / 2, period: 900 }) : dog);
 }
 export { face as botFace };
 
@@ -281,7 +284,7 @@ function botRows(t) {
     const need = needsYou(b), list = [...b.chats].sort((x, y) => (y.home ? 1 : 0) - (x.home ? 1 : 0) || rank[x.state] - rank[y.state] || y.at - x.at), work = workersOf(b.id), many = folds[b.id] === true;
     rows.push(h_flex().id(`bot-${b.id}`).h(34).flex_none().px(6).gap(9).items_center().rounded(8).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(status(b))
       .on_click(() => openBot(b.id)).on_mouse_down("right", () => openHome(b))
-      .child(face(t, b, 24)).child(div().flex_1().min_w(0).truncate().child(b.name))
+      .child(face(t, b, 26)).child(div().flex_1().min_w(0).truncate().child(b.name))
       .when(need > 0, (e) => e.child(div().size(7).flex_none().rounded(4).bg(t.blocked)))
       .child(iconButton(t, `bot-fold-${b.id}`, many ? "down" : "right", many ? "Collapse" : `Chats: ${list.length + work.length}`, () => setShared("tern.bots.open", { ...folds, [b.id]: !many }))));
     if (!many) continue;
