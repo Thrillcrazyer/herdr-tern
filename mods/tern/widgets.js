@@ -68,7 +68,7 @@ export class WidgetsView {
       .when(Boolean(s && on("cpu")), (e) => e.child(this.item(t, "w-cpu", "cpu", div().w(28).text_right().child(`${s.cpu}%`), `CPU ${s.cpu}% · ${s.cores.length} cores`, (ev) => this.card(ev, "cpu"), roomy ? bars(t, s.history.cpu, 14, 13, 2, 1) : null)))
       .when(Boolean(s && on("memory")), (e) => e.child(this.item(t, "w-mem", "memory", roomy ? `${gb(s.mem.used)}` : `${Math.round(100 * s.mem.used / s.mem.total)}%`, `Memory ${gb(s.mem.used)} / ${gb(s.mem.total)}`, (ev) => this.card(ev, "mem"))))
       .when(Boolean(s?.gpu?.length && on("gpu")), (e) => e.child(this.item(t, "w-gpu", "gpu", div().w(28).text_right().child(`${s.gpu[0].use}%`), `${s.gpu[0].name} · ${gb(s.gpu[0].used)} / ${gb(s.gpu[0].total)}`, (ev) => this.card(ev, "gpu"), roomy ? bars(t, s.history.gpu, 14, 13, 2, 1) : null)))
-      .when(Boolean(s?.disk && on("disk") && roomy), (e) => e.child(this.item(t, "w-disk", "disk", gb(s.disk.free), `Disk ${gb(s.disk.free)} free of ${gb(s.disk.total)}`, null)))
+      .when(Boolean(s?.disks?.length && on("disk") && roomy), (e) => e.child(this.item(t, "w-disk", "disk", gb(s.disks[0].free), s.disks.map((d) => `${d.at} ${gb(d.free)} free of ${gb(d.total)}`).join("  ·  "), null)))
       .when(Boolean(!s && this.error), (e) => e.child(this.item(t, "w-error", "close", "Widgets offline", this.error, null)))
       .when(on("clock"), (e) => e.child(this.item(t, "w-clock", "clock", `${two(time.getHours())}:${two(time.getMinutes())}`, time.toLocaleDateString(), null)))
       .child(iconButton(t, "w-back", "back", "Back to the tab before", () => go(-1), { disabled: !way.back }).size(24)).child(iconButton(t, "w-forward", "right", "Forward", () => go(1), { disabled: !way.forward }).size(24));

@@ -7,7 +7,7 @@ const win = process.platform === "win32";
 const run = (cmd, args, timeout = 8000) => new Promise((ok) => execFile(cmd, args, { windowsHide: true, timeout, maxBuffer: 4 << 20 }, (e, out) => ok(e ? null : String(out))));
 const KEEP = 90;
 
-let last = null, at = 0, value = null, gpuAt = 0, gpu = null, hasGpu = true, disk = null, diskAt = 0;
+let last = null, at = 0, value = null, gpuAt = 0, gpu = null, hasGpu = true, disks = [], diskAt = 0, letters = [], lettersAt = 0;
 const history = { cpu: [], mem: [], gpu: [] };
 const push = (list, v) => { list.push(Math.round(v)); if (list.length > KEEP) list.shift(); };
 const busy = (a, b) => { const total = b.total - a.total; return total > 0 ? Math.max(0, Math.min(100, 100 * (1 - (b.idle - a.idle) / total))) : 0; };
@@ -26,6 +26,22 @@ async function freeMemory() {
   return size ? (n("Pages free") + n("Pages inactive") + n("Pages speculative")) * size : os.freemem();
 }
 
+const HOME = win ? os.homedir().slice(0, 2).toUpperCase() : "~";
+// Only what lies on a real disk: Windows calls Google Drive's letters fixed disks too, with the sizes of another one.
+const LETTERS = "Get-CimInstance Win32_LogicalDiskToPartition | % { $_.Dependent.DeviceID }";
+async function readLetters() {
+  const out = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", LETTERS], 15_000);
+  if (out) { letters = out.split(/\r?\n/).map((l) => l.trim().toUpperCase()).filter((l) => /^[A-Z]:$/.test(l)); diskAt = 0; }
+}
+/** [{at, free, total}], the home folder's first. */
+async function readDisks() {
+  const all = [HOME, ...[...new Set(letters)].filter((l) => l !== HOME).sort()];
+  return (await Promise.all(all.map(async (at) => {
+    const s = await statfs(at === "~" ? os.homedir() : `${at}\\`).catch(() => null);
+    return s?.blocks ? { at, free: s.bavail * s.bsize, total: s.blocks * s.bsize } : null;
+  }))).filter(Boolean);
+}
+
 export async function stats() {
   if (value && Date.now() - at < 900) return value;
   if (!last) { last = read(); await new Promise((r) => setTimeout(r, 250)); }
@@ -33,10 +49,11 @@ export async function stats() {
   last = now;
   at = Date.now();
   if (hasGpu && at - gpuAt > 2500) { gpuAt = at; if (gpu) readGpu(); else await readGpu(); }
-  if (at - diskAt > 60_000) { diskAt = at; const s = await statfs(os.homedir()).catch(() => null); disk = s ? { free: s.bavail * s.bsize, total: s.blocks * s.bsize } : null; }
+  if (win && at - lettersAt > 300_000) { lettersAt = at; readLetters(); } // not waited for: the other disks come with a later look
+  if (at - diskAt > 60_000) { diskAt = at; disks = await readDisks(); }
   const cpu = cores.reduce((a, b) => a + b, 0) / (cores.length || 1), total = os.totalmem(), used = total - await freeMemory();
   push(history.cpu, cpu); push(history.mem, 100 * used / total); if (gpu?.length) push(history.gpu, gpu[0].use);
-  return value = { cpu: Math.round(cpu), cores, model: os.cpus()[0]?.model.trim() ?? "", mem: { used, total }, gpu, disk, uptime: os.uptime(), history };
+  return value = { cpu: Math.round(cpu), cores, model: os.cpus()[0]?.model.trim() ?? "", mem: { used, total }, gpu, disks, uptime: os.uptime(), history };
 }
 
 // ---- programs: counters of CPU time, so that a figure is what was used since the look before, not since the program began
