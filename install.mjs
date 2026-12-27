@@ -25,6 +25,7 @@ if (!existsSync(join(home, "mods"))) fail(`No Herdr home at ${home}. Start Herdr
 const parts = [
   ...readdirSync(join(here, "mods")).map((n) => ({ from: join(here, "mods", n), to: join(home, "mods", n), mark: "mod.json" })),
   ...readdirSync(join(here, "layouts")).filter((n) => n.endsWith(".json")).map((n) => ({ from: join(here, "layouts", n), to: join(home, "layouts", n), mark: "" })),
+  ...readdirSync(join(here, "themes")).map((n) => ({ from: join(here, "themes", n), to: join(home, "themes", n), mark: "" })),
 ];
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 let changed = 0;
