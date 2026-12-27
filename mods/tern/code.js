@@ -1,21 +1,4 @@
-// A file's icon and the colors of its code, for the Git panel. The icons and their table are the ones Herdr's own
-// file list has (Material Icon Theme); a Herdr without them shows none.
-
-/** Herdr's icon table, a module of plain `export const NAME = <JSON>;` lines, as data. Null: it looks different. */
-export function iconTable(text) {
-  const out = {};
-  for (const m of String(text ?? "").matchAll(/^export const (\w+) = (.+);\s*$/gm)) try { out[m[1]] = JSON.parse(m[2]); } catch { return null; }
-  return out.FILE && out.NAMES && out.EXTS ? out : null;
-}
-
-/** As an editor picks it: the whole name, then the longest extension ("d.ts" before "ts"), then the plain one. */
-export function iconFor(table, path, dark = true) {
-  const parts = path.toLowerCase().split("/"), name = parts.at(-1), full = parts.slice(-2).join("/");
-  const look = (key, x) => { for (const t of [dark ? null : table.LIGHT?.[key.toLowerCase()], table[key]]) if (t && Object.hasOwn(t, x)) return t[x]; return null; };
-  let hit = look("NAMES", full) ?? look("NAMES", name);
-  for (let dot = name.indexOf("."); !hit && dot >= 0; dot = name.indexOf(".", dot + 1)) hit = look("EXTS", name.slice(dot + 1));
-  return hit ?? table.FILE;
-}
+// The colors of a file's code, for the Git panel.
 
 const TEXT = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|${"`"}(?:\\.|[^${"`"}\\])*${"`"}`, NUMBER = String.raw`\b(?:0[xob][\da-f_]+|\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?)\b`, WORD = String.raw`[\p{L}_$][\p{L}\p{N}_$]*`;
 const SLASH = String.raw`\/\/.*|\/\*.*?(?:\*\/|$)|^\s*\*(?:\s.*|\/.*|$)`, HASH = String.raw`(?:^|(?<=\s))#.*`;

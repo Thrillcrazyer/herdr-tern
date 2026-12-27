@@ -1,12 +1,12 @@
 // The repository of the focused pane, drawn as Tern draws it: a commit graph with its lanes, branch chips and
 // authors, an inspector for the commit or the working tree, and a file's diff (diff.js). Colors are the theme's; only the
 // lanes have their own ten, as in Tern.
-import { Background, div, image, PathBuilder } from "gpui-kit";
+import { Background, div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, Input, InputState, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { appHome, home, readTextFile, shared, setShared, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
+import { home, shared, setShared, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
 import { MOD, baseName, newKey, openChats, ownPane, place } from "./api.js";
 import { button, darkGround, glyph, iconButton, mono, sideTheme, spinner, tint } from "./ui.js";
-import { iconFor, iconTable } from "./code.js";
+import { fileKind } from "./filekind.js";
 import { DiffView, look as diffLook } from "./diff.js";
 import { ready } from "./diffdata.js";
 import * as g from "./gitdata.js";
@@ -21,10 +21,7 @@ const EVERY = 3000, FAR = 9000; // between looks at the repository: here, and on
 const MARKS = { M: "Changed", A: "Added", D: "Deleted", U: "New, not in Git yet", "!": "Conflict" };
 const look = () => ({ folded: false, ...shared("tern.git") });
 
-const ICONS = "mods/file-explorer/icons"; // Herdr's own
-let icons = null;
-if (!checking()) readTextFile(`${appHome()}/${ICONS}/map.js`).then((x) => { icons = iconTable(x); }, () => {});
-const fileMark = (path) => (icons ? image(`${ICONS}/${iconFor(icons, path, darkGround())}.svg`).size(15).flex_none() : null);
+const fileMark = (t, path) => glyph(`files/${fileKind(path)}`, 15, t.muted);
 
 const shapes = new Map();
 function shape(x1, y1, x2, y2, dashed) {
@@ -524,9 +521,9 @@ export class GitView {
   fileRow(t, f, side, action = null, over = false) {
     const color = { A: t.ansi2, U: t.ansi2, D: t.ansi1, "!": t.ansi1 }[f.mark] ?? t.ansi3, cut = f.path.lastIndexOf("/"), n = side === "commit" ? f : this.counts?.[side].get(f.path);
     const on = this.diff?.file.path === f.path && this.diff?.side === side;
-    const icon = fileMark(f.path), bad = f.mark === "!";
+    const bad = f.mark === "!";
     return h_flex().id(`f-${side}-${f.path}`).h(26).flex_none().px(6).gap(7).items_center().rounded(7).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_click((_e, cx) => (over ? this.open(f, side, cx) : this.show(f, side, cx)))
-      .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(4).bg(bad ? color : tint(color, "28")).text_color(bad ? "#ffffff" : color).text_size(9.5).font_bold().child(f.mark)).when(Boolean(icon), (e) => e.child(icon))
+      .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(4).bg(bad ? color : tint(color, "28")).text_color(bad ? "#ffffff" : color).text_size(9.5).font_bold().child(f.mark)).child(fileMark(t, f.path))
       .child(h_flex().flex_1().min_w(0).id(`p-${side}-${f.path}`).tooltip(`${f.path}\n${side === "staged" ? `${MARKS[f.mark] ?? "Changed"}, staged` : MARKS[f.mark] ?? "Changed"}`).child(div().flex_none().max_w("75%").truncate().child(f.path.slice(cut + 1))).child(div().flex_1().min_w(0).pl(7).truncate().text_size(11.5).text_color(t.dim).child(cut > 0 ? f.path.slice(0, cut) : "")))
       .when(over && side === "staged", (e) => e.child(div().flex_none().text_size(10.5).text_color(t.ansi2).child("staged"))).when(Boolean(n?.added), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${n.added}`))).when(Boolean(n?.removed), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${n.removed}`)))
       .when(Boolean(action), (e) => e.child(iconButton(t, `do-${side}-${f.path}`, action?.icon, action?.tip, action?.run, { disabled: Boolean(this.busy) })));
@@ -551,6 +548,6 @@ export class GitView {
 
   diffView(t) {
     const d = this.diff;
-    return this.file.render(t, { icon: fileMark(d.file.path), label: { staged: "Staged", unstaged: "Changed", commit: this.selected?.slice(0, 7) }[d.side] });
+    return this.file.render(t, { icon: fileMark(t, d.file.path), label: { staged: "Staged", unstaged: "Changed", commit: this.selected?.slice(0, 7) }[d.side] });
   }
 }
