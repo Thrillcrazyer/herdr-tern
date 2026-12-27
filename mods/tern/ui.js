@@ -1,8 +1,9 @@
 // Small parts every view shares.
-import { div, svg, image } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { settings, theme } from "herdr";
 import { api } from "./api.js";
+import { herd, herdy } from "./herd.js";
 import { contrast, legible } from "./shade.js";
 
 export const icon = (name) => `mods/tern/icons/${name}.svg`;
@@ -22,10 +23,10 @@ export function sideTheme() {
 
 export function glyph(name, size, color) { return svg(icon(name)).size(size).flex_none().text_color(color); }
 
-/** An agent's mark: its own color where it has one, else the text's. */
-export function mark(t, agent, size) {
+/** An agent's mark: Herdy in its colors, doing what `status` says (herd.js). */
+export function mark(t, agent, size, status = null) {
   if (!agent.icon) return glyph("tool", size, t.muted);
-  return agent.id !== "claude" ? image(agent.icon).size(size).flex_none() : svg(agent.icon).size(size).flex_none().text_color(agent.tint ?? t.foreground);
+  return herd(herdy(agent.icon), size, status, t.foreground);
 }
 
 export function iconButton(t, id, name, tip, action, { color = null, on = false, disabled = false } = {}) {

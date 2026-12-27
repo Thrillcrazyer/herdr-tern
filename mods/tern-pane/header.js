@@ -3,9 +3,11 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home } from "herdr";
 import { agentIn, chatBeside, chatIcon, pickAgent } from "./chat.js";
+import { herd, herdy } from "./herd.js";
 
-function icon(p, size, color) {
+function icon(p, size, color, status) {
   if (!p?.icon) return null;
+  if (herdy(p.icon)) return herd(herdy(p.icon), size, status, color);
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
@@ -63,7 +65,7 @@ export class Header {
     // A program that sets no title leaves the terminal's address ("t16"): that isn't a name.
     const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
     const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
-    const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
+    const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim, p.status);
     const st = p.status;
     return h_flex()
       .id(`pane-head-${pane}`)

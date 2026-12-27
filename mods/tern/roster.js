@@ -7,6 +7,7 @@ import { agentOf, baseName, openChats, openPages, otherMode, reap, unstick } fro
 import { openBot } from "./bots.js";
 import { helpers, refocus } from "./helpers.js";
 import { gather as readMeters } from "./meters.js";
+import { herd, herdy } from "./herd.js";
 import { openSearch } from "./search.js";
 import { hue } from "./spaces.js";
 import { follow, go } from "./trail.js";
@@ -27,8 +28,9 @@ const clean = (s) => String(s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "")
 // A shell's own title, "root@host: ~" or the path of a program, says nothing of the work: its Space's name does.
 const bare = (s) => /^[a-z]:[\\/]/i.test(s) || /^[\w.-]+@[\w.-]+(:|$)/.test(s);
 
-function picture(t, p, size) {
+function picture(t, p, size, status) {
   if (!p?.icon) return glyph("terminal", size, t.muted);
+  if (herdy(p.icon)) return herd(herdy(p.icon), size, status, t.foreground);
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(t.foreground) : image(p.icon).size(size).flex_none();
 }
 
@@ -127,7 +129,7 @@ export class RosterView {
   }
 
   icon(t, x, size) {
-    return x.kind === "chat" ? mark(t, x.agent, size) : x.kind === "page" ? glyph(x.pdf ? "read" : "globe", size, t.muted) : picture(t, x.program, size);
+    return x.kind === "chat" ? mark(t, x.agent, size, x.failed ? null : x.status) : x.kind === "page" ? glyph(x.pdf ? "read" : "globe", size, t.muted) : picture(t, x.program, size, x.status);
   }
 
   /** `under`: the section it stands in. A state its section names already isn't said again. What works, is done or waits has
@@ -153,7 +155,7 @@ export class RosterView {
       .when(x.kind !== "page" && x.status !== "idle" && (x.status !== under || x.failed), (e) => e.child(sign(t, x.status, x.failed)));
     return [row, ...(shut ? [] : x.helpers.map((k) => h_flex().id(`helper-${x.id}-${k.address}`).h(26).pl(34 + k.depth * 12).pr(8).gap(8).flex_none().items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click(() => (k.pane ? run("pane.focus", { pane: k.pane }) : run("terminal.peek", { terminal: k.address })))
-      .child(picture(t, k.program, 13)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(k.name)).child(sign(t, k.status))))];
+      .child(picture(t, k.program, 13, k.status)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(k.name)).child(sign(t, k.status))))];
   }
 
   render() {

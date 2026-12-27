@@ -3,9 +3,9 @@ import { exec, appHome, shared, setShared, panes, focused, spaces, home, run, la
 
 export const MOD = "tern";
 export const AGENTS = [
-  { id: "claude", name: "Claude Code", short: "Claude", icon: "icons/claude.svg", tint: "#d97757" },
-  { id: "codex", name: "Codex", short: "Codex", icon: "icons/codex.svg", tint: null },
-  { id: "agy", name: "Antigravity", short: "AGY", icon: "icons/antigravity.svg", tint: null },
+  { id: "claude", name: "Claude Code", short: "Claude", icon: "mods/tern/icons/herdy/claude.svg" },
+  { id: "codex", name: "Codex", short: "Codex", icon: "mods/tern/icons/herdy/codex.svg" },
+  { id: "agy", name: "Antigravity", short: "AGY", icon: "mods/tern/icons/herdy/antigravity.svg" },
 ];
 export const agentOf = (id) => AGENTS.find((a) => a.id === id) ?? { id, name: id, short: id, icon: null, tint: null };
 
