@@ -992,8 +992,8 @@ export class TodoView {
       if (!turns.length && l.run) {
         const a = this.agentAt(card);
         // Which log is this terminal's is known on its own computer only.
-        if (a?.address && !active()?.machine) try {
-          const out = await exec("node", [`${appHome()}/mods/tern/read-flow.mjs`, a.address], { timeout: 15_000 }), r = out.code === 0 ? JSON.parse(out.stdout) : {};
+        if ((a?.address || l.log) && !active()?.machine) try {
+          const out = await exec("node", [`${appHome()}/mods/tern/read-flow.mjs`, a?.address ?? "", l.log ?? ""], { timeout: 15_000 }), r = out.code === 0 ? JSON.parse(out.stdout) : {};
           if (r.turns?.length) { turns = r.turns; total = r.total; source = "log"; }
         } catch {}
         if (!turns.length && a?.address) {
@@ -1037,7 +1037,7 @@ export class TodoView {
         // Kept with the card, so that one that waits before its first step isn't taken for finished, also after a restart.
         if (now === "working" && !l.did) await this.relink(cx, l.id, (_b, card) => t9.setLink(card, { did: 1 }), at);
         this.live.set(l.id, now);
-        if (a && now !== "starting" && this.turns.get(l.id) !== a.since) { this.turns.set(l.id, a.since); if (!l.auto) await this.recount(cx, c, a, at); if (now !== "working" && !l.auto) await this.harvest(cx, c, a, at); }
+        if (a && now !== "starting" && this.turns.get(l.id) !== a.since) { this.turns.set(l.id, a.since); if (l.auto) await this.noteLog(cx, l, a, at); else await this.recount(cx, c, a, at); if (now !== "working" && !l.auto) await this.harvest(cx, c, a, at); }
         // What it sees is needed is there at once, so that others can begin with it beside it.
         if (a && now === "working" && kind === "doing" && !l.auto && Date.now() - (this.heard.get(l.id) ?? 0) > 5000) { this.heard.set(l.id, Date.now()); await this.harvest(cx, c, a, at, true); }
         if (now === "idle" && kind === "doing") {
@@ -1052,6 +1052,12 @@ export class TodoView {
     // The flow that is shown goes along with its agent, and once more when that stops.
     const f = this.flow, on = f && ["working", "needs"].includes(this.live.get(f.linkId));
     if (f && !f.loading && (on || f.going) && Date.now() - f.at > 4000) await this.loadFlow(cx, f.cardId);
+  }
+
+  /** Which log is its agent's, so that its steps are still there when the terminal is closed. */
+  async noteLog(cx, l, a, at) {
+    if (spaces().find((s) => s.id === at.space)?.machine) return;
+    try { const { log } = JSON.parse((await exec("node", [`${appHome()}/mods/tern/read-flow.mjs`, a.address, "", "only"], { timeout: 15_000 })).stdout); if (log && log !== l.log) await this.relink(cx, l.id, (_b, c) => t9.setLink(c, { log }), at); } catch {} // the next turn tries again
   }
 
   /** What its agent was asked since, also right in its terminal, is kept on the card. */
@@ -2049,7 +2055,7 @@ export class TodoView {
     const side = v_flex().w(sideW).flex_none().min_h(0).border_l_1().border_color(t.border).bg(t.surface)
       .child(v_flex().id("ef-side-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(12).gap(10)
         .child(h_flex().gap(6).items_center()
-          .child(button(t, "ef-jump", "Open", (cx) => this.goTo(cx, card), { primary: true, iconName: "external" }))
+          .when(Boolean(l.chat || this.agentAt(card) || this.paneAt(card)), (e) => e.child(button(t, "ef-jump", "Open", (cx) => this.goTo(cx, card), { primary: true, iconName: "external" })))
           .when(kind !== "done", (e) => e.child(button(t, "ef-done", "Done", (cx) => { this.flow = null; this.approve(cx, card.id); }, { iconName: "check" })))
           .child(div().flex_1()).child(iconButton(t, "ef-details", "edit", "The card itself: its title, notes and date", (cx) => { this.flow = null; this.show(cx, card); })))
         .when(Boolean(sel), (e) => e.child(v_flex().gap(6).pt(6).border_t_1().border_color(t.border)

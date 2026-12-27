@@ -1,9 +1,11 @@
 // What an agent in a terminal did, turn by turn, from its own session log: for the flow of a card (execflow.js). It only reads.
-//   node read-flow.mjs <terminal address>      prints {agent, turns, total}, or {} when it can't tell which log is that terminal's
+//   node read-flow.mjs <terminal address> [<log>] [only]
+// Prints {agent, log, turns, total}, or {} when it can't tell which log is that terminal's. `log`: the one to read when the
+// terminal is closed. `only`: just which log it is.
 import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fromJsonl } from "./execflow.js";
 
@@ -28,9 +30,17 @@ export function codexLog(cwd, since, root = join(homedir(), ".codex", "sessions"
 /** Only as much of it as is shown: a log can be tens of megabytes. */
 export const brief = (turns) => turns.slice(-LAST).map((t) => ({ ...t, fullPrompt: t.fullPrompt.slice(0, 4000), fullResult: t.fullResult.slice(0, 6000), groups: t.groups.map((g) => ({ ...g, items: g.items.slice(-20).map((i) => ({ ...i, output: String(i.output ?? "").slice(0, 320) })) })) }));
 
+/** A log a card has noted: only one where the agents keep theirs. */
+export function noted(path, home = homedir()) {
+  const at = resolve(path), roots = { claude: join(home, ".claude", "projects"), codex: join(home, ".codex", "sessions") }, agent = Object.keys(roots).find((k) => at.toLowerCase().startsWith(roots[k].toLowerCase() + sep));
+  return agent && at.endsWith(".jsonl") && existsSync(at) ? { agent, file: at } : null;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const t = JSON.parse(execFileSync("hc", ["get", process.argv[2]], { encoding: "utf8", windowsHide: true })), agent = { "claude-code": "claude", codex: "codex" }[t.status?.app];
-  const file = agent === "claude" ? claudeLog(t.foreground?.pid) : agent === "codex" ? codexLog(t.foreground?.cwd ?? t.cwd, t.created_ms) : null;
-  const turns = file ? fromJsonl(readFileSync(file, "utf8"), agent, { working: ["working", "blocked"].includes(t.status?.state) }) : [];
-  process.stdout.write(JSON.stringify(turns.length ? { agent, turns: brief(turns), total: turns.length } : {}));
+  const [address, last, only] = process.argv.slice(2);
+  let t = null; try { t = address ? JSON.parse(execFileSync("hc", ["get", address], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] })) : null; } catch {} // it is closed
+  const agent = { "claude-code": "claude", codex: "codex" }[t?.status?.app], own = agent === "claude" ? claudeLog(t.foreground?.pid) : agent === "codex" ? codexLog(t.foreground?.cwd ?? t.cwd, t.created_ms) : null;
+  const is = own ? { agent, file: own } : last && !agent ? noted(last) : null;
+  const turns = is && !only ? fromJsonl(readFileSync(is.file, "utf8"), is.agent, { working: ["working", "blocked"].includes(t?.status?.state) }) : [];
+  process.stdout.write(JSON.stringify({ ...(is ? { agent: is.agent, log: is.file } : {}), ...(turns.length ? { turns: brief(turns), total: turns.length } : {}) }));
 }

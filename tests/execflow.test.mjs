@@ -153,7 +153,7 @@ test("auto-track: what is only followed is left alone by the reviews and by Auto
 });
 
 test("read-flow: a terminal's own log, or none", async () => {
-  const { claudeLog, codexLog } = await import("../mods/tern/read-flow.mjs"), dir = mkdtempSync(join(tmpdir(), "tern-flow-"));
+  const { claudeLog, codexLog, noted } = await import("../mods/tern/read-flow.mjs"), dir = mkdtempSync(join(tmpdir(), "tern-flow-"));
   try {
     for (const d of ["sessions", "projects/a", "projects/b", "codex/2026"]) mkdirSync(join(dir, d), { recursive: true });
     writeFileSync(join(dir, "sessions/7.json"), JSON.stringify({ sessionId: "s-7" })); writeFileSync(join(dir, "projects/b/s-7.jsonl"), ""); writeFileSync(join(dir, "projects/a/s-8.jsonl"), "");
@@ -161,6 +161,8 @@ test("read-flow: a terminal's own log, or none", async () => {
     const put = (n, cwd) => writeFileSync(join(dir, "codex/2026", n), JSON.stringify({ type: "session_meta", payload: { cwd, source: "cli" } })), root = join(dir, "codex");
     put("1.jsonl", join(dir, "one")); put("2.jsonl", join(dir, "two"));
     assert.equal(codexLog(join(dir, "one"), 0, root), join(root, "2026", "1.jsonl")); assert.equal(codexLog(join(dir, "one"), Date.now() + 60_000, root), null);
+    mkdirSync(join(dir, ".claude/projects/a"), { recursive: true }); const kept = join(dir, ".claude", "projects", "a", "x.jsonl"); writeFileSync(kept, "");
+    assert.deepEqual(noted(kept, dir), { agent: "claude", file: kept }); assert.equal(noted(join(dir, ".claude", "projects", "..", "..", "codex", "2026", "1.jsonl"), dir), null);
     put("3.jsonl", join(dir, "one")); assert.equal(codexLog(join(dir, "one"), 0, root), null); // which of the two can't be told
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

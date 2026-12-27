@@ -232,13 +232,13 @@ export const link = byBody((card) => {
   const m = card.body.map((l) => LINK.exec(l)?.[1]).find((x) => x != null) ?? "", v = Object.fromEntries(m.trim().split(" ").filter(Boolean).map((x) => { const at = x.indexOf("="); return [x.slice(0, at), x.slice(at + 1)]; }));
   return { id: v.id || null, after: v.after ? v.after.split(",") : [], near: v.near ? v.near.split(",") : [], in: v.in || null, loop: v.loop || null, into: v.into || null, from: v.from || null, n: Number(v.n) || 0, chat: v.chat || null, run: v.run || null, did: v.did || null, at: Number(v.at) || 0, on: Number(v.on) || 0, keep: v.keep || null,
     by: v.by || null, found: v.found ? v.found.split(",") : [], skip: open(v.skip), copy: open(v.copy), turn: Number(v.turn) || 0, fresh: Boolean(v.fresh), me: Boolean(v.me), part: Boolean(v.part), pass: Boolean(v.pass), lost: Boolean(v.lost), who: v.who || null, ran: open(v.ran), pick: open(v.pick), dir: open(v.dir),
-    look: v.look || null, ai: v.ai || null, rs: v.rs || null, rev: v.rev || null, rat: Number(v.rat) || 0, tries: Number(v.tries) || 0, stale: Boolean(v.stale), old: Boolean(v.old), redo: Boolean(v.redo), auto: Boolean(v.auto), sk: v.sk || null };
+    look: v.look || null, ai: v.ai || null, rs: v.rs || null, rev: v.rev || null, rat: Number(v.rat) || 0, tries: Number(v.tries) || 0, stale: Boolean(v.stale), old: Boolean(v.old), redo: Boolean(v.redo), auto: Boolean(v.auto), sk: v.sk || null, log: open(v.log) };
 });
 export function setLink(card, change) {
   const v = { ...link(card), ...change };
   v.id ??= newId();
   card.body = card.body.filter((l) => !LINK.test(l));
-  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "loop", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "part", "pass", "lost", "who", "ran", "pick", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale", "old", "redo", "auto", "sk"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "part", "pass", "lost", "stale", "old", "redo", "auto"].includes(k) ? (v[k] ? 1 : "") : ["dir", "skip", "copy", "ran", "pick"].includes(k) ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
+  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "loop", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "part", "pass", "lost", "who", "ran", "pick", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale", "old", "redo", "auto", "sk", "log"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "part", "pass", "lost", "stale", "old", "redo", "auto"].includes(k) ? (v[k] ? 1 : "") : ["dir", "skip", "copy", "ran", "pick", "log"].includes(k) ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
   return card;
 }
 /** What its agent said it did, for the to-dos after it, or "". Commands stay as they are: only what would end the comment changes. */
