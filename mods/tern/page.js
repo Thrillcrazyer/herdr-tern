@@ -5,7 +5,7 @@ import { div, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView, ScrollHandle } from "gpui-base";
 import { theme, settings, appHome, shared, focused, panes, checking, setShared, run, window as win } from "herdr";
 import { announce, api, arrived, openChats, agentOf, ownPane, rooms } from "./api.js";
-import { button, iconButton, needs, spinner } from "./ui.js";
+import { button, darkGround, iconButton, needs, spinner } from "./ui.js";
 
 export class PageView {
   constructor(p, cx) {
@@ -65,7 +65,7 @@ export class PageView {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const page = await api("page", { target, cwd: this.cwd, machine: this.machine, dark: settings()?.dark !== false, home: appHome() });
+        const page = await api("page", { target, cwd: this.cwd, machine: this.machine, dark: darkGround(), home: appHome() });
         if (turn !== this.turn) return;
         if (this.page && !back && this.page.url !== page.url) this.trail.push(this.page.url);
         this.page = page;

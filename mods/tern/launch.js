@@ -1,9 +1,9 @@
 // The launcher dialog.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { theme, closeOverlay, setShared, checking } from "herdr";
-import { AGENTS, PLACES, api, here, openChat, openPage, placeNow } from "./api.js";
-import { button, glyph, iconButton, mark, needs, tint } from "./ui.js";
+import { closeOverlay, setShared, checking } from "herdr";
+import { AGENTS, PLACES, api, baseName, here, openChat, openPage, placeNow } from "./api.js";
+import { button, glyph, iconButton, mark, needs, sideTheme, tint } from "./ui.js";
 
 export class LaunchView {
   constructor(p, cx) {
@@ -40,7 +40,7 @@ export class LaunchView {
   page() { const url = this.url.value().trim(); if (!url) return; closeOverlay(this.overlay); openPage(url, { cwd: this.spot.cwd, machine: this.spot.machine, where: this.where === "grid" ? "right" : this.where }); }
 
   render() {
-    const t = theme();
+    const t = sideTheme();
     const total = Object.values(this.counts).reduce((a, b) => a + b, 0);
     return v_flex().size_full().p(14).gap(10).bg(t.popover).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
@@ -58,16 +58,16 @@ export class LaunchView {
           div().id(`place-${id}`).flex_grow(1).flex().justify_center().px(4).py(3).rounded(6).cursor_pointer().text_size(11.5).bg(this.where === id ? t.selected : "#00000000")
             .text_color(this.where === id ? t.foreground : t.muted)
             .on_click((_e, cx) => { this.where = id; setShared("tern.place", id); cx.notify(); }).child(label)))))
-      .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(glyph("terminal", 12, t.dim)).child(div().truncate().child(this.spot.machine ? `${this.spot.machine} · ${this.cwd}` : this.cwd)))
+      .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(glyph("terminal", 12, t.dim)).child(div().flex_none().max_w("60%").truncate().text_color(t.foreground).child(baseName(this.cwd) || this.cwd))
+        .child(div().id("launch-cwd").flex_1().min_w(0).truncate().tooltip(this.cwd).child(this.spot.machine || "This computer")))
       .child(v_flex().gap(4).children(AGENTS.map((a, i) => h_flex().id(`agent-${a.id}`).h(48).px(12).gap(12).items_center().rounded(10).cursor_pointer()
         .border_1().border_color(i === this.at ? t.accent : t.border).bg(i === this.at ? tint(t.accent, "14") : t.surface).hover((s) => s.bg(t.hover))
         .on_click(() => this.start(a))
         .child(mark(t, a, 22))
         .child(v_flex().flex_1().min_w(0).child(div().font_medium().child(a.name))
-          .child(div().text_size(11.5).truncate().text_color(this.missing[a.id] && !this.spot.machine ? t.blocked : t.dim).child(this.spot.machine ? `Direct over ACP · ${this.spot.machine}` : this.missing[a.id] ?? "Direct over ACP · this computer")))
+          .when(Boolean(this.missing[a.id]) && !this.spot.machine, (e) => e.child(div().text_size(11.5).truncate().text_color(t.blocked).child(this.missing[a.id]))))
         .child(h_flex().flex_none().gap(2).items_center().text_size(12.5)
-          .child(iconButton(t, `less-${a.id}`, "minus", "One fewer", (cx) => this.count(a.id, -1, cx), { disabled: !this.counts[a.id] }))
-          .child(div().w(16).text_center().text_color(this.counts[a.id] ? t.foreground : t.dim).child(String(this.counts[a.id] ?? 0)))
+          .when(this.counts[a.id] > 0, (e) => e.child(iconButton(t, `less-${a.id}`, "minus", "One fewer", (cx) => this.count(a.id, -1, cx))).child(div().w(16).text_center().font_medium().child(String(this.counts[a.id]))))
           .child(iconButton(t, `plus-${a.id}`, "plus", "Open several: one more", (cx) => this.count(a.id, 1, cx)))))))
       .when(total > 0, (e) => e.child(h_flex().items_center().gap(10).child(div().flex_1().text_size(12).text_color(t.dim).child("Side by side in one tab")).child(button(t, "start-all", `Open ${total}`, () => this.startAll(), { primary: true, iconName: "columns" }))))
       .when(Boolean(this.error), (e) => e.child(div().text_size(12).text_color(t.blocked).child(this.error)))

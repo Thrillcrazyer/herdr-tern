@@ -3,9 +3,9 @@
 // lanes have their own ten, as in Tern.
 import { Background, div, image, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, Input, InputState, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { appHome, home, readTextFile, shared, setShared, theme, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
+import { appHome, home, readTextFile, shared, setShared, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
 import { MOD, baseName, newKey, openChats, ownPane, place } from "./api.js";
-import { button, glyph, iconButton, mono, spinner, tint } from "./ui.js";
+import { button, darkGround, glyph, iconButton, mono, sideTheme, spinner, tint } from "./ui.js";
 import { iconFor, iconTable } from "./code.js";
 import { DiffView, look as diffLook } from "./diff.js";
 import { ready } from "./diffdata.js";
@@ -15,7 +15,7 @@ import { colorsFor } from "./todos.js";
 const DARK = ["#5b8dff", "#b98cff", "#3ecf8e", "#ff7a4d", "#35c7e6", "#f5b13d", "#ff6b9e", "#8fcf4f", "#9d86ff", "#d99a62"];
 const LIGHT = ["#3d6fff", "#a86af4", "#2fae74", "#e8552d", "#16a3c4", "#d98a0b", "#e0457b", "#5b8c2a", "#7c5cff", "#b0703a"];
 const ROW = 26, STEP = 17, PAD = 14, BEND = 6, MOST = 9, PAGE = 300;
-const lane = (n) => (settings()?.dark === false ? LIGHT : DARK)[n % 10];
+const lane = (n) => (!darkGround() ? LIGHT : DARK)[n % 10];
 const EVERY = 3000, FAR = 9000; // between looks at the repository: here, and on another computer
 
 const MARKS = { M: "Changed", A: "Added", D: "Deleted", U: "New, not in Git yet", "!": "Conflict" };
@@ -24,7 +24,7 @@ const look = () => ({ folded: false, ...shared("tern.git") });
 const ICONS = "mods/file-explorer/icons"; // Herdr's own
 let icons = null;
 if (!checking()) readTextFile(`${appHome()}/${ICONS}/map.js`).then((x) => { icons = iconTable(x); }, () => {});
-const fileMark = (path) => (icons ? image(`${ICONS}/${iconFor(icons, path, settings()?.dark !== false)}.svg`).size(15).flex_none() : null);
+const fileMark = (path) => (icons ? image(`${ICONS}/${iconFor(icons, path, darkGround())}.svg`).size(15).flex_none() : null);
 
 const shapes = new Map();
 function shape(x1, y1, x2, y2, dashed) {
@@ -157,7 +157,7 @@ export class GitView {
 
   arrange() {
     const st = this.status, dirty = this.dirty();
-    this.rows = [...(dirty ? [{ sha: g.WORK, parents: st.oid ? [st.oid] : [], author: "", time: 0, subject: "Uncommitted changes" }] : []), ...this.commits];
+    this.rows = this.commits; // what isn't committed stands over the graph, not in it once more
     this.people = colorsFor(this.people ?? {}, this.commits.map((c) => c.author).reverse(), 10); // the first author first, so new ones don't change it
     this.local = g.unpushed(this.commits, this.refs?.remotes ?? []);
     const { rows, width } = g.lanes(this.rows);
@@ -332,7 +332,7 @@ export class GitView {
   // ---- drawing
 
   render() {
-    const t = theme();
+    const t = sideTheme();
     const root = v_flex().id("tern-git").size_full().bg(t.background).text_color(t.foreground).text_size(12.5)
       .on_size_change((s, cx) => { const z = settings()?.zoom ?? 1; this.width = s.width / z; this.height = s.height / z; cx.notify(); });
     if (!this.root) return root.items_center().justify_center().gap(8).text_color(t.dim).child(glyph("branch", 22, t.dim))
@@ -418,7 +418,7 @@ export class GitView {
   }
 
   chip(t, c, color, n) {
-    const dark = settings()?.dark !== false, base = h_flex().id(`ref-${c.kind}-${c.name}-${n}`).h(18).px(6).gap(4).items_center().flex_none().max_w(150).rounded(5).text_size(11).tooltip(c.kind === "tag" ? `Tag ${c.name}` : c.synced ? `${c.name} · same as the remote` : c.name);
+    const dark = darkGround(), base = h_flex().id(`ref-${c.kind}-${c.name}-${n}`).h(18).px(6).gap(4).items_center().flex_none().max_w(150).rounded(5).text_size(11).tooltip(c.kind === "tag" ? `Tag ${c.name}` : c.synced ? `${c.name} · same as the remote` : c.name);
     const label = div().min_w(0).truncate().child(c.name);
     if (c.kind === "head") return base.bg(color).text_color(dark ? "#10131a" : "#ffffff").font_semibold().child(glyph("check", 10, dark ? "#10131a" : "#ffffff")).child(label).when(Boolean(c.synced), (e) => e.child(glyph("cloud", 10, dark ? "#10131a" : "#ffffff")));
     const ink = c.kind === "tag" ? lane(5) : c.kind === "remote" ? t.muted : color;
@@ -436,15 +436,14 @@ export class GitView {
 
   lanesCell(t, row, c, linked) {
     const w = PAD * 2 + (this.lanes - 1) * STEP, x = (n) => PAD + Math.min(n, MOST - 1) * STEP, mid = ROW / 2, color = lane(row.color), at = x(row.lane);
-    const work = c.sha === g.WORK, merge = c.parents.length > 1, rim = work || merge ? 5 : 8;
+    const merge = c.parents.length > 1, rim = merge ? 5 : 8;
     const ring = (size, el) => div().absolute().left(at - size).top(mid - size).size(size * 2).rounded(size).child(el);
     const el = div().relative().w(w).h(ROW).flex_none().overflow_hidden();
     // A band of the lane's color from the node to the message, and a line to it from the branch chips.
-    if (!work) el.child(window.paint_path(band(at, w), Background.linear_gradient(90, tint(color, "08"), tint(color, "38"))).absolute().top(0).left(0).size_full());
+    el.child(window.paint_path(band(at, w), Background.linear_gradient(90, tint(color, "08"), tint(color, "38"))).absolute().top(0).left(0).size_full());
     if (linked) el.child(div().absolute().left(0).top(mid - 0.5).w(Math.max(0, at - rim)).h(1).bg(tint(color, "80")));
     const lines = [...row.lines].sort((a, b) => (a[0] !== a[2]) - (b[0] !== b[2])); // the turning ones cross over the straight
     for (const [a, half, b, col, dashed] of lines) el.child(window.paint_path(shape(x(a), half === 1 ? mid : 0, x(b), half === 0 ? mid : ROW, dashed), lane(col)).absolute().top(0).left(0).size_full());
-    if (work) return el.child(div().absolute().left(at - 5).top(mid - 5).size(10).rounded(5).bg(t.background).border(1.6).border_dashed().border_color(color));
     if (c.sha === this.status?.oid) el.child(ring(rim + 3.5, div().size_full().rounded(rim + 3.5).bg(tint(color, "42"))));
     else if (this.local?.has(c.sha)) el.child(ring(rim + 2.5, div().size_full().rounded(rim + 2.5).border_1().border_color(tint(color, "80"))));
     if (merge) return el.child(div().absolute().left(at - 5).top(mid - 5).size(10).rounded(5).bg(t.background).border(2).border_color(color));
@@ -461,7 +460,7 @@ export class GitView {
     const head = (w, label) => div().w(w).flex_none().px(8).child(label);
     const s = this.status;
     const line = (i) => {
-      const c = this.rows[i], here = c.sha === s.oid, row = this.graph[i], on = this.selected === c.sha, work = c.sha === g.WORK, chips = this.chips.get(c.sha) ?? [], color = lane(row.color);
+      const c = this.rows[i], here = c.sha === s.oid, row = this.graph[i], on = this.selected === c.sha, chips = this.chips.get(c.sha) ?? [], color = lane(row.color);
       const shown = chips.slice(0, refs ? 2 : 1), more = chips.length - shown.length;
       const marks = [...shown.map((x, n) => this.chip(t, x, color, n).when(!refs, (e) => e.max_w(Math.max(70, room * 0.3))).when(refs > 0 && chips.length > 1, (e) => e.max_w((refs - (more ? 46 : 26)) / 2))), ...(more > 0 ? [div().id(`more-${c.sha}`).flex_none().text_size(10.5).text_color(t.dim).tooltip(chips.map((x) => x.name).join("\n")).child(`+${more}`)] : [])];
       return h_flex().id(`row-${c.sha}`).relative().w_full().h(ROW).items_center().cursor_pointer()
@@ -469,15 +468,14 @@ export class GitView {
         .when(here, (e) => e.child(div().absolute().left(0).top(4).bottom(4).w(3).rounded(2).bg(color)))
         .when(refs > 0, (e) => e.child(h_flex().relative().w(refs).flex_none().h_full().pl(12).pr(4).gap(4).items_center().overflow_hidden().children(marks).when(marks.length > 0, (x) => x.child(div().flex_1().min_w(0).h(1).mr(-4).bg(tint(color, "80"))))))
         .child(this.lanesCell(t, row, c, refs > 0 && marks.length > 0))
-        .when(!work, (e) => e.child(div().relative().w(2).h(ROW - 6).flex_none().bg(color)))
+        .child(div().relative().w(2).h(ROW - 6).flex_none().bg(color))
         .child(h_flex().relative().flex_1().min_w(0).px(6).gap(6).items_center()
           .when(!refs, (e) => e.children(marks))
           .when(here, (e) => e.child(div().id("git-here").flex_none().tooltip("Your files stand on this commit").child(glyph("pin", 13, color))))
-          .child(div().min_w(0).truncate().text_color(work ? t.muted : t.foreground).when(work, (x) => x.italic()).when(here, (x) => x.font_semibold()).child(c.subject))
-          .when(work, (e) => e.children(g.tally(s).map(([kind, k]) => this.pill(this.kinds(t)[kind], k, `${k} ${kind}`, `wip-${kind}`)))))
-        .when(author, (e) => e.child(h_flex().relative().w(126).flex_none().px(8).gap(6).items_center().text_size(12).text_color(t.muted).when(!work, (x) => x.child(div().size(7).flex_none().rounded(4).bg(this.hue(c.author)))).child(div().min_w(0).truncate().child(c.author))))
-        .when(date, (e) => e.child(div().relative().w(refs ? 70 : 52).flex_none().pr(12).truncate().text_right().text_size(11.5).text_color(t.dim).child(work ? "" : g.ago(c.time))))
-        .when(sha, (e) => e.child(div().relative().w(78).flex_none().pr(12).text_size(11).font_family(mono()).text_color(t.dim).child(work ? "" : c.sha.slice(0, 7))));
+          .child(div().min_w(0).truncate().when(here, (x) => x.font_semibold()).child(c.subject)))
+        .when(author, (e) => e.child(h_flex().relative().w(126).flex_none().px(8).gap(6).items_center().text_size(12).text_color(t.muted).child(div().size(7).flex_none().rounded(4).bg(this.hue(c.author))).child(div().min_w(0).truncate().child(c.author))))
+        .when(date, (e) => e.child(div().relative().w(refs ? 70 : 52).flex_none().pr(12).truncate().text_right().text_size(11.5).text_color(t.dim).child(g.ago(c.time))))
+        .when(sha, (e) => e.child(div().relative().w(78).flex_none().pr(12).text_size(11).font_family(mono()).text_color(t.dim).child(c.sha.slice(0, 7))));
     };
     const n = this.rows.length + (this.full ? 0 : 1);
     return v_flex().flex_1().min_h(0)

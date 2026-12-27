@@ -1,13 +1,24 @@
 // Small parts every view shares.
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { settings } from "herdr";
+import { settings, theme } from "herdr";
 import { api } from "./api.js";
+import { contrast, legible } from "./shade.js";
 
 export const icon = (name) => `mods/tern/icons/${name}.svg`;
 export const mono = () => settings()?.font_family ?? "JetBrains Mono";
 /** A theme color at an opacity (two hex digits). */
 export const tint = (color, alpha = "1f") => (/^#[0-9a-f]{6}/i.test(color ?? "") ? color.slice(0, 7) + alpha : color);
+
+/** Whether the ground is dark: the layout's own theme can differ from the system's mode. */
+export const darkGround = () => { const c = theme().background; return /^#[0-9a-f]{6}/i.test(c ?? "") ? contrast(c, "#ffffff") > 4.5 : settings()?.dark !== false; };
+let seen_ = {};
+/** The theme for the side panels, whose small faint words have to be read too. */
+export function sideTheme() {
+  const t = theme(), key = [t.dim, t.foreground, t.chrome, t.background, t.surface].join();
+  if (seen_.key !== key) seen_ = { key, dim: legible(t.dim, t.foreground, [t.chrome, t.background, t.surface]) };
+  return { ...t, dim: seen_.dim };
+}
 
 export function glyph(name, size, color) { return svg(icon(name)).size(size).flex_none().text_color(color); }
 

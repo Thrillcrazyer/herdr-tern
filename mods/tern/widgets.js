@@ -1,9 +1,9 @@
 // The widget bar at the window's foot, and the card a widget opens.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, window as win, agents, focused, panes, openOverlay, layoutOptions, settings, checking } from "herdr";
+import { window as win, agents, focused, layout, panes, openOverlay, layoutOptions, settings, checking } from "herdr";
 import { MOD, agentOf, api, baseName, openChats } from "./api.js";
-import { duration, glyph, mark, mono, spinner } from "./ui.js";
+import { duration, glyph, mark, mono, sideTheme, spinner, tint } from "./ui.js";
 
 const EVERY = 2000;
 export const gb = (n) => { const v = n / 1073741824; return v >= 1000 ? `${(v / 1024).toFixed(1)} TB` : v >= 100 ? `${Math.round(v)} GB` : `${v.toFixed(1)} GB`; };
@@ -12,7 +12,7 @@ const heat = (t, v) => (v >= 90 ? t.blocked : v >= 70 ? t.working : t.accent);
 /** Recent values as bars; the newest at the right. */
 function bars(t, values, count, height, width, gap) {
   const shown = values.slice(-count), empty = Array(Math.max(0, count - shown.length)).fill(0);
-  return h_flex().h(height).gap(gap).items_end().flex_none().children([...empty, ...shown].map((v) => div().w(width).h(Math.max(1, (height * v) / 100)).rounded(1).bg(v ? heat(t, v) : t.border)));
+  return h_flex().h(height).gap(gap).items_end().flex_none().rounded(2).bg(tint(t.foreground, "12")).children([...empty, ...shown].map((v) => div().w(width).h(Math.max(2, (height * v) / 100)).rounded(1).bg(v ? heat(t, v) : t.border)));
 }
 
 /** Follows the machine's meters while the window shows. */
@@ -28,6 +28,9 @@ function follow(face, cx) {
   cx.timer.every(EVERY, (cx) => cx.spawn(ask));
 }
 
+/** Whether a layout has Herdr's own status bar too, which says the branch already. */
+const barred = (n = layout()) => Boolean(n && !n.hidden && (n.id === "status" || (n.children ?? []).some((c) => barred(c))));
+
 export class WidgetsView {
   constructor(_p, cx) { this.width = 1200; if (!checking()) follow(this, cx); }
 
@@ -41,7 +44,7 @@ export class WidgetsView {
   }
 
   render() {
-    const t = theme(), s = this.stats, o = layoutOptions() ?? {}, on = (k) => o[`widget_${k}`] !== false;
+    const t = sideTheme(), s = this.stats, o = layoutOptions() ?? {}, on = (k) => o[`widget_${k}`] !== false;
     const f = focused(), pane = panes().find((p) => p.pane === f?.pane), chat = openChats().find((c) => c.pane === f?.pane);
     const folder = chat?.cwd ?? pane?.cwd ?? f?.cwd, roomy = this.width > 900;
     const list = [...agents().map((a) => a.status), ...openChats().map((c) => (c.state === "failed" ? "blocked" : c.state))];
@@ -51,7 +54,7 @@ export class WidgetsView {
     return h_flex().id("tern-widgets").size_full().px(8).gap(2).items_center().text_color(t.muted)
       .on_size_change((z, cx) => { this.width = z.width / (settings()?.zoom ?? 1); cx.notify(); })
       .when(Boolean(folder), (e) => e.child(this.item(t, "w-dir", "terminal", div().max_w(220).truncate().child(baseName(folder)), folder, null)))
-      .when(Boolean(pane?.branch), (e) => e.child(this.item(t, "w-branch", "branch", div().max_w(180).truncate().child(pane.branch), "Git branch", null)))
+      .when(Boolean(pane?.branch) && !barred(), (e) => e.child(this.item(t, "w-branch", "branch", div().max_w(180).truncate().child(pane.branch), "Git branch", null)))
       .child(div().flex_1())
       .when(working + blocked > 0, (e) => e.child(h_flex().h(24).px(8).gap(6).items_center().flex_none().text_size(11.5)
         .when(working > 0, (x) => x.child(spinner(t.working, 11)).child(`Working ${working}`)).when(blocked > 0, (x) => x.child(div().size(7).rounded(4).bg(t.blocked)).child(`Waiting ${blocked}`))))
@@ -80,7 +83,7 @@ export class MeterView {
   track(t, share) { return div().w_full().h(6).rounded(3).bg(t.border).child(div().h(6).rounded(3).w(`${Math.max(0, Math.min(100, share)).toFixed(1)}%`).bg(heat(t, share))); }
 
   render() {
-    const t = theme(), s = this.stats;
+    const t = sideTheme(), s = this.stats;
     const root = v_flex().id("meter").size_full().p(14).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5).overflow_y_scrollbar();
     const title = (name, label, value) => h_flex().gap(8).items_center().child(glyph(name, 15, t.accent)).child(div().flex_1().min_w(0).truncate().font_semibold().child(label)).child(div().text_size(18).font_semibold().child(value));
     if (this.kind === "usage") {
