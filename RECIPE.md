@@ -1,12 +1,12 @@
 # Tern
 
-Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven directly over ACP instead of through a terminal. Three buttons in the sidebar start a chat; its panel shows the conversation, folded tool work, diffs and approvals. HTML pages and PDFs open in panels beside it, and a bar along the foot shows CPU, memory, GPU, disk and agent usage. The colors are Herdr's own Atom One Dark and Paper. The interface text is Korean. The idea comes from [Tern](https://github.com/stencil-hq/tern); the code is new.
+Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven directly over ACP instead of through a terminal. Three buttons in the sidebar start a chat; its panel shows the conversation, folded tool work, diffs and approvals. HTML pages and PDFs open in panels beside it, and a bar along the foot shows CPU, memory, GPU and disk. The colors are Herdr's own Atom One Dark and Paper. The interface text is Korean. The idea comes from [Tern](https://github.com/stencil-hq/tern); the code is new.
 
 ![Tern](preview.png)
 
 ## What you see
 
-- **Sidebar, top:** the shipped search row (42 px), then the Bots list (150 px), the shipped Spaces list and Tern's Agents list, which also runs the layout's background work.
+- **Sidebar, top:** the shipped search row (42 px), then the agents' usage (84 px), the Bots list (150 px), the shipped Spaces list and Tern's Agents list, which also runs the layout's background work.
 - **Main area:** the shipped tabs (42 px) over panes drawn as cards: 8 px gaps, 12 px corners, a 1 px border.
 - **Chat panel:** a title row with past chats, new chat and web page buttons; the transcript in a centered column; the composer, a rounded box with a thin context meter on its top edge, chips for model, effort and mode, the usage limit, the token count and a round send button.
 - **Page panel:** back, reload, an address field, a two-way switch (Reader, Page), open in the browser, attach to a chat. A PDF adds its title, zoom and page count.
@@ -14,7 +14,7 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 - **Past conversations:** `/resume` (with words to look for) or the clock button opens a searchable list over the composer, of this folder or of every folder; arrows and Enter pick, the arrow button opens one in a new tab. An empty chat offers the latest five. `/new` starts over.
 - **Launcher:** a 460 x 470 dialog with the three agents (keys 1 to 3), where to open (new tab, right, below) and a field for an address or a file path.
 - **Bots:** each is Herdy, a ram after Herdr's logo, in the bot's color; its eyes say how it is: calm, `>_` working, smiling with something new, wide when it needs you, crossed when it stopped, shut when its routines are paused. A sidebar row has Herdy, the name, a dot when it needs you and a fold with its chats and workers. A click shows its page, a right click its home chat, always in the Space "Bot" on this computer, made when it is first needed (`api.js`: inBots; it may be renamed): a tab for each bot, its page at the left and its chats beside it, or in tabs of their own when there is no room. What was open in another Space moves there. The page is one 640 px column without boxes: name and what it's up to; what needs you; one box for new work, where Now, Every day, Weekdays, Days or Hourly decides between starting it and adding a routine (a time in the sentence, "매일 아침 9시에 …" or "every weekday at 6pm", picks it for you; Enter does it); its routines, each with how the last run went and a switch, a click edits it; its chats; memory and Spaces, folded. The dialog asks for a name, a color, a job and an agent; folder, Spaces and permissions are behind More.
-- **Foot, 32 px:** the folder and branch on the left; working and waiting agents, usage, CPU, memory, GPU, disk and a clock on the right. Items drop out as the window narrows.
+- **Foot, 32 px:** the folder and branch on the left; working and waiting agents, CPU, memory, GPU, disk and a clock on the right. Items drop out as the window narrows.
 
 ## How it behaves
 
@@ -80,7 +80,8 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 - **Chats read by agents:** `node mods/tern/read-chats.mjs` lists the chats and prints one's turns; it only reads. `skills/herdr-chats` tells agents about it: copy that folder into `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/skills`.
 - **Resource, at the right beside Files:** every computer that has a space, compared by CPU, memory, GPU, VRAM or network, and for the chosen one graphs over 5 minutes to an hour, a cell for each core, disks and the busiest programs. The hour is kept while Herdr runs. The button is in `mods/tern-tabs`, a copy of Herdr's `sheet-tabs` with Resource in the place of Changes.
 - **Pages:** links work in both modes. A page from this computer is read again when the agent finishes. PDF pages are drawn as they scroll into view.
-- **Widgets:** click CPU, memory, GPU, disk or usage for a card with a graph and the busiest processes.
+- **Usage, in the sidebar:** a line each for Claude, Codex and Antigravity: how much of the plan is used and the time until it resets, of the window that is fullest. The others are in the tooltip. The bridge asks the agents' own programs (`claude -p /usage`, `codex app-server`, `agy usage --json`) once a minute while the window shows, and five minutes after one that said nothing; a click asks now. No chat has to be open.
+- **Widgets:** click CPU, memory or GPU for a card with a graph and the busiest processes.
 - **Chats outlive the window:** closing or reloading Herdr doesn't end a turn, and a panel that comes back shows its conversation again.
 - **Layout options:** where chats open, the widget bar and each widget, and the pane gap (4, 8 or 12).
 

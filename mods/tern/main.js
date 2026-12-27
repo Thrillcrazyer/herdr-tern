@@ -4,7 +4,8 @@
 //   bot, bot-edit   a bot's page (no id: all of them), and the dialog that makes or changes one
 //   bots   the sidebar's Bots list
 //   agents the sidebar's Agents list: agents in terminals, chats and pages together
-//   widgets, meter   the skin's widget bar (CPU, memory, GPU, usage…) and the card a widget opens
+//   usage  the sidebar's block of the agents' limits: how much is used, and when it starts over
+//   widgets, meter   the skin's widget bar (CPU, memory, GPU…) and the card a widget opens
 //   stack  stage 0 of a card's stack: machine, folder, agent and details
 //   git    the focused pane's repository: graph, inspector, diff
 //   todo   the to-do board over the panes
@@ -22,11 +23,12 @@ import { GitView } from "./git.js";
 import { TodoView } from "./todo.js";
 import { SetupView } from "./setup.js";
 import { MachinesView } from "./machines.js";
+import { UsageView } from "./usage.js";
 
 export default class Tern extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    const Face = p.view === "agents" ? RosterView : p.view === "chat" ? ChatView : p.view === "page" ? PageView : p.view === "bots" ? BotList : p.view === "bot" ? BotView : p.view === "bot-edit" ? BotEdit : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "machines" ? MachinesView : p.view === "stack" ? SetupView
+    const Face = p.view === "agents" ? RosterView : p.view === "chat" ? ChatView : p.view === "page" ? PageView : p.view === "bots" ? BotList : p.view === "bot" ? BotView : p.view === "bot-edit" ? BotEdit : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "machines" ? MachinesView : p.view === "stack" ? SetupView : p.view === "usage" ? UsageView
       : p.view === "widgets" ? WidgetsView : p.view === "meter" ? MeterView : LaunchView;
     this.face = new Face(p, cx);
   }
