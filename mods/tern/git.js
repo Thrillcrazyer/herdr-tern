@@ -1,21 +1,19 @@
 // The repository of the focused pane, drawn as Tern draws it: a commit graph with its lanes, branch chips and
 // authors, an inspector for the commit or the working tree, and a file's diff (diff.js). Colors are the theme's; only the
-// lanes have their own ten, as in Tern.
+// lanes and marks have Tern's own (palette.js).
 import { Background, div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, Input, InputState, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { home, shared, setShared, settings, exec, run, focused, panes, spaces, layout, checking, window as win } from "herdr";
 import { MOD, baseName, newKey, openChats, ownPane, place } from "./api.js";
 import { button, darkGround, glyph, iconButton, mono, sideTheme, spinner, tint } from "./ui.js";
+import { PALETTE, lane, swatch } from "./palette.js";
 import { fileKind } from "./filekind.js";
 import { DiffView, look as diffLook } from "./diff.js";
 import { ready } from "./diffdata.js";
 import * as g from "./gitdata.js";
 import { colorsFor } from "./todos.js";
 
-const DARK = ["#85ced1", "#ff5f00", "#7ec845", "#b98cff", "#7fa6ff", "#f5b13d", "#ff6b9e", "#3ecf8e", "#9d86ff", "#d99a62"];
-const LIGHT = ["#1d7479", "#d94f00", "#3f7f17", "#a86af4", "#3d6fff", "#d98a0b", "#e0457b", "#2fae74", "#7c5cff", "#b0703a"];
 const ROW = 26, STEP = 17, PAD = 14, BEND = 6, MOST = 9, PAGE = 300;
-const lane = (n) => (!darkGround() ? LIGHT : DARK)[n % 10];
 const EVERY = 3000, FAR = 9000; // between looks at the repository: here, and on another computer
 
 const MARKS = { M: "Changed", A: "Added", D: "Deleted", U: "New, not in Git yet", "!": "Conflict" };
@@ -155,7 +153,7 @@ export class GitView {
   arrange() {
     const st = this.status, dirty = this.dirty();
     this.rows = this.commits; // what isn't committed stands over the graph, not in it once more
-    this.people = colorsFor(this.people ?? {}, this.commits.map((c) => c.author).reverse(), 10); // the first author first, so new ones don't change it
+    this.people = colorsFor(this.people ?? {}, this.commits.map((c) => c.author).reverse(), PALETTE.length); // the first author first, so new ones don't change it
     this.local = g.unpushed(this.commits, this.refs?.remotes ?? []);
     const { rows, width } = g.lanes(this.rows);
     this.graph = rows;
@@ -378,14 +376,14 @@ export class GitView {
     const at = h ? row("git-head").tooltip(`Your files stand on this commit\n${h.subject}\n${h.author} · ${new Date(h.time * 1000).toLocaleString()}\nShow it in the graph`).on_click((_e, cx) => this.reveal(cx)).child(glyph("pin", 13, color))
       .child(div().flex_none().text_size(11.5).font_family(mono()).text_color(color).child(h.sha.slice(0, 7))).child(div().flex_1().min_w(0).truncate().text_size(12).child(h.subject)).child(div().flex_none().text_size(11.5).text_color(t.dim).child(g.ago(h.time)))
       : h_flex().h(23).px(6).gap(7).items_center().text_size(12).text_color(t.dim).child(glyph("pin", 13, t.dim)).child("No commits yet");
-    const ink = { ahead: lane(2), behind: lane(4), warn: t.ansi3, same: t.dim }[far?.tone], stand = far && h_flex().h(20).px(6).gap(7).min_w(0).flex_none().items_center().text_size(11.5).text_color(ink)
+    const ink = { ahead: lane(2), behind: lane(4), warn: swatch("sun"), same: t.dim }[far?.tone], stand = far && h_flex().h(20).px(6).gap(7).min_w(0).flex_none().items_center().text_size(11.5).text_color(ink)
       .child(glyph({ ahead: "push", behind: "pull", warn: "branch", same: "cloud" }[far.tone], 12, ink)).child(div().min_w(0).truncate().child(far.text));
     const going = this.going && h_flex().h(22).px(7).gap(7).flex_none().items_center().rounded(6).bg(tint(t.blocked, "1c")).text_size(11.5).text_color(t.blocked).child(glyph("branch", 12, t.blocked)).child(div().min_w(0).truncate().child(`${this.going} in progress`));
     return v_flex().flex_none().px(6).py(5).gap(1).border_b_1().border_color(t.border)
       .when(!tight, (e) => e.child(where)).child(at).when(Boolean(going), (e) => e.child(going)).when(!tight && Boolean(stand), (e) => e.child(stand)).child(this.pending(t, wide, tight));
   }
 
-  kinds(t) { return { conflict: t.ansi1, staged: t.ansi2, changed: t.ansi3, new: lane(4) }; }
+  kinds(t) { return { conflict: swatch("coral"), staged: swatch("jasmine"), changed: swatch("sun"), new: lane(4) }; }
 
   /** What isn't committed: how many of each kind, and the files, unless the inspector has them. */
   pending(t, wide, tight) {
@@ -506,33 +504,33 @@ export class GitView {
 
   commitView(t, d) {
     const [subject, ...rest] = d.body.split("\n"), body = rest.join("\n").trim(), at = new Date(d.time * 1000);
-    const kinds = [["modified", t.ansi3, "M"], ["added", t.ansi2, "A"], ["deleted", t.ansi1, "D"]].map(([s, color, m]) => [s, color, d.files.filter((f) => f.mark === m).length]).filter((k) => k[2]);
+    const kinds = [["modified", swatch("sun"), "M"], ["added", swatch("jasmine"), "A"], ["deleted", swatch("coral"), "D"]].map(([s, color, m]) => [s, color, d.files.filter((f) => f.mark === m).length]).filter((k) => k[2]);
     const added = d.files.reduce((n, f) => n + (f.added ?? 0), 0), removed = d.files.reduce((n, f) => n + (f.removed ?? 0), 0);
     return v_flex().id("git-commit").flex_1().min_h(0).overflow_y_scrollbar().p(12).gap(10)
       .child(div().text_size(14).font_semibold().whitespace_normal().line_height(1.4).child(subject))
       .when(Boolean(body), (e) => e.child(div().text_size(12.5).whitespace_normal().line_height(1.55).text_color(t.muted).child(body)))
       .child(h_flex().gap(9).items_center().child(this.avatar(t, d.name, null, 26)).child(v_flex().min_w(0).flex_1().child(div().truncate().child(d.name)).child(div().truncate().text_size(11.5).text_color(t.dim).child(`${at.toLocaleString()} · ${g.ago(d.time)}`))))
       .child(h_flex().gap(8).text_size(12).text_color(t.dim).items_center().children(kinds.map(([s, color, n]) => h_flex().gap(4).child(div().font_medium().text_color(color).child(String(n))).child(s))).child(div().flex_1())
-        .when(added + removed > 0, (e) => e.child(h_flex().w(44).h(5).gap(1).rounded(3).overflow_hidden().when(added > 0, (x) => x.child(div().h_full().flex_grow(added).flex_basis(3).bg(t.ansi2))).when(removed > 0, (x) => x.child(div().h_full().flex_grow(removed).flex_basis(3).bg(t.ansi1)))))
-        .child(div().text_color(t.ansi2).child(`+${added}`)).child(div().text_color(t.ansi1).child(`−${removed}`)))
+        .when(added + removed > 0, (e) => e.child(h_flex().w(44).h(5).gap(1).rounded(3).overflow_hidden().when(added > 0, (x) => x.child(div().h_full().flex_grow(added).flex_basis(3).bg(swatch("jasmine")))).when(removed > 0, (x) => x.child(div().h_full().flex_grow(removed).flex_basis(3).bg(swatch("coral"))))))
+        .child(div().text_color(swatch("jasmine")).child(`+${added}`)).child(div().text_color(swatch("coral")).child(`−${removed}`)))
       .child(v_flex().mx(-6).children(d.files.slice(0, 400).map((f) => this.fileRow(t, f, "commit"))).when(d.files.length > 400, (e) => e.child(div().px(8).text_color(t.dim).child(`… ${d.files.length - 400} more`))));
   }
 
   fileRow(t, f, side, action = null, over = false) {
-    const color = { A: t.ansi2, U: t.ansi2, D: t.ansi1, "!": t.ansi1 }[f.mark] ?? t.ansi3, cut = f.path.lastIndexOf("/"), n = side === "commit" ? f : this.counts?.[side].get(f.path);
+    const color = { A: swatch("jasmine"), U: swatch("jasmine"), D: swatch("coral"), "!": swatch("coral") }[f.mark] ?? swatch("sun"), cut = f.path.lastIndexOf("/"), n = side === "commit" ? f : this.counts?.[side].get(f.path);
     const on = this.diff?.file.path === f.path && this.diff?.side === side;
     const bad = f.mark === "!";
     return h_flex().id(`f-${side}-${f.path}`).h(26).flex_none().px(6).gap(7).items_center().rounded(7).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(t.hover)).on_click((_e, cx) => (over ? this.open(f, side, cx) : this.show(f, side, cx)))
       .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(4).bg(bad ? color : tint(color, "28")).text_color(bad ? "#ffffff" : color).text_size(9.5).font_bold().child(f.mark)).child(fileMark(t, f.path))
       .child(h_flex().flex_1().min_w(0).id(`p-${side}-${f.path}`).tooltip(`${f.path}\n${side === "staged" ? `${MARKS[f.mark] ?? "Changed"}, staged` : MARKS[f.mark] ?? "Changed"}`).child(div().flex_none().max_w("75%").truncate().child(f.path.slice(cut + 1))).child(div().flex_1().min_w(0).pl(7).truncate().text_size(11.5).text_color(t.dim).child(cut > 0 ? f.path.slice(0, cut) : "")))
-      .when(over && side === "staged", (e) => e.child(div().flex_none().text_size(10.5).text_color(t.ansi2).child("staged"))).when(Boolean(n?.added), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${n.added}`))).when(Boolean(n?.removed), (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${n.removed}`)))
+      .when(over && side === "staged", (e) => e.child(div().flex_none().text_size(10.5).text_color(swatch("jasmine")).child("staged"))).when(Boolean(n?.added), (e) => e.child(div().flex_none().text_size(11).text_color(swatch("jasmine")).child(`+${n.added}`))).when(Boolean(n?.removed), (e) => e.child(div().flex_none().text_size(11).text_color(swatch("coral")).child(`−${n.removed}`)))
       .when(Boolean(action), (e) => e.child(iconButton(t, `do-${side}-${f.path}`, action?.icon, action?.tip, action?.run, { disabled: Boolean(this.busy) })));
   }
 
   working(t) {
     const s = this.status, ready = Boolean(this.message.value().trim() && s.staged.length && !this.busy);
     const group = (title, files, side, all, tip, icon, one) => (files.length ? v_flex().flex_none()
-      .child(h_flex().h(28).pl(6).pr(6).items_center().text_size(12).text_color(t.dim).gap(6).child(div().size(7).rounded(4).flex_none().bg(side === "staged" ? t.ansi2 : t.ansi3)).child(title).child(this.pill(side === "staged" ? t.ansi2 : t.ansi3, files.length, title, `n-${side}`)).child(div().flex_1()).child(iconButton(t, `all-${side}`, icon, tip, (cx) => all(files.map((f) => f.path).slice(0, 500), cx), { disabled: Boolean(this.busy) })))
+      .child(h_flex().h(28).pl(6).pr(6).items_center().text_size(12).text_color(t.dim).gap(6).child(div().size(7).rounded(4).flex_none().bg(side === "staged" ? swatch("jasmine") : swatch("sun"))).child(title).child(this.pill(side === "staged" ? swatch("jasmine") : swatch("sun"), files.length, title, `n-${side}`)).child(div().flex_1()).child(iconButton(t, `all-${side}`, icon, tip, (cx) => all(files.map((f) => f.path).slice(0, 500), cx), { disabled: Boolean(this.busy) })))
       .children(files.slice(0, 300).map((f) => this.fileRow(t, f, side, { icon, tip: one, run: (cx) => all([f.path], cx) }))).when(files.length > 300, (e) => e.child(div().px(8).text_color(t.dim).child(`… ${files.length - 300} more`))) : null);
     return v_flex().flex_1().min_h(0)
       .child(v_flex().id("git-work").flex_1().min_h(0).overflow_y_scrollbar().px(6).py(4).gap(4).children([

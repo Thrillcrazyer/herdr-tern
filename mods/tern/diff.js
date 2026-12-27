@@ -4,6 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { settings, shared, setShared } from "herdr";
 import { iconButton, glyph, mono, spinner, tint } from "./ui.js";
+import { swatch } from "./palette.js";
 import { language, pieces } from "./code.js";
 import { arrange, cutPieces, marks } from "./diffdata.js";
 
@@ -100,7 +101,7 @@ export class DiffView {
       .on_size_change((s, cx) => { const w = s.width / (settings()?.zoom ?? 1); if (Math.abs(w - this.width) >= 1) { this.width = w; cx.notify(); } })
       .child(h_flex().h(34).flex_none().px(6).gap(6).items_center().child(iconButton(t, "diff-back", "back", "Back to the graph (Esc)", (cx) => this.git.back(cx))).when(Boolean(icon), (e) => e.child(icon))
         .child(div().flex_none().max_w("55%").truncate().font_medium().child(path.slice(cut + 1))).child(div().id("diff-folder").tooltip(path).flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(cut > 0 ? path.slice(0, cut) : ""))
-        .when(Boolean(d.added), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${d.added}`))).when(Boolean(d.removed), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${d.removed}`)))
+        .when(Boolean(d.added), (e) => e.child(div().flex_none().text_size(11.5).text_color(swatch("jasmine")).child(`+${d.added}`))).when(Boolean(d.removed), (e) => e.child(div().flex_none().text_size(11.5).text_color(swatch("coral")).child(`−${d.removed}`)))
         .child(div().flex_none().text_size(11.5).text_color(t.dim).child(label))
         .when(!this.git.pin, (e) => e.child(iconButton(t, "diff-large", "expand", "Open in a tab of its own", (cx) => this.git.enlarge(cx)))))
       .child(h_flex().h(30).flex_none().px(6).gap(2).items_center().border_b_1().border_color(t.border).text_size(11.5).text_color(t.dim)
@@ -126,7 +127,7 @@ export class DiffView {
     const now = d.stop != null && i >= drawn.stops[d.stop] && i < drawn.stops[d.stop] + 1;
     const number = (v) => div().w(num).flex_none().pr(6).text_right().text_size(11).text_color(now ? t.accent : t.dim).opacity(now ? 1 : 0.75).child(v == null || !x.first ? " " : String(v));
     const half = (s, numbers, side) => {
-      const kind = s?.row.t ?? null, color = kind === "+" ? t.ansi2 : kind === "-" ? t.ansi1 : null;
+      const kind = s?.row.t ?? null, color = kind === "+" ? swatch("jasmine") : kind === "-" ? swatch("coral") : null;
       return h_flex().h(ROW).min_w(0).items_center().overflow_hidden().bg(color ? tint(color, "17") : s || !split ? "#00000000" : tint(t.dim, "12")).when(split, (e) => e.w("50%").flex_none()).when(!split, (e) => e.w_full()).when(side === "r", (e) => e.border_l_1().border_color(t.border))
         .children(numbers.map(number)).child(div().w(14).flex_none().text_center().text_color(color ?? t.dim).child(color && x.first ? kind : " "))
         .child(s ? this.text(t, d, s, color) : div());
