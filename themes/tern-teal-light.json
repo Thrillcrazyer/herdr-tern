@@ -8,6 +8,7 @@
     "accent": "#1d7479",
     "accent_foreground": "#ffffff",
     "done": "#2a8a8f",
+    "working": "#c24600",
     "chrome": "#f1f1ee",
     "canvas": "#fafaf9",
     "foreground": "#1b1b1e"
