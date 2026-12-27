@@ -17,7 +17,7 @@ export function brief({ space, file, folder = null, there = null }) {
 
 # How the board works
 
-An idea is planned with me into to-dos, which make up its process: what comes after what, side by side, or in the options of a choice (one of them, or one or more), of which I take what I want; I start the first; its agent works in a tab (Doing), then it is reviewed (Review / Fix): by another agent, which sends it back when something is wrong, by me, or by both, as I set it for the process or the card. Then it is Done, and what came after it starts by itself unless I turned that off for the process. Some to-dos are mine: no agent does them, I do, and say what came of it. What an agent is asked later stays on the same card. New work always begins as an idea, never as a to-do.
+An idea is planned with me into to-dos, which make up its process: what comes after what, side by side, or in the options of a choice (one of them, or one or more), of which I take what I want; I start the first; its agent works in a tab (Doing), then it is reviewed (Review / Fix): by another agent, which sends it back when something is wrong, by me, or by both, as I set it for the process or the card. Then it is Done, and I start what comes after it, unless I turned on for the process that it starts by itself. Some to-dos are mine: no agent does them, I do, and say what came of it. What an agent is asked later stays on the same card. New work always begins as an idea, never as a to-do.
 
 # What you do
 

@@ -31,7 +31,7 @@ test("the reviewer is told the whole, and its verdict is read", () => {
 });
 test("a process without the person also does what its agents came up with, but not what those come up with in turn", () => {
   let b = made(); const names = (x) => x.map((c) => t.meta(c.text).plain).sort().join(), open = (x) => { const o = t.opened(b, t.link(at(b, x)).id); return [names(o.agents), names(o.asks)]; };
-  t.grow(b, at(b, "A"), t.foundIn("[[todo next: N]] [[todo beside: S]]")); b = reload(b); go(b, "A", "done"); assert.deepEqual(open("A"), ["B", "N"]);
+  t.grow(b, at(b, "A"), t.foundIn("[[todo next: N]] [[todo beside: S]]")); t.setLink(at(b, "Idea"), { go: true }); b = reload(b); go(b, "A", "done"); assert.deepEqual(open("A"), ["B", "N"]);
   t.setLink(at(b, "Idea"), { look: "0" }); assert.deepEqual(open("A"), ["B,N,S", ""]);
   t.grow(b, at(b, "N"), t.foundIn("[[todo next: M]]")); b = reload(b); go(b, "N", "done"); assert.deepEqual(open("N"), ["", "M"]);
 });

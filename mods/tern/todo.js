@@ -487,7 +487,7 @@ export class TodoView {
   }
 
   async launched(cx, id, fix = null, { beside = false, still = false, folder = null, tries = 0 } = {}) {
-    const at = this.at(), space = active(), spot = { ...here(), ...(folder ? { cwd: folder } : {}) }, agent = prefs().runner;
+    const at = this.at(), space = active(), near = here(), first = t9.find(this.board, id)?.card, spot = { ...near, cwd: folder ?? (first && (t9.link(first).dir ?? t9.folderOf(this.board, first))) ?? t9.outOfCopy(this.board, near.cwd) }, agent = prefs().runner;
     if (this.sent.get(id) || !space) throw new Error("It is starting already");
     this.flag(cx, id, "starting");
     try {
@@ -507,7 +507,7 @@ export class TodoView {
       }
       const { copy } = t9.link(card);
       const own = t9.link(card).id ?? t9.newId(), there = this.agentAt(card), was = t9.link(card).run, next = fix ? null : await this.heir(card, agent, spot);
-      const go = (tab, turn = 0) => this.change(cx, (b) => { const mine = t9.link(card).id && t9.cardsOf(b).find((c) => t9.link(c).id === t9.link(card).id), f = t9.find(b, mine?.id ?? card.id); if (!f) return null; t9.setLink(f.card, { id: own, run: tab, did: null, at: Date.now(), turn: tab === was ? t9.link(f.card).turn : turn, dir: tab === was ? t9.link(f.card).dir : spot.cwd, rs: null, rev: null, rat: 0, tries, stale: Boolean(fix) }); if (!fix) t9.setReview(t9.setResult(f.card, ""), ""); if (fix) t9.setAsked(f.card, [...t9.asked(f.card), { at: Date.now(), turn: tab === was ? 0 : 1, run: tab, text: fix }]); return t9.move(b, card.id, t9.laneOf(b, "doing"), 0); }, at);
+      const go = (tab, turn = 0) => this.change(cx, (b) => { const mine = t9.link(card).id && t9.cardsOf(b).find((c) => t9.link(c).id === t9.link(card).id), f = t9.find(b, mine?.id ?? card.id); if (!f) return null; t9.setLink(f.card, { id: own, run: tab, did: null, at: Date.now(), turn: tab === was ? t9.link(f.card).turn : turn, dir: tab === was ? t9.link(f.card).dir : spot.cwd, who: tab === was ? t9.link(f.card).who : agent, rs: null, rev: null, rat: 0, tries, stale: Boolean(fix) }); if (!fix) t9.setReview(t9.setResult(f.card, ""), ""); if (fix) t9.setAsked(f.card, [...t9.asked(f.card), { at: Date.now(), turn: tab === was ? 0 : 1, run: tab, text: fix }]); return t9.move(b, card.id, t9.laneOf(b, "doing"), 0); }, at);
       if (prefs().zoomed) this.zoom(cx, false);
       this.dismiss(card);
       if (fix && there) {
@@ -581,7 +581,17 @@ export class TodoView {
     if (!this.many) this.startThese(cx, () => t9.ready(this.board, idea));
   }
 
-  /** A card is done: the agents of what comes after it begin, and the person hears what is theirs. */
+  /** The process starts by itself from now on, beginning with what can start; or no longer: what is at work goes on. */
+  auto(cx, idea) {
+    const { id, go } = t9.link(idea), at = this.at();
+    cx.spawn(async (cx) => {
+      if (await this.relink(cx, id, (_b, c) => (t9.link(c).go === go ? t9.setLink(c, { go: !go }) : null), at) == null || go || this.space !== at.space) return;
+      const now = this.cardOf(id);
+      if (now && t9.ready(this.board, now).length) this.startThese(cx, () => { const c = this.cardOf(id); return c ? t9.ready(this.board, c) : []; }, true);
+    });
+  }
+
+  /** A card is done: where its process starts by itself, the agents of what comes after it begin; and the person hears what is theirs. */
   advance(cx, own) {
     if (!own) return;
     const { mine, asks } = t9.opened(this.board, own);
@@ -1032,10 +1042,16 @@ export class TodoView {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); this.shape(cx, c.id); }).child("Plan")));
     const fate = kind === "todo" ? this.fates() : null, open = fate?.open(c);
     if (fate?.left(c)) return el;
+    if (kind === "todo" && !t9.link(c).me) {
+      const not = open ? `First choose: ${open.question}` : wait.length ? `It can't start yet. First: ${wait.map(plainOf).join(", ")}` : null;
+      return el.gap(3).when(!not, (e) => e.child(small("stack", "stack", "Start a stack: set up, design, tidy, build, check", (cx) => this.begin(cx, c.id))))
+        .child(h_flex().id(`run-${c.id}`).h(22).px(7).gap(4).flex_none().items_center().rounded(6).text_size(10.5).font_medium().tooltip(not ?? `Start it with ${who}, in this Space`).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .bg(not ? tint(t.foreground, "0c") : tint(t.accent, "26")).text_color(not ? t.dim : t.accent).when(Boolean(not), (e) => e.opacity(0.6).cursor_not_allowed()).when(!not, (e) => e.cursor_pointer().hover((s) => s.bg(tint(t.accent, "40"))))
+          .on_click((_e, cx) => { cx.stop_propagation(); if (!not) this.launch(cx, c.id); }).child(glyph(open ? "branch" : not ? "clock" : "play", 10, not ? t.dim : t.accent)).child("Start"));
+    }
     if (open) return el.child(div().id(`open-${c.id}`).size(20).flex().flex_none().items_center().justify_center().tooltip(`First choose: ${open.question}`).child(glyph("branch", 12, t.accent)));
     if (kind === "todo" && wait.length) return el.child(div().id(`wait-${c.id}`).size(20).flex().flex_none().items_center().justify_center().tooltip(`After: ${wait.map(plainOf).join(", ")}`).child(glyph("clock", 12, t.dim)));
-    if (kind === "todo" && t9.link(c).me) return el.child(small("did", "check", "I did it: what comes after it goes on", (cx) => this.did(cx, c.id), t.ansi2));
-    if (kind === "todo") return el.child(small("stack", "stack", "Start a stack: set up, design, tidy, build, check", (cx) => this.begin(cx, c.id))).child(small("run", "play", `Start it with ${who}, in this Space`, (cx) => this.launch(cx, c.id), t.accent));
+    if (kind === "todo" && t9.link(c).me) return el.child(small("did", "check", "I did it: what comes after it can start", (cx) => this.did(cx, c.id), t.ansi2));
     if (kind === "doing" && ["gone", "quiet"].includes(this.live.get(t9.link(c).id))) return el.child(small("again", "reload", `Start it again with ${who}`, (cx) => this.launch(cx, c.id), t.accent));
     if (kind === "review") return el.child(small("fix", "edit", "Ask for a fix", (cx) => { if (this.open !== c.id) this.show(cx, c); this.fields?.fix.focus(); })).child(small("approve", "check", "Good: Done", (cx) => this.approve(cx, c.id), t.ansi2));
     return el;
@@ -1108,10 +1124,18 @@ export class TodoView {
     return kind === "review" && own ? [word] : [own || word];
   }
 
+  /** Whose it is: the agent that is or was at it, or the one that would start on it. */
+  whose(t, c, kind) {
+    const l = t9.link(c), at = l.run && this.agentAt(c)?.app, own = t9.stackOf(c), id = { "claude-code": "claude", codex: "codex", antigravity: "agy" }[at] ?? (own ? this.stacks.get(own)?.r?.agent : null) ?? l.who ?? (kind === "todo" && !l.me ? prefs().runner : null);
+    if (!id) return null;
+    const a = agentOf(id), next = kind === "todo" && !l.run;
+    return h_flex().id(`who-${c.id}`).h(16).pl(4).pr(6).gap(4).flex_none().items_center().rounded(8).text_size(10).bg(tint(t.foreground, "14")).text_color(t.muted).tooltip(next ? `${a.name} would do it: the one picked in the bar` : `${a.name} ${kind === "done" ? "did" : "does"} it`).child(mark(t, a, 10)).child(a.short);
+  }
+
   /** An idea on the left, or a to-do in the flow. */
   card(t, c, kind, { left = false, faded = false, near = false } = {}) {
     const m = t9.meta(c.text), open = this.open === c.id, edge = left ? null : { doing: t.working, review: t.blocked, done: t.ansi2 }[kind], idea = kind === "idea", into = idea && this.goes(c);
-    const chips = [...(idea ? [] : this.status(t, c, kind, left)), ...this.news(t, c, kind).slice(idea || !this.pulse(t, c, kind) ? 0 : 1), into && h_flex().h(16).px(6).max_w(130).items_center().rounded(8).text_size(10).bg(tint(t.accent, "1c")).text_color(t.accent).child(div().min_w(0).truncate().child(`into ${into}`)), ...this.chips(t, kind === "done" ? { ...c, body: [] } : c, m)].filter(Boolean);
+    const chips = [...(idea ? [] : [...this.status(t, c, kind, left), !left && this.whose(t, c, kind)]), ...this.news(t, c, kind).slice(idea || !this.pulse(t, c, kind) ? 0 : 1), into && h_flex().h(16).px(6).max_w(130).items_center().rounded(8).text_size(10).bg(tint(t.accent, "1c")).text_color(t.accent).child(div().min_w(0).truncate().child(`into ${into}`)), ...this.chips(t, kind === "done" ? { ...c, body: [] } : c, m)].filter(Boolean);
     return h_flex().id(`card-${c.id}`).w_full().h(t9.NODE.h).flex_none().pl(9).pr(4).gap(6).items_center().overflow_hidden().rounded(8).cursor_pointer().text_size(11.5).text_color(kind === "done" || left ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
       .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : edge ? tint(edge, "90") : t.border).hover((s) => s.bg(t.hover)).tooltip(m.plain || "Untitled").on_click((_e, cx) => { this.show(cx, c); if (idea && this.open) this.reveal(c.id); })
       .when(idea, (e) => e.child(this.sign(t, kind, 12)))
@@ -1173,8 +1197,8 @@ export class TodoView {
       all.child(h_flex().absolute().left(g.x).top(g.y).h(head).max_w(wide - g.x * 2).gap(5).items_center().text_size(11).child(div().min_w(0).truncate().font_medium().text_color(g.over ? t.dim : t.muted).child(g.idea ? plainOf(g.idea) : "Without an idea"))
         .when(Boolean(g.idea), (e) => e.child(iconButton(t, `into-${g.idea.id}`, "plus", "Add something to this process: it is planned into it", (cx) => this.into(cx, g.idea.id), { color: t.dim }).size(18)).child(small(`block-${g.idea.id}`, "Block", "Make a block in this process yourself", t.muted, (cx) => this.block(cx, { idea: g.idea.id })))
           .children(["xor", "or", "and"].map((k) => small(`door-${k}-${g.idea.id}`, k.toUpperCase(), `Make an ${k.toUpperCase()} block: ${doors.KINDS[k].toLowerCase()}. Then draw lines to and from it`, t.muted, (cx) => this.door(cx, g.idea.id, k))))
-          .child(small(`auto-${g.idea.id}`, t9.link(g.idea).hold ? "Step by step" : "Goes on by itself", t9.link(g.idea).hold ? "Every step waits for you to start it. Click: what comes after a finished step starts by itself" : "When you say a step is done, the agents of what comes after it start. Click: every step waits for you", t9.link(g.idea).hold ? t.muted : t.accent, (cx) => this.edit(cx, g.idea.id, (_b, c) => c && t9.setLink(c, { hold: !t9.link(c).hold })))).children(this.boxes(t, g.idea)))
-        .when(can.length > (n.alone ? 0 : 1), (e) => e.child(h_flex().id(`all-${g.idea?.id ?? "loose"}`).h(18).px(7).gap(4).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).bg(tint(t.accent, "26")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip(`${n.alone ? (n.me ? "It goes on by itself until a block that you check. First" : "The whole process, to its end without you. First") : "Start side by side, each with a copy of the code of its own"}: ${can.map(plainOf).join(", ")}`).on_click((_e, cx) => { if (n.alone && t9.link(g.idea).hold) this.edit(cx, g.idea.id, (_b, c) => c && t9.setLink(c, { hold: false })); this.startAll(cx, g.idea); }).child(this.many ? spinner(t.accent, 9) : glyph("play", 9, t.accent)).child(n.alone ? (n.me ? "Run to my check" : "Run it all") : `Start ${can.length} together`))));
+          .child(small(`auto-${g.idea.id}`, t9.link(g.idea).go ? "Auto start: on" : "Auto start", t9.link(g.idea).go ? "What comes after a finished step starts by itself. Click: every step waits for you to start it" : `Every step waits for you to start it. Click: ${can.length ? `it starts now with ${can.map(plainOf).join(", ")}, and` : "from now on"} what comes after a finished step starts by itself${n.me ? ", once you checked it" : ", to the end"}`, t9.link(g.idea).go ? t.accent : t.muted, (cx) => this.auto(cx, g.idea))).children(this.boxes(t, g.idea)))
+        .when(can.length > 1, (e) => e.child(h_flex().id(`all-${g.idea?.id ?? "loose"}`).h(18).px(7).gap(4).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).bg(tint(t.accent, "26")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip(`Start side by side, each with a copy of the code of its own: ${can.map(plainOf).join(", ")}`).on_click((_e, cx) => this.startAll(cx, g.idea)).child(this.many ? spinner(t.accent, 9) : glyph("play", 9, t.accent)).child(`Start ${can.length} together`))));
     }
     const sorted = [...f.lines].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state)).map((l) => { const [x, y] = l.points.at(-1); return { ...l, points: [...l.points.slice(0, -1), [x - 5, y]] }; }); // a little air before the card
     for (const l of sorted) draw(curve(l.points, l.state === "out"), this.cutting && this.cutting === this.ends(l)?.join(">") ? t.blocked : ink[l.state]);

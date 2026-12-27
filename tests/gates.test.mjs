@@ -11,7 +11,7 @@ const okay = (r) => assert.equal(typeof r, "object", r);
 
 test("AND: what is behind it waits for all before it", () => {
   let b = made("A", "B", "C", "D"); const g = d.make(b, at(b, "Idea"), "and"), k = `gate ${g.id}`;
-  okay(d.join(b, key(b, "A"), k)); okay(d.join(b, key(b, "B"), k)); okay(d.join(b, k, key(b, "C"))); okay(d.join(b, k, key(b, "D"))); b = reload(b);
+  okay(d.join(b, key(b, "A"), k)); okay(d.join(b, key(b, "B"), k)); okay(d.join(b, k, key(b, "C"))); okay(d.join(b, k, key(b, "D"))); t.setLink(at(b, "Idea"), { go: true }); b = reload(b);
   assert.equal(names(t.ready(b)), "A,B"); assert.equal(names(t.waits(b, at(b, "C"))), "A,B"); go(b, "A", "done"); assert.equal(names(t.opened(b, t.link(at(b, "A")).id).agents), "");
   t.setResult(at(b, "A"), "made A"); go(b, "B", "done"); assert.equal(names(t.opened(b, t.link(at(b, "B")).id).agents), "C,D");
   const s = t.order(b, at(b, "C")); assert.match(s, /What its agent said: made A/); assert.ok(!/Decided/.test(s) && !/All of it/.test(s)); assert.ok(!/All of it/.test(t.report(b, { space: "x" }, () => null)));

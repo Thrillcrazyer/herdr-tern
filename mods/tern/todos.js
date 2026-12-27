@@ -195,6 +195,7 @@ export function addNote(card, text) { const had = notes(card), more = String(tex
 // (dir). `me`: the person does it, not an agent. On an idea, `hold`: its steps don't start by themselves.
 // `look` and `ai`, "1" or "0", on an idea or on one card against it: the person checks, another agent reviews. How that review
 // stands: `rs` (on, ok, held: the person has to look), `rev` its terminal, `rat` since when, `tries` how often it was sent back.
+// `go`, on an idea: what comes after a finished step starts by itself. `who`: the agent that is or was at the card.
 // `stale`: what its agent said it did is from before the last fix.
 
 export const newId = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
@@ -204,14 +205,14 @@ const open = (x) => { try { return x ? JSON.parse(decodeURIComponent(x)) : null;
 export function link(card) {
   const m = card.body.map((l) => LINK.exec(l)?.[1]).find((x) => x != null) ?? "", v = Object.fromEntries(m.trim().split(" ").filter(Boolean).map((x) => { const at = x.indexOf("="); return [x.slice(0, at), x.slice(at + 1)]; }));
   return { id: v.id || null, after: v.after ? v.after.split(",") : [], near: v.near ? v.near.split(",") : [], in: v.in || null, into: v.into || null, from: v.from || null, n: Number(v.n) || 0, chat: v.chat || null, run: v.run || null, did: v.did || null, at: Number(v.at) || 0, on: Number(v.on) || 0, keep: v.keep || null,
-    by: v.by || null, found: v.found ? v.found.split(",") : [], skip: open(v.skip), copy: open(v.copy), turn: Number(v.turn) || 0, fresh: Boolean(v.fresh), me: Boolean(v.me), hold: Boolean(v.hold), dir: open(v.dir),
+    by: v.by || null, found: v.found ? v.found.split(",") : [], skip: open(v.skip), copy: open(v.copy), turn: Number(v.turn) || 0, fresh: Boolean(v.fresh), me: Boolean(v.me), go: Boolean(v.go), who: v.who || null, dir: open(v.dir),
     look: v.look || null, ai: v.ai || null, rs: v.rs || null, rev: v.rev || null, rat: Number(v.rat) || 0, tries: Number(v.tries) || 0, stale: Boolean(v.stale) };
 }
 export function setLink(card, change) {
   const v = { ...link(card), ...change };
   v.id ??= newId();
   card.body = card.body.filter((l) => !LINK.test(l));
-  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "hold", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "hold", "stale"].includes(k) ? (v[k] ? 1 : "") : k === "dir" || k === "skip" || k === "copy" ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
+  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "go", "who", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "go", "stale"].includes(k) ? (v[k] ? 1 : "") : k === "dir" || k === "skip" || k === "copy" ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
   return card;
 }
 /** What its agent said it did, for the to-dos after it, or "". Commands stay as they are: only what would end the comment changes. */
@@ -444,6 +445,13 @@ export function folderOf(board, card) {
   return c ? link(c).dir : null;
 }
 
+/** A folder, or where it was copied from when it is in the copy of the code of one of the cards: a pane there may have the keyboard. */
+export function outOfCopy(board, folder) {
+  const flat = (p) => p.replaceAll("\\", "/").replace(/\/+$/, ""), low = (p) => (/^[a-z]:/i.test(p) ? p.toLowerCase() : p), at = folder && flat(folder);
+  for (const c of at ? cardsOf(board) : []) { const { copy } = link(c), top = copy && flat(copy.at); if (top && (low(at) === low(top) || low(at).startsWith(`${low(top)}/`))) return copy.root + at.slice(top.length); }
+  return folder;
+}
+
 /** The finished to-do whose agent can go on with this one, in the same session: the latest it comes after. Not one that worked
  *  in a copy of the code: what others brought over since isn't there. */
 export function heirOf(board, card) {
@@ -553,12 +561,12 @@ export function nextCheck(board, card) {
 }
 /** What a finished card makes possible: to-dos after it that wait for nothing else, {agents, mine, asks}. `mine`: the person
  *  does them; `asks`: an agent came up with them, so the person looks before one starts, unless the process runs without
- *  them (then what those come up with in turn is asked). None where the process is on hold. */
+ *  them (then what those come up with in turn is asked). None unless the person let the process start by itself (`go`). */
 export function opened(board, id, f = fates(board)) {
   const all = byLink(board), alone = (c) => { const idea = ideaOf(board, c), by = all.get(link(c).by); return Boolean(idea && link(idea).look === "0" && by && !link(by).by); };
   const list = board.lanes[laneOf(board, "todo")].cards.filter((c) => (link(c).after.includes(id) || (link(c).by === id && alone(c)) || f.of(c)?.g.after.includes(id)) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && link(c).skip == null).sort((a, b) => link(a).n - link(b).n);
-  const free = list.filter((c) => !link(c).me), hold = (c) => { const idea = ideaOf(board, c); return Boolean(idea && link(idea).hold); };
-  return { mine: list.filter((c) => link(c).me), agents: free.filter((c) => (!link(c).by || alone(c)) && !hold(c)), asks: free.filter((c) => link(c).by && !alone(c) && !hold(c)) };
+  const free = list.filter((c) => !link(c).me), go = (c) => { const idea = ideaOf(board, c); return Boolean(idea && link(idea).go); };
+  return { mine: list.filter((c) => link(c).me), agents: free.filter((c) => (!link(c).by || alone(c)) && go(c)), asks: free.filter((c) => link(c).by && !alone(c) && go(c)) };
 }
 /** What agents can start on now: to-dos that wait for nothing and hang on no open choice. */
 export function ready(board, idea = null, f = fates(board)) {
@@ -566,7 +574,7 @@ export function ready(board, idea = null, f = fates(board)) {
   return list.filter((c) => (!idea || link(c).from === link(idea).id) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && link(c).skip == null && !link(c).me).sort((a, b) => link(a).n - link(b).n);
 }
 
-export const NODE = { w: 232, h: 54, gapY: 10, gutter: 36, pad: 12, head: 26 };
+export const NODE = { w: 264, h: 54, gapY: 10, gutter: 36, pad: 12, head: 26 };
 const SIZE = { start: [12, 12], option: [120, 26], ref: [150, 26], end: [66, 26] };
 /** The processes, each from its start to its end: {groups: [{idea, parts, over, x, y}], nodes, lines, width, height}.
  *  Steps go to the right; what can go side by side stands under each other. A node is {type, x, y, w, h, …}: `task` {card, kind,
@@ -650,7 +658,7 @@ export function report(board, { space, machine, folder }, state) {
       if (prior.length) out.push(`- after: ${prior.map((p) => `${meta(p.text).plain} (${ref(p)})`).join(", ")}${wait.length ? `; still waits for ${wait.map(ref).join(", ")}` : "; all of it is done"}`);
       const o = fate.of(c); if (o && o.g.kind !== "and") out.push(`- only if "${labelOf(board, o.g, o.n)}" is taken in the choice @${o.g.id}${fate.left(c) ? ": it wasn't, so this is left out" : ""}`);
       if (link(c).me) out.push("- the person does this one, no agent");
-      if (link(c).hold) out.push("- its steps wait for the person to start them");
+      if (link(c).go) out.push("- it starts by itself: what comes after a finished step begins at once");
       if (link(c).skip != null) out.push(`- an agent said it is no longer needed: ${link(c).skip}`);
       if (link(c).copy) out.push(`- worked on in a copy of its own: ${link(c).copy.at}`);
       if (near.length) out.push(`- related: ${near.map(ref).join(", ")}`);

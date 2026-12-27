@@ -270,7 +270,7 @@ test("an addition goes into a card in Todo, or after one that was started meanwh
 const titles = (x) => x.map((c) => t.meta(c.text).plain).join();
 test("a step of the person: no agent gets it, and those after it hear what came of it", () => {
   const b = planned(), at = (x) => named(b, x), open = (x) => { const o = t.opened(b, t.link(at(x)).id); return [titles(o.agents), titles(o.mine), titles(o.asks)]; };
-  t.setLink(at("B"), { me: true }); t.setLink(at("A"), { run: "t1", at: 5, dir: "C:/my work" }); go(b, "A", "done"); t.setResult(at("A"), "made it");
+  t.setLink(b.lanes[0].cards[0], { go: true }); t.setLink(at("B"), { me: true }); t.setLink(at("A"), { run: "t1", at: 5, dir: "C:/my work" }); go(b, "A", "done"); t.setResult(at("A"), "made it");
   assert.equal(t.link(named(reload(b), "B")).me, true); assert.equal(titles(t.ready(b)), "C"); assert.deepEqual(open("A"), ["C", "B", ""]);
   go(b, "C", "done"); go(b, "B", "done"); t.setResult(at("B"), "They said yes"); assert.deepEqual(open("B"), ["D", "", ""]);
   assert.match(t.order(b, at("D")), /- B\n  What the person who did it said: They said yes/); assert.match(t.order(b, at("D")), /- A\n  What its agent said: made it/);
@@ -278,11 +278,16 @@ test("a step of the person: no agent gets it, and those after it hear what came 
   t.setLink(at("D"), { after: [t.link(at("B")).id] }); assert.equal(titles([t.heirOf(b, at("D"))]), "A"); // the same agent goes on after the person
   assert.equal(t.tell(b, at("D"), "made it"), null); assert.match(t.order(b, at("D")), /- A \(@\w+\): done: made it/);
 });
-test("what goes on by itself: only what the finished step opened, and nothing on hold or thought up by an agent", () => {
+test("what starts by itself: nothing until it is turned on, then only what the finished step opened, not what an agent thought up", () => {
   const b = planned(), at = (x) => named(b, x), idea = b.lanes[0].cards[0], open = (x) => { const o = t.opened(b, t.link(at(x)).id); return [titles(o.agents), titles(o.mine), titles(o.asks)]; };
-  t.block(b, { idea }).text = "Free"; assert.deepEqual(open("A"), ["", "", ""]); go(b, "A", "done"); assert.deepEqual(open("A"), ["B,C", "", ""]);
+  t.block(b, { idea }).text = "Free"; assert.deepEqual(open("A"), ["", "", ""]); go(b, "A", "done"); assert.deepEqual(open("A"), ["", "", ""]); t.setLink(idea, { go: true }); assert.deepEqual(open("A"), ["B,C", "", ""]);
   t.grow(b, at("A"), t.foundIn("[[todo next: Extra]] [[todo beside me: Ask for a key | needed]]")); assert.equal(t.link(at("Ask for a key")).me, true); assert.deepEqual(open("A"), ["B,C", "", "Extra"]);
-  t.setLink(idea, { hold: true }); assert.deepEqual(open("A"), ["", "", ""]); assert.equal(t.link(reload(b).lanes[0].cards[0]).hold, true);
+  assert.equal(t.link(reload(b).lanes[0].cards[0]).go, true); t.setLink(idea, { go: false }); assert.deepEqual(open("A"), ["", "", ""]);
+  t.setLink(at("A"), { who: "codex" }); assert.equal(t.link(named(reload(b), "A")).who, "codex");
+});
+test("a pane in a copy of the code stands for the folder it was copied from", () => {
+  const b = planned(); t.setLink(named(b, "A"), { copy: { at: "C:/trees/x/todo-1", root: "D:/my code" } });
+  assert.equal(t.outOfCopy(b, "c:\\trees\\x\\todo-1\\sub"), "D:/my code/sub"); assert.equal(t.outOfCopy(b, "C:/trees/x/todo-1/"), "D:/my code"); assert.equal(t.outOfCopy(b, "C:/trees/x/todo-12"), "C:/trees/x/todo-12"); assert.equal(t.outOfCopy(b, null), null);
 });
 test("a block made by hand stands in the process, after a card, or alone", () => {
   const b = planned(), idea = b.lanes[0].cards[0], one = t.block(b, { idea }), id = (c) => t.link(c).id; one.text = "One"; assert.deepEqual([t.link(one).from, t.link(one).after, t.link(one).n], [id(idea), [], 5]);
