@@ -58,9 +58,15 @@ export class MachinesView {
       gather();
       survey(name);
       const stamp = [...book].map(([k, b]) => `${k}${b.at}${b.error ?? ""}`).join() + name + tops.get(name)?.at;
-      if (stamp !== this.stamp || Date.now() - (this.drawn ?? 0) > 5000) { this.stamp = stamp; this.drawn = Date.now(); cx.notify(); }
+      // Many computers answer one after the other: they are drawn together, once a second.
+      const old = Date.now() - (this.drawn ?? 0);
+      if ((stamp !== this.told && (old > 950 || name !== this.toldOf)) || old > 5000) { this.told = stamp; this.toldOf = name; this.drawn = Date.now(); cx.notify(); }
     });
   }
+
+  onScreen() { return shows(); }
+  topic() { return this.name(); }
+  reads() { return JSON.stringify([names(), this.name(), shows()]); }
 
   name() { const all = names(), now = spaces().find((s) => s.active)?.machine ?? ""; return this.chosen != null && all.includes(this.chosen) ? this.chosen : all.includes(now) ? now : ""; }
   near(points) { return this.hover ? points.reduce((a, p) => (!a || Math.abs(p.at - this.hover.at) < Math.abs(a.at - this.hover.at) ? p : a), null) : null; }

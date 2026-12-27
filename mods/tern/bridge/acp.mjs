@@ -141,7 +141,11 @@ const FULL = { value: "full", name: "Full access", description: "Never ask: ever
 
 const live = new Map(); // agent id -> the process new chats join
 const STOP_WAIT = 8_000; // how long an agent gets to end a turn it was told to stop
-const IDLE = 90_000;    // a process without a chat stays this long, for the next one
+const IDLE = 20 * 60_000; // a process without a chat stays this long, for the next one: starting one takes 1 to 2.5 s
+const RECENT = 7 * 24 * 60 * 60_000;
+
+/** The agents of this computer's chats of the last week: the ones worth starting before they are asked for. */
+export const recentAgents = (saved, now = Date.now()) => [...new Set(Object.values(saved).filter((c) => !c.machine && Object.hasOwn(AGENTS, c.agent) && now - c.at < RECENT).map((c) => c.agent))];
 
 /** One agent process and the sessions in it. */
 export class Agent {
@@ -151,6 +155,21 @@ export class Agent {
     const a = new Agent(id, spec, machine);
     live.set(a.slot = slot, a);
     return a;
+  }
+
+  /**
+   * Starts an agent before a chat asks for it. Codex and Antigravity do most of their starting at the first
+   * request about sessions; listing them is one that leaves no empty conversation behind.
+   */
+  static async warm(id, spec = launch) {
+    const a = Agent.of(id, spec);
+    a.rest();
+    if (a.warmed) return;
+    a.warmed = true;
+    try {
+      await a.ready();
+      if (a.canList) await a.request("session/list", { cwd: homedir() }, 60_000);
+    } catch (e) { console.error("warm", id, e.message); } // a chat that needs it says what's wrong
   }
 
   static stopAll() { for (const a of [...live.values()]) a.stop(); }
@@ -169,7 +188,8 @@ export class Agent {
   /** New chats get another process; this one ends with its last chat. */
   retire() { if (live.get(this.slot) === this) live.delete(this.slot); this.retired = true; if (!this.chats.size) this.stop(); }
 
-  ready() { return this.started ??= this.start(); }
+  /** One that couldn't start makes room for another try. */
+  ready() { return this.started ??= this.start().catch((e) => { this.stop(e.message); throw e; }); }
 
   async start() {
     const { command, args, env } = await this.spec(this.id, this.machine);
@@ -228,6 +248,11 @@ export class Agent {
   leave(chat) {
     this.release(chat.sessionId, chat);
     this.chats.delete(chat);
+    this.rest();
+  }
+
+  /** Without a chat it ends after a while. */
+  rest() {
     if (this.chats.size || this.dead) return;
     clearTimeout(this.idle);
     this.idle = setTimeout(() => { if (!this.chats.size) this.stop(); }, this.retired ? 1500 : IDLE);
@@ -246,9 +271,9 @@ export class Agent {
   }
 
   /** Ends the process and what it started (on Windows a kill leaves the children). */
-  stop() {
+  stop(message = "Stopped") {
     const proc = this.proc;
-    this.gone("Stopped");
+    this.gone(message);
     if (!proc?.pid || proc.exitCode != null) return;
     if (isWin) execFile("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { windowsHide: true }, () => {});
     else proc.kill();

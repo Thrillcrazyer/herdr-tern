@@ -7,6 +7,8 @@ import { agentOf, baseName, openChats, openPages, otherMode, reap, unstick } fro
 import { openBot } from "./bots.js";
 import { helpers, refocus } from "./helpers.js";
 import { gather as readMeters } from "./meters.js";
+import { openSearch } from "./search.js";
+import { follow, go } from "./trail.js";
 import { glyph, iconButton, mark, sideTheme, spinner, tint } from "./ui.js";
 
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -45,11 +47,11 @@ export class RosterView {
     cx.timer.every(700, () => { unstick(); helpers(); reap(); });
     cx.timer.every(40, () => refocus());
     cx.timer.every(2000, () => readMeters()); // the Resource panel's graphs go on while it is closed
-    cx.spawn(async () => { for (;;) { const c = await nextCommand(); if (c === "mode") otherMode(); else if (c === "bots") openBot(); } });
+    cx.spawn(async () => { for (;;) { const c = await nextCommand(); if (c === "mode") otherMode(); else if (c === "bots") openBot(); else if (c === "search") openSearch(); else if (c === "back") go(-1); else if (c === "forward") go(1); } });
   }
 
   /** Idle agents marked unread are drawn as done until they're looked at again. A terminal's mark is the
-   *  Power Tools mod's own, so its key and lists agree; that mod drops marks it doesn't know, so chats have others. */
+   *  Power Tools mod's own (`mark-agents-unread`), for layouts with it; that mod drops marks it doesn't know, so chats have others. */
   unread(items) {
     for (const [kind, key] of Object.entries(UNREAD)) {
       const next = { ...(shared(key) ?? {}) };
@@ -100,15 +102,18 @@ export class RosterView {
     const helpers = new Map(list.map((a) => [a.address, under(a.address)])), nested = new Set([...helpers.values()].flat().map((k) => k.address));
     const items = [
       ...list.filter((a) => a.pinned || !nested.has(a.address)).map((a) => ({ id: a.address, kind: "terminal", pane: a.pane, title: a.pane_name || clean(a.title) || a.program?.name || a.address, ...place(a.pane), status: a.status, pinned: a.pinned, focused: a.focused, program: a.program, helpers: helpers.get(a.address), order: a.seq })),
-      ...openChats().map((c) => ({ id: c.key, kind: "chat", pane: c.pane, title: c.title || agentOf(c.agent).name, ...place(c.pane), folder: baseName(c.cwd), status: CHAT[c.state] ?? "idle", failed: c.state === "failed", pinned: pins[c.key] === true, focused: c.pane === here, agent: agentOf(c.agent), count: c.agents, helpers: [], order: c.opened })),
+      ...openChats(all).map((c) => ({ id: c.key, kind: "chat", pane: c.pane, title: c.title || agentOf(c.agent).name, ...place(c.pane), folder: baseName(c.cwd), status: CHAT[c.state] ?? "idle", failed: c.state === "failed", pinned: pins[c.key] === true, focused: c.pane === here, agent: agentOf(c.agent), count: c.agents, helpers: [], order: c.opened })),
     ];
     this.settle(items);
     this.unread(items);
-    const pages = openPages().map((p) => ({ id: p.key, kind: "page", pane: p.pane, title: p.title || "Documents", ...place(p.pane), pinned: pins[p.key] === true, focused: p.pane === here, pdf: p.pdf, helpers: [], status: null }));
+    const pages = openPages(all).map((p) => ({ id: p.key, kind: "page", pane: p.pane, title: p.title || "Documents", ...place(p.pane), pinned: pins[p.key] === true, focused: p.pane === here, pdf: p.pdf, helpers: [], status: null }));
     // "Hide names" (Power Tools), for a screenshot: only what kind of agent it is.
     if (shared("names.hidden") === true) for (const x of [...items, ...pages]) Object.assign(x, { title: x.kind === "chat" ? x.agent.name : x.kind === "page" ? "Document" : x.program?.name || "agent", where: "", folder: "", helpers: x.helpers.map((k) => ({ ...k, name: k.program?.name || "agent" })) });
     return { items, pages };
   }
+
+  /** The list as it is (shell.js): kept, so that a row under the pointer doesn't gather it again. */
+  reads() { follow(); this.model = this.items(); return JSON.stringify([this.model, shared("agents.sort"), layoutOptions()?.helpers, spaces().map((s) => [s.id, s.active])]); }
 
   pin(x) {
     if (x.kind === "terminal") return run("terminal.pin", { terminal: x.id, pinned: !x.pinned });
@@ -144,7 +149,7 @@ export class RosterView {
   }
 
   render() {
-    const t = sideTheme(), { items, pages } = this.items(), grouped = bySpace(), state = (x) => most([x.status, ...x.helpers.map((k) => k.status)]) ?? "idle";
+    const t = sideTheme(), { items: list, pages } = this.model ?? this.items(), items = [...list], grouped = bySpace(), state = (x) => most([x.status, ...x.helpers.map((k) => k.status)]) ?? "idle";
     const index = new Map(spaces().map((s, i) => [s.id, i]));
     this.now = spaces().find((s) => s.active)?.id; // its agents don't repeat its name
     items.sort((a, b) => (grouped ? (index.get(a.space) ?? 99) - (index.get(b.space) ?? 99) : rank(state(b)) - rank(state(a)) || b.at - a.at) || b.order - a.order);

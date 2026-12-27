@@ -6,6 +6,7 @@ import { h_flex, v_flex, InputState, Input, TextView, ScrollHandle } from "gpui-
 import { theme, settings, appHome, shared, focused, panes, checking, setShared, run, window as win } from "herdr";
 import { announce, api, arrived, openChats, agentOf, ownPane, rooms } from "./api.js";
 import { button, darkGround, iconButton, needs, spinner } from "./ui.js";
+import { inTab } from "./shell.js";
 
 export class PageView {
   constructor(p, cx) {
@@ -136,6 +137,8 @@ export class PageView {
       cx.notify();
     });
   }
+
+  onScreen() { return inTab(this, focused, panes); }
 
   render(cx) {
     const t = theme(), page = this.page;

@@ -228,7 +228,7 @@ export class Bots {
       chats: bot.chats.map((rec) => {
         const c = this.chats.get(rec.key), live = c && c.state !== "closed";
         return { key: rec.key, home: rec.home === true, automation: rec.automation ?? null, space: rec.space ?? null, title: rec.label ?? rec.title ?? null, at: rec.at, agent: rec.agent, unread: rec.unread === true,
-          state: !live ? "idle" : c.permissions.length ? "blocked" : c.state, turnStarted: live ? c.turnStarted : null, error: live ? c.error : null,
+          state: !live ? "idle" : c.permissions.length ? "blocked" : c.state, turnStarted: live ? c.turnStarted : null, helpers: live ? c.agents.running : 0, error: live ? c.error : null,
           asks: live ? c.permissions.map(({ id, title, detail, options }) => ({ id, title: String(title).slice(0, 600), detail: String(detail ?? "").slice(0, 600), options })) : [] };
       }),
     }));

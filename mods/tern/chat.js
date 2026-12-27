@@ -7,6 +7,7 @@ import { AGENTS, agentOf, announce, api, arrived, baseName, drafts, elsewhere, g
 import { botFace, openBot } from "./bots.js";
 import { button, chip, compact, duration, glyph, iconButton, mark, mono, needs, spinner, tint } from "./ui.js";
 import { swatch } from "./palette.js";
+import { inTab } from "./shell.js";
 import { begin, body, pieces, prepare } from "./math.js";
 import { GAP, PAD, Window } from "./window.js";
 import { agentsCard, agentsOf, agentsPanel, grouped, runningAgents, syncAgents } from "./agents.js";
@@ -99,6 +100,8 @@ export class ChatView {
     leave(this.key);
     announce("tern.chats", this.key, null);
   }
+
+  onScreen() { return inTab(this, focused, panes); }
 
   // ---- following the bridge
 
