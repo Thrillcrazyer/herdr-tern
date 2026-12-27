@@ -42,7 +42,7 @@ export class LaunchView {
   render() {
     const t = theme();
     const total = Object.values(this.counts).reduce((a, b) => a + b, 0);
-    return v_flex().size_full().p(16).gap(12).bg(t.popover).text_color(t.foreground).text_size(13).track_focus(this.handle)
+    return v_flex().size_full().p(14).gap(10).bg(t.popover).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % AGENTS.length;
         else if (e.key === "up") this.at = (this.at + AGENTS.length - 1) % AGENTS.length;
@@ -52,15 +52,14 @@ export class LaunchView {
         else return;
         cx.notify();
       })
-      .child(h_flex().items_center().gap(8)
+      .child(v_flex().gap(8)
         .child(div().text_size(15).font_semibold().child("New agent chat"))
-        .child(div().flex_1())
-        .child(h_flex().p(2).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border).children(PLACES.map(([id, label]) =>
-          div().id(`place-${id}`).px(9).py(3).rounded(6).cursor_pointer().text_size(11.5).bg(this.where === id ? t.selected : "#00000000")
+        .child(h_flex().w_full().p(2).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border).children(PLACES.map(([id, label]) =>
+          div().id(`place-${id}`).flex_grow(1).flex().justify_center().px(4).py(3).rounded(6).cursor_pointer().text_size(11.5).bg(this.where === id ? t.selected : "#00000000")
             .text_color(this.where === id ? t.foreground : t.muted)
             .on_click((_e, cx) => { this.where = id; setShared("tern.place", id); cx.notify(); }).child(label)))))
       .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(glyph("terminal", 12, t.dim)).child(div().truncate().child(this.spot.machine ? `${this.spot.machine} · ${this.cwd}` : this.cwd)))
-      .child(v_flex().gap(4).children(AGENTS.map((a, i) => h_flex().id(`agent-${a.id}`).h(54).px(12).gap(12).items_center().rounded(12).cursor_pointer()
+      .child(v_flex().gap(4).children(AGENTS.map((a, i) => h_flex().id(`agent-${a.id}`).h(48).px(12).gap(12).items_center().rounded(10).cursor_pointer()
         .border_1().border_color(i === this.at ? t.accent : t.border).bg(i === this.at ? tint(t.accent, "14") : t.surface).hover((s) => s.bg(t.hover))
         .on_click(() => this.start(a))
         .child(mark(t, a, 22))

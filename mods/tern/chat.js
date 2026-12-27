@@ -430,18 +430,18 @@ export class ChatView {
   column(...children) { return h_flex().w_full().flex_none().justify_center().px(this.edge()).child(v_flex().w_full().max_w(760).min_w(0).gap(6).children(children.filter(Boolean))); }
 
   top(t, h) {
-    return h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b_1().border_color(t.border)
+    return h_flex().h(40).flex_none().px(this.width < 300 ? 8 : 12).gap(this.width < 300 ? 4 : 8).items_center().overflow_hidden().border_b_1().border_color(t.border)
       .when(Boolean(h?.bot), (e) => e.child(div().id("bot-page").cursor_pointer().tooltip(`${h.bot?.name}'s page`).on_click(() => openBot(h.bot.id, "right")).child(botFace(t, h.bot, 22))))
       .child(mark(t, this.agent, 15))
-      .when(this.width >= 240, (e) => e.child(div().id("mode").flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "22")).text_color(t.accent).text_size(9.5).font_bold().tooltip("Chat mode · Ctrl+Shift+M switches to the terminal").child("CHAT")))
+      .when(this.width >= 300, (e) => e.child(div().id("mode").flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "22")).text_color(t.accent).text_size(9.5).font_bold().tooltip("Chat mode · Ctrl+Shift+M switches to the terminal").child("CHAT")))
       .when(Boolean(this.machine), (e) => e.child(div().flex_none().max_w(110).truncate().px(5).py(1).rounded(4).bg(tint(t.working, "22")).text_color(t.working).text_size(10.5).child(this.machine)))
       .child(this.naming ? div().flex_1().min_w(0).child(Input.new(this.name).w_full().text_size(12.5).text_color(t.foreground))
         : div().id("title").flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(h?.title ?? baseName(this.cwd))
           .when(Boolean(h?.canName && !h.bot && h.title), (e) => e.cursor_pointer().tooltip("Rename").hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => startNaming(this, cx))))
       .when(this.width >= 340 && this.entries.size > 0, (e) => e.child(iconButton(t, "find", "search", "Find in this chat, or copy all of it (Ctrl+F)", (cx) => openFind(this, cx), { on: this.menu === "find" })))
-      .when(Boolean(h?.canList), (e) => e.child(iconButton(t, "history", "history", "Past chats", (cx) => this.history(cx), { on: this.menu === "history" })))
-      .child(iconButton(t, "new", "plus", "New chat", (cx) => startNew(this, cx), { disabled: h?.state === "starting" }))
-      .child(iconButton(t, "beside", "columns", "Open a chat, terminal or PDF beside this", (cx) => { this.menu = this.menu === "beside" ? null : "beside"; cx.notify(); }, { on: this.menu === "beside" }))
+      .when(Boolean(h?.canList) && this.width >= 250, (e) => e.child(iconButton(t, "history", "history", "Past chats", (cx) => this.history(cx), { on: this.menu === "history" })))
+      .when(this.width >= 215, (e) => e.child(iconButton(t, "new", "plus", "New chat", (cx) => startNew(this, cx), { disabled: h?.state === "starting" })))
+      .when(this.width >= 180, (e) => e.child(iconButton(t, "beside", "columns", "Open a chat, terminal or PDF beside this", (cx) => { this.menu = this.menu === "beside" ? null : "beside"; cx.notify(); }, { on: this.menu === "beside" })))
       .when(this.width >= 400, (e) => e.child(iconButton(t, "page", "globe", "Open HTML or PDF", () => openPage("", { from: newKey(), cwd: this.cwd, machine: this.machine }))))
       .child(iconButton(t, "end", "close", "End chat (it stays in Past chats)", (cx) => this.end(cx)));
   }
@@ -692,9 +692,9 @@ export class ChatView {
 
   list(t, items, empty = "") {
     return v_flex().id("menu").w_full().max_h(280).p(5).gap(1).overflow_y_scrollbar().rounded(12).bg(t.popover).border_1().border_color(t.border)
-      .children(items.map((o) => h_flex().id(`item-${o.id}`).min_h(28).px(9).py(4).gap(10).items_center().flex_none().rounded(8).cursor_pointer().bg(o.on ? t.selected : "#00000000").hover((s) => s.bg(t.hover))
+      .children(items.map((o) => o.head ? div().flex_none().px(9).pt(6).pb(2).text_size(10.5).font_medium().text_color(t.dim).child(o.head) : h_flex().id(`item-${o.id}`).min_h(28).px(9).py(4).gap(10).items_center().flex_none().rounded(8).cursor_pointer().bg(o.on ? t.selected : "#00000000").hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => o.pick(cx))
-        .child(div().flex_none().max_w(300).truncate().text_size(12.5).child(o.name)).child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(o.note ?? ""))
+        .child(div().min_w(0).max_w(300).when(!o.note, (e) => e.flex_1()).truncate().text_size(12.5).child(o.name)).when(Boolean(o.note), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(o.note)))
         .when(Boolean(o.check), (e) => e.child(glyph("check", 12, t.accent)))))
       .when(!items.length, (e) => e.child(div().px(9).py(6).text_size(12).text_color(t.dim).child(empty)));
   }
@@ -712,9 +712,9 @@ export class ChatView {
       return picker(this, t);
     }
     if (this.menu === "agents") return agentsPanel(this, t);
-    const list = this.menu === "more" ? h.config.filter((o) => !["model", "thought_level", "mode"].includes(o.category)) : h.config.filter((o) => o.id === this.menu);
-    return this.list(t, list.flatMap((o) => o.options.map((v) => ({ id: `${o.id}-${v.value}`, name: list.length > 1 || this.menu === "more" ? `${o.name}: ${v.name}` : v.name, note: v.description, check: v.value === o.value,
-      pick: (cx) => { this.menu = null; if (v.value !== o.value) this.ask(cx, "config", { id: o.id, value: v.value }); cx.notify(); } }))), "No settings");
+    const list = this.menu === "all" ? h.config.filter((o) => o.options.length > 1) : this.menu === "more" ? h.config.filter((o) => !["model", "thought_level", "mode"].includes(o.category)) : h.config.filter((o) => o.id === this.menu);
+    return this.list(t, list.flatMap((o) => [...(list.length > 1 || ["more", "all"].includes(this.menu) ? [{ id: `head-${o.id}`, head: o.name }] : []), ...o.options.map((v) => ({ id: `${o.id}-${v.value}`, name: v.name, note: v.description, check: v.value === o.value,
+      pick: (cx) => { this.menu = null; if (v.value !== o.value) this.ask(cx, "config", { id: o.id, value: v.value }); cx.notify(); } }))]), "No settings");
   }
 
   composer(t, h, working, ready) {
@@ -725,6 +725,9 @@ export class ChatView {
     const more = (h?.config ?? []).some((o) => !["model", "thought_level", "mode"].includes(o.category));
     const quota = h?.quota?.length ? h.quota.reduce((a, b) => (b.used > a.used ? b : a)) : null;
     const wide = this.width > 520;
+    // Where the model, effort and mode can't be read beside each other they go into one menu, and the model stays if it fits.
+    const picks = ["model", "thought_level", "mode"].map(now).filter(Boolean), chipWide = (o) => Math.min(190, 30 + name(o).length * 7), left = this.width - 2 * this.edge() - 16 - 30 - 34 - (working ? 28 : 0) - (wide ? 150 : 0);
+    const packed = picks.reduce((a, o) => a + chipWide(o) + 2, 0) > left, shown = packed ? picks.slice(0, 1).filter((o) => chipWide(o) <= left - 30) : picks;
     const side = btwOf(this.input.value()) != null, hue = side ? btwColor(t) : t.accent;
     return v_flex().w_full().rounded(16).bg(t.surface).border_1().border_color(this.typing || side ? tint(hue, "99") : t.border).shadow_md().overflow_hidden()
       // The context window, as a hairline along the top edge.
@@ -738,9 +741,10 @@ export class ChatView {
       .child(h_flex().w_full().h(38).px(8).gap(2).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden()
           .child(iconButton(t, "attach", "clip", "Attach pictures or files", (cx) => chooseFiles(this, cx)))
-          .children(["model", "thought_level", "mode"].map(now).filter(Boolean).map((o) => chip(t, `chip-${o.id}`, name(o), flip(o.id), { on: this.menu === o.id, tip: o.name }).min_w(0)))
+          .children(shown.map((o) => chip(t, `chip-${o.id}`, name(o), flip(o.id), { on: this.menu === o.id, tip: o.name }).min_w(0)))
+          .when(packed && picks.length > 0, (e) => e.child(iconButton(t, "chip-all", "mod", picks.map((o) => `${o.name}: ${name(o)}`).join("\n"), flip("all"), { on: this.menu === "all" })))
           .when(more && wide, (e) => e.child(chip(t, "chip-more", "Settings", flip("more"), { on: this.menu === "more", tip: "Agent settings" })))
-          .when(Boolean(h?.canBtw && this.width > 380), (e) => e.child(chip(t, "chip-btw", "BTW", (cx) => {
+          .when(Boolean(h?.canBtw && this.width > 380 && !packed), (e) => e.child(chip(t, "chip-btw", "BTW", (cx) => {
             const text = this.input.value(), q = btwOf(text);
             this.input.set_value(q == null ? `/btw ${text}` : q);
             this.input.focus();

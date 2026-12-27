@@ -3,7 +3,7 @@ import { keyOf } from "./gates.js";
 
 /** What a node is called, the same in every layout. */
 const nameOf = (n) => keyOf(n) ?? `${n.type} ${n.group.idea?.id ?? "loose"} ${n.card?.id ?? ""}`;
-const lineOf = (l) => `${nameOf(l.a)}>${nameOf(l.b)}`, groupOf = (g) => g.idea?.id ?? "loose";
+const lineOf = (l) => `${nameOf(l.a)}>${nameOf(l.b)}${l.back ? "<" : ""}`, groupOf = (g) => g.idea?.id ?? "loose";
 const by = (list, name) => new Map(list.map((x) => [name(x), x]));
 
 /** Is something that stands in both at another place? */
@@ -33,7 +33,7 @@ export function between(a, b, at) {
       const o = lines.get(lineOf(l)); if (!o) return l;
       const n = Math.max(o.points.length, l.points.length), from = bent(o.points, n), to = bent(l.points, n);
       const points = to.map(([x, y], i) => [mix(from[i][0], x), mix(from[i][1], y)]), u = nodes.get(nameOf(l.a));
-      if (u) points[0] = [points[0][0] + sized(u.w, l.a.w) - mix(u.w, l.a.w), points[0][1]]; // it begins where its block ends
+      if (u) for (const i of l.back ? [0, 1] : [0]) points[i] = [points[i][0] + (sized(u.w, l.a.w) - mix(u.w, l.a.w)) * (l.back ? 0.5 : 1), points[i][1]]; // it begins where its block ends
       return { ...l, points };
     }),
   };

@@ -39,6 +39,26 @@ export async function make(git, { root, sub }, at, branch) {
 }
 export const inside = (copy) => (copy.sub ? `${copy.at}/${copy.sub}` : copy.at);
 
+/** Brings what the folder has now into a copy whose work goes on: {base, conflicts}, those marked for its agent to settle. */
+export async function renew(git, copy) {
+  const { at, root } = copy, list = (s) => s.split("\n").filter(Boolean), both = async () => list(await ok(git, [...PLAIN, "-C", at, "diff", "--name-only", "--diff-filter=U"])), open = await both();
+  if (open.length) return { base: copy.base, conflicts: open };
+  await ok(git, [...ME, "-C", at, "add", "-A"]);
+  await ok(git, [...ME, "-C", at, "commit", "-q", "--allow-empty", "--no-verify", "-m", "Before it went on"]);
+  const now = await snap(git, at, root, copy.base), r = await git([...ME, "-C", at, "merge", "-q", "--no-edit", "--no-verify", now]);
+  if (r.code === 0) return { base: now, conflicts: [] };
+  const conflicts = await both(); if (conflicts.length) return { base: now, conflicts };
+  await git(["-C", at, "merge", "--abort"]);
+  throw new Error(r.stderr.trim() || r.stdout.trim() || "The copy couldn't be brought up to date");
+}
+
+/** Writes down on the copy's branch what is in it, so that it can be compared from the folder. Nothing is brought over. */
+export async function keep(git, { at }) {
+  if ((await git(["-C", at, "ls-files", "--unmerged"])).stdout.trim()) return;
+  await ok(git, [...ME, "-C", at, "add", "-A"]);
+  await ok(git, [...ME, "-C", at, "commit", "-q", "--allow-empty", "--no-verify", "-m", "As it was made"]);
+}
+
 /** Brings over what changed in the copy: {base, files} or, when both changed the same places, {base, conflicts}: they are
  *  marked in the copy then, for its agent to settle; after that it is brought over again. */
 export async function bring(git, copy, title) {

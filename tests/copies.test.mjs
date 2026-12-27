@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { away, bring, inside, make, repo } from "../mods/tern/copies.js";
+import { away, bring, inside, keep, make, renew, repo } from "../mods/tern/copies.js";
 
 const git = (args) => new Promise((done) => execFile("git", args, { encoding: "utf8" }, (e, stdout, stderr) => done({ code: e ? e.code ?? 1 : 0, stdout, stderr })));
 async function place(t, crlf) {
@@ -45,4 +45,16 @@ test("a finished copy goes, also where git writes other line ends than the folde
   const { dir, root, put } = await place(t); await git(["-C", root, "config", "core.autocrlf", "true"]); put(root, "a.txt", "1\n2\n");
   const c = await make(git, await repo(git, root), join(dir, "c"), "todo/c"); put(c.at, "one.txt", "1\n"); const x = await bring(git, c, "C"), done = { ...c, base: x.base };
   put(c.at, "late.txt", "l\n"); assert.equal(await away(git, done), false); rmSync(join(c.at, "late.txt")); assert.equal(await away(git, done), true); assert.ok(!existsSync(c.at));
+});
+test("a copy whose work goes on gets what the folder has now", async (t) => {
+  const { dir, root, put, get } = await place(t), c = await make(git, await repo(git, root), join(dir, "c"), "todo/c");
+  put(c.at, "own.txt", "half\n"); put(root, "x.txt", "x\n"); let r = await renew(git, c); assert.deepEqual(r.conflicts, []); assert.equal(get(c.at, "x.txt"), "x\n"); assert.equal(get(c.at, "own.txt"), "half\n"); assert.ok(!existsSync(join(root, "own.txt")));
+  let x = await bring(git, { ...c, base: r.base }, "C"); assert.deepEqual(x.files, ["own.txt"]); // done, then once more after the folder changed in the same place
+  put(root, "own.txt", "folder\n"); put(c.at, "own.txt", "copy\n"); r = await renew(git, { ...c, base: x.base }); assert.deepEqual(r.conflicts, ["own.txt"]); assert.match(get(c.at, "own.txt"), /<{7}[^]*copy[^]*folder/); assert.equal(get(root, "own.txt"), "folder\n");
+  put(c.at, "own.txt", "both\n"); x = await bring(git, { ...c, base: r.base }, "C"); assert.equal(get(root, "own.txt"), "both\n"); assert.equal(await away(git, { ...c, base: x.base }), true);
+});
+test("a try is written down on its branch, and compared from the folder that stays as it is", async (t) => {
+  const { dir, root, put, get } = await place(t), c = await make(git, await repo(git, root), join(dir, "try"), "todo/try"); put(c.at, "a.txt", "other\n"); put(c.at, "new.txt", "n\n");
+  await keep(git, c); const seen = (await git(["-C", root, "diff", "--name-only", c.base, c.branch])).stdout.trim().split("\n"); assert.deepEqual(seen, ["a.txt", "new.txt"]); assert.ok(!existsSync(join(root, "new.txt")));
+  const r = await bring(git, c, "try"); assert.deepEqual(r.files, ["a.txt", "new.txt"]); assert.equal(get(root, "a.txt"), "other\n");
 });

@@ -335,3 +335,16 @@ test("lines drawn by hand: next and before, no circle, nothing said twice", () =
   const x = t.block(b, { before: at("D") }); x.text = "X"; assert.equal(t.link(x).from, t.link(at("D")).from); assert.ok(pre("D").endsWith("X")); assert.deepEqual(t.link(x).after, []);
   go(b, "C", "doing"); assert.match(t.connect(b, x, at("C")), /begun already/); assert.equal(typeof t.connect(b, at("C"), x), "object");
 });
+test("what a card says is read once, and anew when it changes", () => {
+  const b = t.parse("## Todo\n\n- [ ] One #a\n  <!-- flow id=x1 after=y -->\n"), [c] = t.cardsOf(b);
+  assert.equal(t.link(c), t.link(c)); assert.throws(() => t.link(c).after.push("z")); assert.throws(() => t.meta(c.text).tags.push("z"));
+  t.setLink(c, { after: ["q"] }); assert.deepEqual(t.link(c).after, ["q"]);
+  c.body[0] = "  <!-- flow id=x2 -->"; assert.equal(t.link(c).id, "x2"); // also when a line is changed in its place
+  t.setGates(c, [{ id: "g1", kind: "xor", after: [], picked: [], question: "Q", options: ["A", "B"] }]); t.gates(c)[0].picked.push(1); assert.deepEqual(t.gates(c)[0].picked, []);
+});
+test("in little room the steps stay inside, and a line of them has no empty rows", () => {
+  const b = t.parse(t.NEW), idea = t.add(b, 0, "Idea"), task = (id, ...after) => ({ id, title: id, after, tags: [], subtasks: [], notes: "" });
+  t.applyPlan(b, idea, { summary: "", tasks: [task("A"), task("B", "A"), task("C", "A"), task("D", "A"), task("E", "D"), task("F", "E"), task("G", "D")] });
+  for (let room = 230; room < 700; room += 10) { const f = t.flow(b, () => true, room), steps = f.nodes.filter((n) => n.type === "task"); if (!steps[0].thin) continue; for (const n of steps) assert.ok(n.x + n.w <= room, `${n.x + n.w} in ${room}`);
+    const ys = [...new Set(steps.map((n) => n.y))].sort((x, y) => x - y); ys.slice(1).forEach((y, i) => assert.ok(y - ys[i] <= 100, `${y - ys[i]} in ${room}`)); }
+});

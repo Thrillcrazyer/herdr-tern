@@ -19,6 +19,7 @@ import { forget, vouch } from "./trust.js";
 import * as together from "./together.js";
 import * as doors from "./gates.js";
 import { ROUNDS, examine, verdictIn } from "./review.js";
+import { decisionIn, weigh } from "./judge.js";
 import { order, setup } from "./setup.js";
 import * as t9 from "./todos.js";
 import * as past from "./flowlog.js";
@@ -46,6 +47,12 @@ let scale = 1;
 const size = (n) => Math.round(n * scale * 4) / 4;
 const scaleOf = (w) => 0.85 + 0.15 * Math.max(0, Math.min(1, (w - t9.LEAST) / (t9.NODE.w - t9.LEAST)));
 
+// How wide a chip is, about: letters are as wide as each other here, and Korean, Chinese and Japanese ones wider.
+const widths = new WeakMap(), textWide = (text, px) => [...String(text)].reduce((a, c) => a + (/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60]/.test(c) ? 1 : 0.61), 0) * px;
+/** Notes how wide `el` is: its text, and `more` for what stands around it. */
+const wide_ = (el, text, more) => { widths.set(el, textWide(text, size(10)) + more); return el; };
+
+const dots = new WeakMap(); // a tag's chip -> its tag
 const curves = new Map();
 /** A line of the flow: level and upright by turns, its corners rounded. */
 function curve(points, dashed) {
@@ -65,9 +72,22 @@ function curve(points, dashed) {
   return curves.get(id);
 }
 
+/** A question's shape: a diamond, or where there is little room a box with pointed ends. As a fill, or as its edge. */
+function diamond(w, h, thin, edge) {
+  const id = `<>${w},${h},${thin},${edge}`;
+  if (!curves.has(id)) {
+    const k = thin ? Math.min(12, w / 4) : w / 2, m = edge / 2, p = [[m, h / 2], [k, m], ...(thin ? [[w - k, m]] : []), [w - m, h / 2], ...(thin ? [[w - k, h - m]] : []), [k, h - m]], b = edge ? PathBuilder.stroke(edge) : PathBuilder.fill();
+    b.move_to(...p[0]); for (const q of p.slice(1)) b.line_to(...q);
+    if (curves.size > 500) curves.clear();
+    curves.set(id, b.close().build());
+  }
+  return curves.get(id);
+}
+
 /** The arrow at a line's end: an open tip, as thin as the line, a little before the card. */
 function arrow(points) {
   const [x, y] = points.at(-1), to = Math.sign(x - points.at(-2)[0]), id = `>${to}${x},${y}`;
+  if (!to) { if (!curves.has(id)) curves.set(id, PathBuilder.stroke(1.25).move_to(x - 3.5, y - 5).line_to(x, y).line_to(x + 3.5, y - 5).build()); return curves.get(id); }
   if (!curves.has(id)) curves.set(id, PathBuilder.stroke(1.25).move_to(x - to * 5, y - 3.5).line_to(x, y).line_to(x - to * 5, y + 3.5).build());
   return curves.get(id);
 }
@@ -91,6 +111,9 @@ export class TodoView {
     this.cutting = null; // the line that was clicked
     this.heard = new Map(); // a card's own id -> when its agent's screen was last read while it worked
     this.spun = new Set(); // what agents came up with and Auto start has started: once each
+    this.hand = new Set(); // blocks the person made or wants done again: with Auto start on they begin once they are written and can
+    this.late = null; // {first, next, made}: a line to a block that was begun already, and the person says what to do
+    this.deleting = null; // the card whose agent is there while it is to be deleted
     this.passed = new Set(); // cards that waited for the person when they clicked Auto start: it doesn't stop at those again
     this.judging = new Set(); // cards whose review is being started, read or acted on
     this.only = null; // the status that is looked for: the others fade
@@ -109,7 +132,7 @@ export class TodoView {
     // While the blocks go to their new places the board is drawn for each step of the way: their lines go along.
     cx.timer.every(30, (cx) => { if (!this.moving || this.gliding) return; this.gliding = true; cx.spawn(async (cx) => { try { while (this.moving) { cx.notify(); await cx.sleep(16); } } finally { this.gliding = false; } }); });
     cx.timer.every(1200, (cx) => {
-      if ((win()?.visible || this.board.lanes.some((l) => ["doing", "review"].includes(t9.kindOf(l)) && l.cards.some((c) => t9.link(c).run))) && !this.busy && !this.looking) { this.looking = true; cx.spawn(async (cx) => { try { await this.load(cx); await this.look(cx); await this.follow(cx); this.spread(cx); this.rest(cx); await this.record(cx); await this.tidy(cx); await this.inform(cx); } finally { this.looking = false; } }); }
+      if ((win()?.visible || this.board.lanes.some((l) => ["doing", "review"].includes(t9.kindOf(l)) && l.cards.some((c) => t9.link(c).run)) || this.going() || this.doors().some((g) => g.rs === "on")) && !this.busy && !this.looking) { this.looking = true; cx.spawn(async (cx) => { try { await this.load(cx); await this.look(cx); await this.follow(cx); await this.decisions(cx); this.spread(cx); this.rest(cx); await this.record(cx); await this.tidy(cx); await this.inform(cx); } finally { this.looking = false; } }); }
       cx.spawn(async (cx) => { if (win()?.visible && await readModels(active()?.machine)) cx.notify(); });
       this.fit(); const minute = Math.floor(Date.now() / 60_000); if (this.minute !== minute) { this.minute = minute; cx.notify(); } // the day, and how long things take
     });
@@ -155,7 +178,7 @@ export class TodoView {
     // One after another, or two quick clicks would write over each other.
     const turn = (this.busy ?? Promise.resolve()).then(async () => {
       for (let again = 0; ; again++) {
-        const was = await readTextFile(at.path), board = read(was), card = edit(board) ?? null, text = (t9.stamp(board, read(was), Date.now()), t9.write(board));
+        const was = await readTextFile(at.path), board = read(was), card = edit(board) ?? null, old = read(was), text = (t9.age(board, old), t9.rounds(board), t9.stamp(board, old, Date.now()), t9.write(board));
         if (text !== was) try { await writeTextFile(at.path, text, was); } catch (e) { if (again < 2) continue; throw e; }
         const id = this.idOf(text, board, card);
         if (text !== was && this.space === at.space) this.take(text);
@@ -203,7 +226,7 @@ export class TodoView {
   where() { const f = focused(); return f ? `${f.space}/${f.tab}` : null; }
 
   // Taller while a card's details show, which need the room.
-  wanted() { const p = prefs(); return p.folded ? BAR : Math.max(this.open || this.gate ? (this.cal ? 510 : 420) : 140, p.height); }
+  wanted() { const p = prefs(); return p.folded ? BAR : Math.max(this.open || this.gate || this.late ? (this.cal ? 510 : 420) : 140, p.height); }
   fit() {
     if (prefs().zoomed) return;
     const want = this.wanted(), now = this.height;
@@ -303,6 +326,7 @@ export class TodoView {
 
   /** `into`: the id of the idea whose process it is to be added to; it is planned at once then. */
   start(cx, into = null) {
+    this.listing = true; // where there is room for one side only
     const input = InputState.new({ placeholder: into ? "What to add to it" : "An idea  #category" }), draft = { input, into };
     const put = (cx, next) => {
       if (this.draft !== draft) return;
@@ -334,10 +358,10 @@ export class TodoView {
     });
   }
 
-  close() { this.open = this.gate = null; this.fields = null; this.cal = null; this.sized = Date.now(); this.settled = false; this.fit(); }
+  close() { this.open = this.gate = this.late = this.deleting = null; this.fields = null; this.cal = null; this.sized = Date.now(); this.settled = false; this.fit(); }
   show(cx, card) {
     if (this.open === card.id) { this.close(); return cx.notify(); }
-    this.open = card.id; this.gate = null;
+    this.open = card.id; this.gate = this.late = this.deleting = null;
     this.cal = null;
     const f = this.fields = { result: TextareaState.new({ placeholder: "What came of it: the agents after it read this", value: t9.resultOf(card) }), title: InputState.new({ placeholder: "What has to be done", value: t9.meta(card.text).plain }), tag: InputState.new({ placeholder: "#category" }), due: InputState.new({ placeholder: "YYYY-MM-DD", value: t9.meta(card.text).due ?? "" }), sub: InputState.new({ placeholder: "Add a subtask" }), model: InputState.new({ placeholder: "Another model: its name, then Enter" }), notes: TextareaState.new({ placeholder: "Notes", value: t9.notes(card) }), fix: TextareaState.new({ placeholder: "What should it do as well, or differently?" }) };
     f.notes.set_auto_grow(2, 6); f.fix.set_auto_grow(2, 5); f.result.set_auto_grow(2, 6);
@@ -478,13 +502,88 @@ export class TodoView {
   /** What the choices make of the shown board, worked out once for it. */
   fates() { if (this.fated?.board !== this.board) this.fated = { board: this.board, is: t9.fates(this.board) }; return this.fated.is; }
 
+  doors() { if (this.doored?.board !== this.board) this.doored = { board: this.board, is: t9.cardsOf(this.board).flatMap((c) => t9.gates(c)) }; return this.doored.is; }
+  /** What is decided now: this.asks(id) says whether it is this one's turn. */
+  asks(id) { if (this.asked_?.board !== this.board) this.asked_ = { board: this.board, is: new Set(t9.asking(this.board, this.fates()).map((g) => g.id)) }; return this.asked_.is.has(id); }
+
   /** The name of the process an idea is to be added to. */
   goes(card) { const { into } = t9.link(card), o = into && t9.cardsOf(this.board).find((c) => t9.link(c).id === into); return o ? plainOf(o) : null; }
 
   /** The person takes an option of a choice, or gives it back. */
   choose(cx, gate, n) {
-    cx.spawn(async (cx) => { await this.change(cx, (b) => { const x = t9.choose(b, gate.id, n); if (typeof x === "string") { notify({ title: "It stays as it is", body: x, level: "warning" }); return null; } return x; }); const next = () => (this.going() ? this.able().filter((c) => this.fates().of(c)?.g.id === gate.id) : []); if (next().length) this.startThese(cx, next, true); });
+    const at = this.at(), rev = this.doors().find((g) => g.id === gate.id)?.rev;
+    cx.spawn(async (cx) => {
+      let why = null; await this.change(cx, (b) => { const x = t9.choose(b, gate.id, n); if (typeof x === "string") { why = x; return null; } return x; }, at);
+      if (why) return notify({ title: "It stays as it is", body: why, level: "warning" });
+      if (rev) this.shut(rev);
+      // The person has looked at the tries: what they take is good.
+      const best = gate.kind === "best" && this.cardOf(this.doors().find((g) => g.id === gate.id)?.won);
+      if (best && t9.kindOf(this.board.lanes[t9.find(this.board, best.id).lane]) === "review") { try { await this.finish(cx, best.id); } catch (e) { await this.hold(cx, t9.link(best).id, at, e.message); } return; }
+      this.decided(cx, gate.id);
+    });
   }
+  /** What follows from a decision: a new round is counted anew, and with Auto start on what comes after it begins. */
+  decided(cx, id) {
+    const g = this.doors().find((x) => x.id === id), body = g ? t9.bodyOf(this.board, g) : [];
+    for (const c of body) if (t9.kindOf(this.board.lanes[t9.find(this.board, c.id).lane]) === "todo") { const own = t9.link(c).id; this.live.delete(own); this.turns.delete(own); this.heard.delete(own); this.spun.delete(own); }
+    const next = () => (this.going() ? (() => { const f = this.fates(), ids = t9.beyond(this.board, id); return this.able().filter((c) => { const g = f.of(c)?.g; return g?.id === id || g?.after.some((x) => ids.has(x)) || t9.link(c).after.some((x) => ids.has(x)); }); })() : []);
+    if (next().length) this.startThese(cx, next, true);
+  }
+
+  // ---- an agent decides: whether a loop goes round again, which way it goes, which of several tries is the best (judge.js)
+
+  setDoor(cx, id, how, at = this.at()) { return this.change(cx, (b) => doors.set(b, id, how), at); }
+  /** With Auto start on each decision an agent has to make is given to one when it is time; what one says is heard. */
+  async decisions(cx) {
+    const at = this.at();
+    for (const g of this.doors()) if (g.rs === "on") await this.answer(cx, g.id, at);
+    if (this.going() && !this.many && !this.resuming) for (const g of t9.due(this.board, this.fates())) await this.letDecide(cx, g.id, at);
+  }
+  decider(g, home) { const idea = t9.kindOf(this.board.lanes[t9.find(this.board, home.id)?.lane]) === "idea" ? home : t9.ideaOf(this.board, home); return split(g.pick ?? (idea ? t9.link(idea).pick : null), prefs().runner); }
+  async letDecide(cx, id, at = this.at()) {
+    const key = `gate:${id}`, now = () => doors.gateAt(this.board, id), had = now();
+    if (!had || this.judging.has(key) || this.space !== at.space) return;
+    if (t9.mute(had.g)) return notify({ title: "It doesn't know by what to decide", body: "Open it and write what the agent should look at", level: "info" });
+    if (!this.asks(id)) return notify({ title: "Not yet", body: "First all that leads to it has to be done", level: "info" });
+    this.judging.add(key);
+    try {
+      // Written down first, so that it isn't started twice.
+      if (await this.change(cx, (b) => { const x = doors.gateAt(b, id); return x && x.g.rs !== "on" ? doors.set(b, id, { rs: "on", rev: null, rat: Date.now() }) : null; }, at) == null) return;
+      const { g, idea } = now(), own = [...doors.tries(this.board, g), ...t9.bodyOf(this.board, g)], on = active()?.machine ?? null, { agent, model, effort } = this.decider(g, idea);
+      if (g.kind === "best") for (const c of own) { const { copy, lost } = t9.link(c); if (copy && !lost) await copies.keep((a) => this.git(a, on), copy); }
+      const folder = own.map((c) => t9.link(c).dir ?? t9.folderOf(this.board, c)).find(Boolean) ?? t9.folderOf(this.board, idea) ?? t9.outOfCopy(this.board, here().cwd);
+      const rev = await this.stand(cx, active(), { name: `Decide: ${g.question}`.slice(0, 28), argv: argvOf(agent, model, effort), task: weigh(this.board, g), folder, still: true, who: agentOf(agent).name });
+      if (await this.change(cx, (b) => { const x = doors.gateAt(b, id); return x?.g.rs === "on" ? doors.set(b, id, { rev, rat: Date.now() }) : null; }, at) == null) this.shut(rev); // it was decided meanwhile
+    } catch (e) { await this.unsure(cx, id, at, e.message); }
+    finally { this.judging.delete(key); cx.notify(); }
+  }
+  /** The person has to decide it. */
+  async unsure(cx, id, at, why) {
+    const g = doors.gateAt(this.board, id)?.g; if (!g) return;
+    await this.setDoor(cx, id, { rs: "held", why: why.replace(/\s+/g, " ").slice(0, 1500) }, at);
+    notify({ title: "You have to decide", body: `${g.question} ${why}`.slice(0, 400), level: "warning" });
+  }
+  async answer(cx, id, at) {
+    const key = `gate:${id}`, g = doors.gateAt(this.board, id)?.g; if (!g || this.judging.has(key)) return;
+    const a = g.rev && agents().find((x) => x.address === g.rev), long = Date.now() - (g.rat ?? 0);
+    if (!a) { if (long > 60_000) await this.unsure(cx, id, at, g.rev ? "The agent that decides is gone before it said anything" : "The agent that decides didn't start"); return; }
+    const now = a.status === "blocked" || /^\[ . \] Action Required\b/.test(a.title ?? "") ? "needs" : a.status === "working" ? "working" : "idle";
+    if (this.live.get(key) !== now) { this.live.set(key, now); if (now === "needs") notify({ title: "The agent that decides asks you something", body: g.question, level: "warning", action: { name: "pane.focus", args: { pane: a.pane } } }); cx.notify(); }
+    if (now !== "idle") return;
+    let said = null; try { said = decisionIn((await exec("hc", ["read", "--lines", "300", g.rev], { timeout: 15_000 })).stdout); } catch { return; } // the next look
+    if (!said) { if (long > 60_000 && Date.now() - (a.since ?? g.rat) > 60_000) await this.unsure(cx, id, at, "The agent stopped without deciding: see what it says"); return; }
+    if (said.ask) return this.unsure(cx, id, at, said.text);
+    let why = null, still = true;
+    await this.change(cx, (b) => { const x = doors.gateAt(b, id); still = x?.g.rs === "on" && x.g.rev === g.rev; if (!still) return null; const y = t9.decide(b, id, said.take, said.text); if (typeof y === "string") { why = y; return null; } return y; }, at);
+    if (!still) return;
+    if (why) return this.unsure(cx, id, at, `${why}: ${said.text}`);
+    this.live.delete(key); this.shut(g.rev);
+    const best = g.kind === "best" ? this.cardOf(g.after[said.take[0]]) : null, name = g.kind === "best" ? `Try ${said.take[0] + 1}` : g.kind === "and" ? "It is good" : said.take.map((n) => t9.labelOf(this.board, g, n)).join(", ");
+    notify({ title: `${g.question} ${name}`.slice(0, 120), body: `${said.text}${best && t9.checks(this.board, best).me ? " · Your check, then it goes on" : ""}`.slice(0, 400), level: "success" });
+    this.decided(cx, id);
+  }
+  /** It isn't left to the agent any longer. */
+  stopDecide(cx, id) { const rev = this.doors().find((g) => g.id === id)?.rev; cx.spawn(async (cx) => { await this.setDoor(cx, id, { rs: null, rev: null, rat: 0 }); this.live.delete(`gate:${id}`); if (rev) this.shut(rev); cx.notify(); }); }
 
   // ---- a to-do is done: its agent gets a pane in this Space, on one screen with the others'
 
@@ -540,15 +639,26 @@ export class TodoView {
       if (!fix && fate.left(card)) throw new Error("It is left out: another option was taken");
       if (!fix && open) throw new Error(`First choose: ${open.question}`);
       if (wait.length && !fix) throw new Error(`It comes after: ${wait.map(plainOf).join(", ")}`);
+      if (!fix && t9.link(card).redo) {
+        // It was done once: its agent goes on from there, and a copy it works in gets what the folder has now.
+        const c = t9.link(card).copy, on = space.machine ?? null; let both = [];
+        if (c) {
+          const turn = (this.joining ?? Promise.resolve()).catch(() => {}).then(() => copies.renew((args) => this.git(args, on), c)); this.joining = turn;
+          const r = await turn; both = r.conflicts;
+          const to = await this.relink(cx, t9.link(card).id, (_b, x) => t9.setLink(x, { copy: { ...c, base: r.base } }), at); card = to && t9.find(this.board, to)?.card; if (!card) throw new Error("The card changed: start it again");
+        }
+        fix = t9.redone(this.board, card, both);
+      }
       // Beside others it works in a copy of the code of its own, so that they can't get in each other's way.
       const doing = this.board.lanes[t9.laneOf(this.board, "doing")].cards.some((c) => c.id !== card.id && t9.link(c).run && this.live.get(t9.link(c).id) !== "gone");
-      if (!t9.link(card).copy && !t9.link(card).run && (beside || doing) && spot.cwd) {
+      const contest = t9.contestOf(this.board, card); // one of several tries is always apart from the others
+      if (!t9.link(card).copy && !t9.link(card).run && (beside || doing || contest) && spot.cwd) {
         const copy = await this.split_(card, spot), at_ = copy && await this.change(cx, (b) => { const f = t9.find(b, card.id); return f && t9.setLink(f.card, { copy }); }, at);
         if (copy) { card = at_ && t9.find(this.board, at_)?.card; if (!card) throw new Error("The card changed: start it again"); }
       }
       const { copy } = t9.link(card), who = this.picked(card), { agent, model, effort } = who, is = whole(modelsOn(space.machine), who), ran = pickOf(agent, is.model, is.effort);
       const own = t9.link(card).id ?? t9.newId(), there = this.agentAt(card), was = t9.link(card).run, next = fix ? null : await this.heir(card, who, spot, ran);
-      const go = (tab, turn = 0) => this.change(cx, (b) => { const mine = t9.link(card).id && t9.cardsOf(b).find((c) => t9.link(c).id === t9.link(card).id), f = t9.find(b, mine?.id ?? card.id); if (!f) return null; t9.setLink(f.card, { id: own, run: tab, did: null, at: Date.now(), turn: tab === was ? t9.link(f.card).turn : turn, dir: tab === was ? t9.link(f.card).dir : spot.cwd, who: tab === was ? t9.link(f.card).who : agent, ran: tab === was ? t9.link(f.card).ran : ran, rs: null, rev: null, rat: 0, tries, stale: Boolean(fix), ...(next && tab === next.run ? { found: t9.link(next.card).found } : {}) }); // what it said for the card before still stands on its screen
+      const go = (tab, turn = 0) => this.change(cx, (b) => { const mine = t9.link(card).id && t9.cardsOf(b).find((c) => t9.link(c).id === t9.link(card).id), f = t9.find(b, mine?.id ?? card.id); if (!f) return null; t9.setLink(f.card, { id: own, run: tab, did: null, at: Date.now(), turn: tab === was ? t9.link(f.card).turn : turn, dir: tab === was ? t9.link(f.card).dir : spot.cwd, who: tab === was ? t9.link(f.card).who : agent, ran: tab === was ? t9.link(f.card).ran : ran, rs: null, rev: null, rat: 0, tries, stale: Boolean(fix), redo: false, ...(next && tab === next.run ? { found: t9.link(next.card).found } : {}) }); // what it said for the card before still stands on its screen
         if (!fix) t9.setReview(t9.setResult(f.card, ""), ""); if (fix) t9.setAsked(f.card, [...t9.asked(f.card), { at: Date.now(), turn: tab === was ? 0 : 1, run: tab, text: fix }]); return t9.move(b, card.id, t9.laneOf(b, "doing"), 0); }, at);
       if (prefs().zoomed) this.zoom(cx, false);
       this.dismiss(card);
@@ -584,7 +694,7 @@ export class TodoView {
   }
   async stand_(cx, space, { name, argv, task, folder, still, who }) {
     const on = space.machine ?? null, now = spaces().find((s) => s.id === space.id) ?? space, tabs = new Set(now.tabs.map((x) => x.id)), all = panes(), had = new Set(all.map((p) => p.pane)), was = focused()?.pane ?? null;
-    const runs = new Set(t9.cardsOf(this.board).flatMap((c) => [t9.link(c).run, t9.link(c).rev]).filter(Boolean)), can = folder && (!together.windows(folder) || (await exec("where", ["pwsh"], { on, timeout: 20_000 }).then((r) => r.code === 0, () => false)));
+    const runs = new Set(t9.cardsOf(this.board).flatMap((c) => [t9.link(c).run, t9.link(c).rev, ...t9.gates(c).map((g) => g.rev)]).filter(Boolean)), can = folder && (!together.windows(folder) || (await exec("where", ["pwsh"], { on, timeout: 20_000 }).then((r) => r.code === 0, () => false)));
     let at = null;
     for (const tab of can ? together.tabsFor(now.tabs.find((x) => x.active)?.id ?? null, all.filter((p) => tabs.has(p.tab)), runs) : []) {
       const s = together.spot(all.filter((p) => p.tab === tab).map((p) => ({ pane: p.pane, ...this.sizeOf(p) })));
@@ -627,6 +737,8 @@ export class TodoView {
   going() { return Boolean(prefs().autos?.[this.space]); }
   setGoing(on, space = this.space) { const { [space]: _, ...rest } = prefs().autos ?? {}; save({ autos: on ? { ...rest, [space]: true } : rest }); }
   waiting() { return t9.waiting(this.board, (c) => ["working", "needs", "starting"].includes(this.live.get(t9.link(c).id)) || this.judging.has(t9.link(c).id)); }
+  /** Is it one the person put in, open now, that could start as soon as it is written? */
+  able_(id) { const c = id && t9.find(this.board, id)?.card; return Boolean(c) && this.hand.has(t9.link(c).id) && t9.ready(this.board, null, this.fates()).includes(c); }
   /** What it would begin with. A block that says nothing yet has no work for an agent. */
   able() { return t9.ready(this.board, null, this.fates()).filter((c) => !t9.blank(c)); }
 
@@ -652,11 +764,11 @@ export class TodoView {
     });
   }
 
-  /** With Auto start on, what agents came up with starts too, also while they still work: side by side, a few at once. */
+  /** With Auto start on, what agents came up with starts too, and what the person puts in once they have written it: also while they still work: side by side, a few at once. */
   spread(cx) {
     if (!this.going() || this.many || this.resuming || !this.seen) return;
     const w = this.waiting(); if ([...w.good, ...w.stuck].some((c) => !this.passed.has(t9.link(c).id))) return; // it is about to stop
-    const room = t9.LIMITS.once - this.board.lanes[t9.laneOf(this.board, "doing")].cards.length, ids = t9.thoughtUp(this.board, this.fates()).map((c) => t9.link(c).id).filter((x) => !this.spun.has(x)).slice(0, Math.max(0, room));
+    const room = t9.LIMITS.once - this.board.lanes[t9.laneOf(this.board, "doing")].cards.length, own = this.able().filter((c) => this.hand.has(t9.link(c).id) && c.id !== this.open && ![this.late?.first, this.late?.next].includes(t9.link(c).id)), ids = [...new Set([...t9.thoughtUp(this.board, this.fates()), ...own])].map((c) => t9.link(c).id).filter((x) => !this.spun.has(x)).slice(0, Math.max(0, room));
     if (!ids.length) return;
     for (const x of ids) this.spun.add(x);
     this.startThese(cx, () => (this.going() ? this.able().filter((c) => ids.includes(t9.link(c).id)) : []), true);
@@ -668,8 +780,9 @@ export class TodoView {
     const w = this.waiting(), all = [...w.good, ...w.stuck], ids = new Set(all.map((c) => t9.link(c).id));
     for (const x of this.passed) if (!ids.has(x)) this.passed.delete(x);
     const now = all.filter((c) => !this.passed.has(t9.link(c).id));
-    if (!now.length && !t9.still(this.board, this.fates())) return;
+    if (!now.length && (this.late || !t9.still(this.board, this.fates()) || this.able_(this.open))) return; // the person is writing a block
     this.setGoing(false); cx.notify();
+    if (!now.length && t9.ready(this.board, null, this.fates()).some(t9.blank)) notify({ title: "Auto start ended: a new block says nothing yet", body: "Write into it what has to be done, then click Auto start again", level: "info" });
     if (now.length) notify({ title: "Auto start stopped: look at it", body: `${now.map(plainOf).join(", ")}. ${now.some((c) => w.stuck.includes(c)) ? "It needs an answer from you." : "Is it good? Click Auto start again, and it goes on."}`, level: "success" });
   }
 
@@ -678,7 +791,8 @@ export class TodoView {
     if (!own) return;
     const { mine, asks } = t9.opened(this.board, own);
     const me = t9.cardsOf(this.board).find((c) => t9.link(c).id === own), idea = me && t9.ideaOf(this.board, me), f = this.fates(), end = this.board.lanes[t9.doneLane(this.board)].cards;
-    if (idea && t9.partsOf(this.board, idea).every((c) => end.includes(c) || t9.done(c) || f.left(c))) notify({ title: "The whole process is done", body: plainOf(idea), level: "success" });
+    if (idea && t9.partsOf(this.board, idea).every((c) => (end.includes(c) || t9.done(c) || f.left(c)) && !t9.link(c).old) && !t9.undecided(this.board, [idea, ...t9.partsOf(this.board, idea)], f)) notify({ title: "The whole process is done", body: plainOf(idea), level: "success" });
+    const ask = this.doors().filter((g) => !g.ai && (g.after.includes(own) || t9.bodyOf(this.board, g).includes(me)) && this.asks(g.id)); if (ask.length) notify({ title: "Your turn: decide", body: ask.map((g) => g.question).join(", "), level: "info" });
     if (mine.length) notify({ title: "Your turn", body: mine.map(plainOf).join(", "), level: "info" });
     if (asks.length && this.going()) notify({ title: "Agents came up with more: look, then start it", body: asks.map(plainOf).join(", "), level: "info" });
     const next = () => (this.going() ? t9.opened(this.board, own).agents.filter((c) => !t9.blank(c)) : []);
@@ -714,14 +828,22 @@ export class TodoView {
   async finish(cx, id) {
     const at = this.at(), card = await this.fresh(cx, id), { copy, id: own } = card ? t9.link(card) : {};
     if (!card) throw new Error("The card is gone");
+    // "Good" on one of several tries takes it.
+    const contest = t9.contestOf(this.board, card);
+    if (contest && !contest.picked.length) {
+      let why = null; await this.change(cx, (b) => { const x = t9.win(b, contest.id, contest.after.indexOf(own)); if (typeof x === "string") { why = x; return null; } return x; }, at);
+      if (why) throw new Error(why);
+      if (contest.rev) this.shut(contest.rev);
+      return this.finish(cx, this.cardOf(own).id);
+    }
     this.dismiss(card);
-    if (!copy) { const to = await this.change(cx, (b) => t9.move(b, card.id, t9.laneOf(b, "done"), 0), at); if (to != null) this.advance(cx, own); return to; }
+    if (!copy) { const to = await this.change(cx, (b) => { const c = t9.find(b, card.id)?.card; return c && t9.move(b, t9.setLink(c, { old: false }).id, t9.laneOf(b, "done"), 0); }, at); if (to != null) this.advance(cx, own); return to; }
     const on = active()?.machine ?? null, turn = (this.joining ?? Promise.resolve()).catch(() => {}).then(() => copies.bring((args) => this.git(args, on), copy, plainOf(card)));
     this.joining = turn;
     this.flag(cx, id, "starting");
     try {
       const r = await turn;
-      await this.relink(cx, own, (b, c) => { t9.setLink(c, { copy: { ...copy, base: r.base } }); return r.conflicts ? c : t9.move(b, c.id, t9.laneOf(b, "done"), 0); }, at);
+      await this.relink(cx, own, (b, c) => { t9.setLink(c, { copy: { ...copy, base: r.base }, ...(r.conflicts ? {} : { old: false }) }); return r.conflicts ? c : t9.move(b, c.id, t9.laneOf(b, "done"), 0); }, at);
       if (!r.conflicts) { this.advance(cx, own); return true; }
     // Its own agent knows what it meant: it settles what both changed.
       this.flag(cx, id, null);
@@ -768,7 +890,7 @@ export class TodoView {
         if (now === "idle" && kind === "doing") {
           await this.relink(cx, l.id, (b, card, f) => (t9.kindOf(b.lanes[f.lane]) === "doing" ? t9.move(b, card.id, t9.laneOf(b, "review"), 0) : null), at);
           const now_ = t9.cardsOf(this.board).find((x) => t9.link(x).id === l.id);
-          if (now_ && !t9.nextCheck(this.board, now_) && !this.going()) notify({ title: t9.resultOf(now_) && !t9.link(now_).stale ? "Ready to look at" : "It stopped, and didn't say that it is done", body: plainOf(c), level: "success", action: { name: "pane.focus", args: { pane: a.pane } } });
+          if (now_ && !this.made(now_, "review") && !t9.nextCheck(this.board, now_) && !this.going()) notify({ title: t9.resultOf(now_) && !t9.link(now_).stale ? "Ready to look at" : "It stopped, and didn't say that it is done", body: plainOf(c), level: "success", action: { name: "pane.focus", args: { pane: a.pane } } });
         } else if (now === "working" && kind !== "doing") { this.dismiss(c); await this.relink(cx, l.id, (b, card, f) => (t9.kindOf(b.lanes[f.lane]) !== "doing" ? t9.move(b, t9.setLink(card, { rs: null, rev: null, stale: true }).id, t9.laneOf(b, "doing"), 0) : null), at); }
         if (kind === "review" && !["working", "needs", "starting"].includes(now)) this.judge(cx, l.id, at);
       }
@@ -878,7 +1000,7 @@ export class TodoView {
             if (a.do === "tell") { only(kind, "doing", "review", "done"); await this.launched(cx, c.id, a.text, { still: true }); }
             if (a.do === "done" && t9.link(c).me) { only(kind, "todo"); await this.complete(cx, c.id, a.text ?? null); }
             else if (a.do === "done") { only(kind, "review"); if (!await this.finish(cx, c.id)) throw new Error("Not yet: its agent joins it with what the others changed"); }
-            if (a.do === "delete") { if (this.open === c.id) this.close(); await this.change(cx, (b) => t9.remove(b, c.id), at); }
+            if (a.do === "delete") { if (kind === "doing" && ["working", "needs", "starting"].includes(this.live.get(a.card))) throw new Error("Its agent is at it: delete it on the board, where you can stop the agent too"); if (this.open === c.id) this.close(); await this.change(cx, (b) => t9.remove(b, c.id), at); }
             if (a.do === "after") {
               only(kind, "todo");
               let short = false;
@@ -965,12 +1087,62 @@ export class TodoView {
   /** A block made by hand opens at once, to be named. */
   block(cx, { idea = null, after = null, before = null, gate = null, next = true } = {}) {
     cx.spawn(async (cx) => {
-      const id = await this.change(cx, (b) => { if (gate) { const c = doors.grown(b, gate, next); if (typeof c === "string") { notify({ title: "Not connected", body: c, level: "warning" }); return null; } return c; } const of = (x) => (x ? t9.find(b, x)?.card ?? null : null), i = of(idea), a = of(after), n = of(before); return (idea && !i) || (after && !a) || (before && !n) ? null : t9.block(b, { idea: i, after: a, before: n }); }), card = id && t9.find(this.board, id)?.card;
+      let late = null;
+      const id = await this.change(cx, (b) => { if (gate) { const c = doors.grown(b, gate, next); if (typeof c === "string") { notify({ title: "Not connected", body: c, level: "warning" }); return null; } return c; } const of = (x) => (x ? t9.find(b, x)?.card ?? null : null), i = of(idea), a = of(after), n = of(before); return (idea && !i) || (after && !a) || (before && !n) ? null : n && t9.begun(b, n) ? (late = t9.link(n).id ?? t9.link(t9.setLink(n, {})).id, t9.block(b, { idea: t9.ideaOf(b, n) })) : t9.block(b, { idea: i, after: a, before: n }); }), card = id && t9.find(this.board, id)?.card;
       if (!card) return;
-      if (this.open !== card.id) this.show(cx, card);
-      this.fields.title.set_value(""); this.fields.title.focus();
-      cx.notify();
+      this.hand.add(t9.link(card).id);
+      if (late) return this.ask(cx, t9.link(card).id, late, true);
+      this.name(cx, card);
     });
+  }
+  name(cx, card) {
+    if (this.open !== card.id) this.show(cx, card);
+    this.fields.title.set_value(""); this.fields.title.focus();
+    cx.notify();
+  }
+
+  // ---- a block before one that was begun already: that one was made without it, so the person says what is to happen
+
+  ask(cx, first, next, made = false) { this.close(); this.late = { first, next, made }; this.sized = Date.now(); this.fit(); cx.notify(); }
+  /** `how`: follow | redo | leave. */
+  settleLate(cx, how) {
+    const l = this.late, at = this.at(); if (!l) return;
+    this.close(); cx.notify();
+    cx.spawn(async (cx) => {
+      if (how === "follow") await this.relink(cx, l.first, (b, c) => { const n = t9.cardsOf(b).find((x) => t9.link(x).id === l.next); return n && t9.late(b, c, n)?.follow ? t9.follow(b, c, n) : null; }, at);
+      if (how === "redo") await this.redo(cx, l.next, l.first, at);
+      const c = l.made && this.space === at.space && this.cardOf(l.first);
+      if (c) this.name(cx, c);
+    });
+  }
+  /** To do again, after `first`. An agent that is at it is stopped; it begins at once when it waits for nothing and `now` or Auto start says so. */
+  async redo(cx, own, first = null, at = this.at(), now = false) {
+    const card = this.cardOf(own), kind = card && t9.kindOf(this.board.lanes[t9.find(this.board, card.id).lane]); if (!card) return;
+    if (this.sent.get(card.id)) return notify({ title: "It is just starting: try again in a moment", body: plainOf(card), level: "warning" });
+    const to = await this.relink(cx, own, (b, c) => { const f = first && t9.cardsOf(b).find((x) => t9.link(x).id === first); return first && !(f && t9.late(b, f, c)) ? null : t9.redo(b, c, f || null); }, at);
+    if (to == null) return;
+    this.dismiss(card);
+    if (kind === "doing" && this.agentAt(card)) this.shut(t9.link(card).run);
+    this.live.delete(own); this.spun.delete(own); this.hand.add(own);
+    const c = this.cardOf(own);
+    if (now && c && !t9.link(c).me && this.able().includes(c)) this.launch(cx, c.id);
+    cx.notify();
+  }
+  /** The person says that it holds, though what it was made from has changed. */
+  holds(cx, own) {
+    const at = this.at();
+    cx.spawn(async (cx) => { const id = await this.relink(cx, own, (_b, c) => t9.setLink(c, { old: false }), at); if (id == null || this.space !== at.space) return; if (this.cardOf(own) && t9.kindOf(this.board.lanes[t9.find(this.board, this.cardOf(own).id).lane]) === "done") this.advance(cx, own); cx.notify(); });
+  }
+  lateSheet(t, full) {
+    const l = this.late, a = this.cardOf(l.first), b = this.cardOf(l.next), can = a && b && t9.late(this.board, a, b), kind = b && t9.kindOf(this.board.lanes[t9.find(this.board, b.id).lane]), agent = kind === "doing" && Boolean(this.agentAt(b)), new_ = l.made ? "the new block" : a ? `"${plainOf(a)}"` : "";
+    const say = (s) => div().whitespace_normal().text_size(11).text_color(t.muted).child(s), way = (id, text, tip, how, primary = false) => v_flex().w_full().gap(3).child(h_flex().child(button(t, id, text, (cx) => this.settleLate(cx, how), { primary }))).child(div().whitespace_normal().text_size(10.5).text_color(t.dim).child(tip));
+    return v_flex().id("todo-late").on_key_down((e, cx) => { if (e.keystroke === "escape") { cx.stop_propagation(); this.settleLate(cx, "leave"); } }).min_h(0).bg(t.surface).when(!full, (e) => e.w(SHEET).flex_none().border_l_1().border_color(t.border)).when(full, (e) => e.flex_1().min_w(0))
+      .child(h_flex().h(36).flex_none().pl(12).pr(6).gap(7).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(kind === "done" ? "That one is done already" : "That one was begun already")).child(iconButton(t, "late-close", "close", "Leave it as it is", (cx) => this.settleLate(cx, "leave"))))
+      .child(v_flex().id("late-body").w_full().flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(12).gap(12).when(!can, (e) => e.child(say("The board has changed since. Draw the line again.")))
+        .when(Boolean(can), (e) => e.child(say(`"${plainOf(b)}" ${kind === "done" ? "was made" : "is being made"} without ${new_}. What should happen?`))
+          .when(can.follow, (x) => x.child(way("late-follow", "Put it after that one", `"${plainOf(b)}" stays as it is. ${l.made ? "The new block" : new_} builds on it, and what is still to do after it waits for that.`, "follow", true)))
+          .child(way("late-redo", agent ? "Stop its agent, and do it again" : "Do that one again", `${can.follow ? `When ${new_} is done, ` : "With what came of that, "}"${plainOf(b)}" is done again. ${agent ? "Its agent is stopped now; the files it changed stay. " : ""}What was begun after it is marked "Check again".`, "redo", !can.follow))
+          .child(way("late-leave", "Leave them apart", "The two have nothing to do with each other.", "leave"))));
   }
 
   // ---- the review: an agent that didn't do it looks at it, and what it says is done
@@ -1044,11 +1216,11 @@ export class TodoView {
     return h_flex().id(id).h(18).px(5).gap(4).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).text_color(on ? t.foreground : t.dim).hover((x) => x.bg(t.hover)).tooltip(tip).on_click((_e, cx) => act(cx))
       .child(div().size(12).flex().flex_none().items_center().justify_center().rounded(3).border_1().border_color(on ? t.accent : t.dim).bg(on ? t.accent : "#00000000").when(on, (e) => e.child(glyph("check", 8, t.accent_foreground)))).child(text);
   }
-  boxes(t, card) {
+  boxes(t, card, short = false) {
     const { me, ai } = t9.checks(this.board, card), set = (k) => (cx) => this.edit(cx, card.id, (b, c) => c && t9.turnCheck(b, c, k)), n = t9.partsOf(this.board, card).length ? t9.checked(this.board, card) : { look: 0, ai: 0 }, but = (x) => (x ? ` (${x} not)` : "");
     return [
-      this.box(t, `ai-${card.id}`, ai, `AI review${but(n.ai)}`, "Another agent looks at the work: does it fit the whole process, and is the code right? It sends it back when something is wrong", set("ai")),
-      this.box(t, `look-${card.id}`, me, `I check${but(n.look)}`, me ? "Nothing is done before you say so. Click: it goes through to the end without you" : "It goes through to the end without you. Click: nothing is done before you say so", set("look")),
+      this.box(t, `ai-${card.id}`, ai, short ? "AI" : `AI review${but(n.ai)}`, "Another agent looks at the work: does it fit the whole process, and is the code right? It sends it back when something is wrong", set("ai")),
+      this.box(t, `look-${card.id}`, me, short ? "Me" : `I check${but(n.look)}`, me ? "Nothing is done before you say so. Click: it goes through to the end without you" : "It goes through to the end without you. Click: nothing is done before you say so", set("look")),
     ];
   }
 
@@ -1063,21 +1235,14 @@ export class TodoView {
   door(cx, idea, kind) {
     cx.spawn(async (cx) => { let g = null; await this.change(cx, (b) => { const c = t9.find(b, idea)?.card; if (c) g = doors.make(b, c, kind); return c ?? null; }); if (g && kind !== "and") this.enter(cx, g.id); });
   }
-  /** An XOR or OR in the flow that is looked at: that of what is open, else that of what was open last, else the first. Null: there is none. */
-  spot() {
-    const open = this.open ? t9.find(this.board, this.open)?.card : null, at = !open && this.gate ? doors.gateAt(this.board, this.gate.id)?.idea : null;
-    if (open) return { id: open.id };
-    if (at) return this.homeOf(at);
-    const all = this.drawn?.f.groups ?? [], was = this.recent && all.find((g) => (g.idea?.id ?? null) === this.recent.id), g = was || all.find((x) => !x.over) || all[0], idea = this.board.lanes[t9.laneOf(this.board, "idea")].cards[0];
-    return g ? { id: g.idea?.id ?? null } : idea ? { id: idea.id } : null;
-  }
   /** The process a card is of, by its idea: {id}, null for the blocks without one. */
   homeOf(c) { const idea = t9.kindOf(this.board.lanes[t9.find(this.board, c.id)?.lane]) === "idea" ? c : t9.ideaOf(this.board, c); return { id: idea?.id ?? null }; }
-  fork(cx, kind) {
-    const to = this.spot();
-    if (!to) return notify({ title: "There is no flow yet", body: "Write an idea or make a block first: the choice goes into its flow", level: "info" });
+  /** An XOR, OR, loop or best of in a process: after the open block when that is of it, else after its last one. `home`: the idea's id, null for the blocks without one. */
+  fork(cx, kind, home) {
+    const open = this.open ? t9.find(this.board, this.open)?.card : null, to = { id: open && this.homeOf(open).id === home ? open.id : home };
     cx.spawn(async (cx) => {
       let made = null; await this.change(cx, (b) => { const c = to.id ? t9.find(b, to.id)?.card : null; made = to.id && !c ? null : doors.fork(b, kind, c); return made?.card ?? null; });
+      if (typeof made === "string") return notify({ title: "It wasn't put in", body: made, level: "warning" });
       if (made && this.gate?.id !== made.g.id) this.enter(cx, made.g.id);
     });
   }
@@ -1088,28 +1253,47 @@ export class TodoView {
   /** Its inputs, made anew when its options change. */
   shape_(id) {
     const at = doors.gateAt(this.board, id); if (!at) return;
-    const g = { id, n: at.g.options.length, ask: InputState.new({ placeholder: "What is chosen here?", value: at.g.question }), more: InputState.new({ placeholder: "Add an option" }), names: at.g.options.map((o, n) => InputState.new({ placeholder: t9.labelOf(this.board, at.g, n), value: o })) }, save = (how) => (cx) => cx.spawn(async (cx) => { await this.change(cx, how); cx.notify(); }), now = () => (this.gate === g ? doors.gateAt(this.board, id)?.g : null);
+    const g = { id, n: at.g.options.length, ask: InputState.new({ placeholder: "What is chosen here?", value: at.g.question }), more: InputState.new({ placeholder: "Add an option" }), names: at.g.options.map((o, n) => InputState.new({ placeholder: t9.labelOf(this.board, at.g, n), value: o })),
+      say: TextareaState.new({ placeholder: { best: "What makes one better than the others? For example: the faster one, all tests pass, less code", while: "When does it go round again? For example: run the tests; as long as one fails, yes", and: "What has to be true before it goes on?" }[at.g.kind] ?? "By what should it choose? For example: measure both, take the faster one", value: at.g.say ?? "" }),
+      task: at.g.kind === "best" ? ((c) => TextareaState.new({ placeholder: "What each of them does: a title, then the details in the lines below", value: !c || t9.blank(c) ? "" : [t9.meta(c.text).plain, t9.notes(c)].filter(Boolean).join("\n") }))(doors.tries(this.board, at.g)[0]) : null }, save = (how) => (cx) => cx.spawn(async (cx) => { await this.change(cx, how); cx.notify(); }), now = () => (this.gate === g ? doors.gateAt(this.board, id)?.g : null);
     const ask = (_e, cx) => { const v = g.ask.value().trim(); if (now() && v && v !== now().question) save((b) => doors.ask(b, id, v))(cx); };
     g.ask.on("submit", ask); g.ask.on("blur", ask);
+    g.say.on("blur", (_e, cx) => { const v = g.say.value().trim(); if (now() && v !== (now().say ?? "")) save((b) => doors.judge(b, id, { say: v }))(cx); });
+    g.task?.on("blur", (_e, cx) => { const v = g.task.value().trim(); if (now() && v) save((b) => doors.task(b, id, v))(cx); });
     g.names.forEach((x, n) => { const put = (_e, cx) => { const v = x.value().trim(); if (now()?.options.length === g.n && v !== now().options[n]) save((b) => doors.nameOption(b, id, n, v))(cx); }; x.on("submit", put); x.on("blur", put); });
     g.more.on("submit", (_e, cx) => { const v = g.more.value().trim(); g.more.set_value(""); if (v && now()) save((b) => doors.addOption(b, id, v))(cx); });
-    this.gate = g;
+    this.gate = g; this.late = null;
   }
   gateSheet(t, { g, idea }, full) {
     if (this.gate.n !== g.options.length) this.shape_(g.id);
-    const i = this.gate, and = g.kind === "and", label = (s) => div().text_size(10).font_medium().text_color(t.dim).child(s), say = (s) => div().whitespace_normal().text_size(10.5).text_color(t.dim).child(s), well = () => h_flex().w_full().h(28).px(8).gap(6).items_center().rounded(8).bg(t.background).border_1().border_color(t.border);
+    const i = this.gate, and = g.kind === "and", way = ["xor", "or"].includes(g.kind), loop = g.kind === "while", best = g.kind === "best", turn = this.asks(g.id), tries = best ? doors.tries(this.board, g) : [], on = g.rs === "on", who = this.decider(g, idea), body = loop ? t9.bodyOf(this.board, g) : [], label = (s) => div().text_size(10).font_medium().text_color(t.dim).child(s), say = (s) => div().whitespace_normal().text_size(10.5).text_color(t.dim).child(s), well = () => h_flex().w_full().h(28).px(8).gap(6).items_center().rounded(8).bg(t.background).border_1().border_color(t.border);
     const edit = (how) => cx_ => cx_.spawn(async (cx) => { await this.change(cx, how); cx.notify(); });
-    return v_flex().id("todo-gate").min_h(0).bg(t.surface).when(!full, (e) => e.w(SHEET).flex_none().border_l_1().border_color(t.border)).when(full, (e) => e.flex_1())
+    const tab = (id, text, lit, act) => h_flex().id(id).h(22).px(8).flex_none().items_center().rounded(11).cursor_pointer().text_size(10).bg(lit ? t.selected : tint(t.foreground, "14")).text_color(lit ? t.foreground : t.muted).hover((x) => x.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); act(cx); }).child(text), area = (x) => div().w_full().min_h(28).px(8).py(6).rounded(8).bg(t.background).border_1().border_color(t.border).child(Textarea.new(x).w_full().text_size(11.5).text_color(t.foreground));
+    return v_flex().id("todo-gate").min_h(0).bg(t.surface).when(!full, (e) => e.w(SHEET).flex_none().border_l_1().border_color(t.border)).when(full, (e) => e.flex_1().min_w(0))
       .on_key_down((e, cx) => { if (e.keystroke === "escape") { this.close(); cx.stop_propagation(); cx.notify(); } })
-      .child(h_flex().h(36).flex_none().pl(12).pr(6).gap(7).items_center().child(glyph("branch", 12, t.accent)).child(div().text_size(11).font_medium().text_color(t.muted).child(g.kind.toUpperCase())).child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(((c) => (c ? plainOf(c) : "Without an idea"))(t9.find(this.board, this.homeOf(idea).id)?.card))).child(iconButton(t, "gate-close", "close", "Close (Esc)", (cx) => { this.close(); cx.notify(); })))
-      .child(v_flex().id("gate-body").flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(12).gap(9)
-        .child(say(and ? "What comes after it begins when all that leads to it is done." : g.kind === "xor" ? "One option is taken, the others are left out." : "One or more options are taken, the others are left out."))
-        .child(say("Drag from its left dot to what comes before, from its right dot to what comes after."))
-        .when(!and, (e) => e.child(h_flex().gap(4).children([["xor", "XOR: one"], ["or", "OR: one or more"]].map(([k, s]) => h_flex().id(`gate-${k}`).h(22).px(8).items_center().rounded(11).cursor_pointer().text_size(10).bg(g.kind === k ? t.selected : tint(t.foreground, "14")).text_color(g.kind === k ? t.foreground : t.muted).on_click((_e, cx) => edit((b) => t9.setKind(b, g.id, k))(cx)).child(s))))
-          .child(label("The question")).child(well().child(Input.new(i.ask).w_full().text_size(11.5).text_color(t.foreground)))
-          .child(label("Options: a tick takes one")).children(g.options.map((_o, n) => well().id(`gate-row-${n}`).child(this.tick(t, `gate-take-${n}`, g.picked.includes(n), 15, (cx) => this.choose(cx, g, n)).tooltip(g.picked.includes(n) ? "Give it back" : "Take it")).child(Input.new(i.names[n]).flex_1().min_w(0).text_size(11.5).text_color(t.foreground)).child(iconButton(t, `gate-drop-${n}`, "close", "Take the option away: its blocks stay", (cx) => edit((b) => t9.dropOption(b, g.id, n))(cx), { color: t.dim }).size(20))))
-          .child(well().child(glyph("plus", 11, t.dim)).child(Input.new(i.more).flex_1().min_w(0).text_size(11.5).text_color(t.foreground))).child(say("An option without blocks is good for \"leave it\". One without a name goes by its block.")))
-        .child(h_flex().child(div().flex_1()).child(button(t, "gate-delete", "Delete", (cx) => { this.close(); edit((b) => t9.ungate(b, g.id))(cx); }, { danger: true, iconName: "trash" }))));
+      .child(h_flex().h(36).flex_none().pl(12).pr(6).gap(7).items_center().child(glyph("branch", 12, t.accent)).child(div().text_size(11).font_medium().text_color(t.muted).child(doors.NAMES[g.kind])).child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(((c) => (c ? plainOf(c) : "Without an idea"))(t9.find(this.board, this.homeOf(idea).id)?.card))).child(iconButton(t, "gate-close", "close", "Close (Esc)", (cx) => { this.close(); cx.notify(); })))
+      .child(v_flex().id("gate-body").w_full().flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(12).gap(9)
+        .child(say(and ? "What comes after it begins when all that leads to it is done." : loop ? "The blocks that lead to it are done first, then it is asked. With a yes they are done again, with a no it goes on." : best ? "All of them do the same, side by side, each apart from the others. Then they are compared: only the best comes into your folder, and what comes after goes on with it." : g.kind === "xor" ? "One option is taken, the others are left out." : "One or more options are taken, the others are left out."))
+        .child(say(loop ? "Drag from its left dot to a block that belongs in the loop, from its right dot to what comes after the loop." : "Drag from its left dot to what comes before, from its right dot to what comes after."))
+        .when(way, (e) => e.child(h_flex().gap(4).children([["xor", "One of them"], ["or", "One or more"]].map(([k, s]) => tab(`gate-${k}`, s, g.kind === k, edit((b) => t9.setKind(b, g.id, k)))))))
+        .when(best, (e) => e.child(label("What each of them does")).child(area(i.task))
+          .child(h_flex().gap(6).items_center().child(label("How many")).child(iconButton(t, "tries-less", "minus", "One less", edit((b) => doors.many(b, g.id, g.after.length - 1)), { disabled: g.picked.length > 0 || tries.length <= 2 }).size(20)).child(div().text_size(12).font_medium().child(String(tries.length))).child(iconButton(t, "tries-more", "plus", "One more", edit((b) => doors.many(b, g.id, g.after.length + 1)), { disabled: g.picked.length > 0 || tries.length >= 8 }).size(20)))
+          .children(tries.map((c, n) => { const at = t9.kindOf(this.board.lanes[t9.find(this.board, c.id).lane]), won = g.won === t9.link(c).id, can = turn && at === "review" || turn && at === "done"; return h_flex().id(`try-${n}`).w_full().h(28).px(8).gap(7).items_center().rounded(8).cursor_pointer().bg(won ? tint(t.accent, "26") : t.background).border_1().border_color(won ? t.accent : t.border).text_size(11).text_color(t9.link(c).lost ? t.dim : t.foreground).hover((x) => x.bg(t.hover)).tooltip("Open it: another agent or model for this one, and what it made").on_click((_e, cx) => this.show(cx, c))
+            .child(div().w(12).flex_none().text_color(t.dim).child(String(n + 1))).child(div().flex_1().min_w(0).truncate().child(t9.link(c).me ? "Me" : this.picked(c).name || agentOf(this.picked(c).agent).name)).child(div().flex_none().text_size(10).text_color(won ? t.accent : t.dim).child(won ? "Taken" : t9.link(c).lost ? "Not taken" : at === "review" ? "Made" : STAGES[at] ?? "")).when(can, (x) => x.child(tab(`try-take-${n}`, "Take it", true, (cx) => this.choose(cx, g, n)))); })))
+        .when(!and || Boolean(g.ai), (e) => e.child(label("The question")).child(well().child(Input.new(i.ask).w_full().text_size(11.5).text_color(t.foreground))))
+        .child(label("Who decides")).child(h_flex().gap(4).child(tab("gate-ai", "An agent", Boolean(g.ai), edit((b) => doors.judge(b, g.id, { ai: true })))).child(tab("gate-me", and ? "Nobody: it only waits" : "Me", !g.ai, (cx) => { if (on) this.stopDecide(cx, g.id); edit((b) => doors.judge(b, g.id, { ai: false }))(cx); })))
+        .when(Boolean(g.ai), (e) => e.child(label("What it should go by")).child(area(i.say))
+          .child(h_flex().flex_wrap().gap(4).children(AGENTS.map((a) => tab(`gate-agent-${a.id}`, a.short, who.agent === a.id, edit((b) => doors.judge(b, g.id, { pick: `${a.id}:` }))))))
+          .when(loop, (x) => x.child(label("At most so many rounds, then it asks you")).child(h_flex().gap(4).children([3, 5, 10, 20].map((n) => tab(`gate-max-${n}`, String(n), (g.max ?? t9.ROUNDS) === n, edit((b) => doors.judge(b, g.id, { max: n })))))))
+          .when(t9.mute(g), (x) => x.child(say("Write by what it should decide: without that it isn't asked.")))
+          .when(turn && !on && !t9.mute(g), (x) => x.child(h_flex().child(button(t, "gate-decide", g.rs === "held" ? "Let it decide again" : best ? "Compare them now" : "Decide now", (cx) => { cx.spawn((cx) => this.letDecide(cx, g.id)); }, { primary: true, iconName: "play" }))))
+          .when(on, (x) => x.child(h_flex().gap(6).child(button(t, "gate-look", "It is deciding: look", () => { const pane = panes().find((p) => p.terminal === g.rev)?.pane; if (pane) run("pane.focus", { pane }); })).child(button(t, "gate-stop", "Stop", (cx) => this.stopDecide(cx, g.id), { iconName: "stop" })))))
+        .when(Boolean(g.why), (e) => e.child(label(g.rs === "held" ? "You have to decide" : "Why")).child(div().whitespace_normal().text_size(11.5).text_color(g.rs === "held" ? t.blocked : t.muted).child(g.why)))
+        .when(and && Boolean(g.ai) && turn && g.rs === "held", (e) => e.child(h_flex().child(button(t, "gate-pass", "It is good: go on", (cx) => cx.spawn(async (cx) => { await this.change(cx, (b) => t9.decide(b, g.id, [0], "You said it is good")); this.decided(cx, g.id); })))))
+        .when(loop, (e) => e.child(label(`Rounds so far: ${g.round ?? 0}`)).child(h_flex().gap(4).children(g.options.map((o, n) => tab(`gate-way-${n}`, n ? `${o}: go on` : `${o}: once more`, g.picked.includes(n), (cx) => this.choose(cx, g, n))))).when(!body.length, (x) => x.child(say("Nothing stands in the loop yet: drag from its left dot to a block, or to a free place."))))
+        .when(way, (e) => e.child(label("Answers: a tick takes one")).children(g.options.map((_o, n) => well().id(`gate-row-${n}`).child(this.tick(t, `gate-take-${n}`, g.picked.includes(n), 15, (cx) => this.choose(cx, g, n)).tooltip(g.picked.includes(n) ? "Give it back" : "Take it")).child(Input.new(i.names[n]).flex_1().min_w(0).text_size(11.5).text_color(t.foreground)).child(iconButton(t, `gate-drop-${n}`, "close", "Take the answer away: its blocks stay", (cx) => edit((b) => t9.dropOption(b, g.id, n))(cx), { color: t.dim }).size(20))))
+          .child(well().child(glyph("plus", 11, t.dim)).child(Input.new(i.more).flex_1().min_w(0).text_size(11.5).text_color(t.foreground))).child(say("An answer without blocks is good for \"leave it\". One without a name goes by its block.")))
+        .child(h_flex().child(div().flex_1()).child(button(t, "gate-delete", "Delete", (cx) => { if (on) this.stopDecide(cx, g.id); this.close(); edit((b) => t9.ungate(b, g.id))(cx); }, { danger: true, iconName: "trash" }))));
   }
 
   approve(cx, id) { this.close(); cx.spawn(async (cx) => { try { await this.finish(cx, id); } catch (e) { notify({ title: "It isn't done yet: its changes couldn't be brought over", body: e.message, level: "error" }); } }); cx.notify(); }
@@ -1120,9 +1304,10 @@ export class TodoView {
     const asks = Boolean(l.chat) && ["idea", "todo"].includes(kind);
     if (!(asks || l.run && ["doing", "review"].includes(kind))) return null;
     const [text, ink, tip] = { working: [asks ? "Thinking" : "Working", t.working, "Click to look"], needs: ["Needs you", t.blocked, "It waits for your answer: click to go there"], idle: ["Finished", t.ansi2, "Click to see what its agent said"], quiet: ["Needs you", t.blocked, "No agent is at work in its pane: it may ask something first, or it didn't start"], gone: ["Stopped", t.muted, "Its agent is gone: start it again"] }[now] ?? ["Starting", t.muted, "Click to look"], e = asks ? null : this.log?.last.get(l.id), long = e ? Date.now() - e.time : 0;
-    return h_flex().id(`pulse-${c.id}`).h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).cursor_pointer().bg(tint(ink, "26")).text_color(ink).hover((x) => x.opacity(0.8)).tooltip(tip)
+    const said = long >= 60_000 ? `${text} ${past.lasted(long)}` : text;
+    return wide_(h_flex().id(`pulse-${c.id}`).h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).cursor_pointer().bg(tint(ink, "26")).text_color(ink).hover((x) => x.opacity(0.8)).tooltip(tip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); this.goTo(cx, c); })
-      .child(now === "working" ? spinner(ink, 9) : div().size(6).flex_none().rounded(3).bg(ink)).child(div().min_w(0).truncate().child(long >= 60_000 ? `${text} ${past.lasted(long)}` : text));
+      .child(now === "working" ? spinner(ink, 9) : div().size(6).flex_none().rounded(3).bg(ink)).child(div().min_w(0).truncate().child(said)), said, size(6) * 2 + 13);
   }
 
   /** How long a process took, or has been going. */
@@ -1168,7 +1353,7 @@ export class TodoView {
     if (fate?.left(c)) return el;
     if (kind === "todo" && !t9.link(c).me) {
       const chat = Boolean(t9.link(c).chat), not = chat ? "Its questions are still open: answer them first, or close that chat" : open ? `First choose: ${open.question}` : wait.length ? `It can't start yet. First: ${wait.map(plainOf).join(", ")}` : null;
-      return v_flex().flex_none().items_end().gap(2).when(w >= NARROW, (e) => e.child(h_flex().gap(1).child(small("grill", "think", chat ? "To its questions" : `Grill me: ${agentOf(this.picked(c).agent).name} asks about this block with choices until it is clear, and writes it down here`, (cx) => (chat ? this.goTo(cx, c) : this.shape(cx, c.id)), t.accent)).when(!not, (e) => e.child(small("stack", "stack", "Start a stack: set up, design, tidy, build, check", (cx) => this.begin(cx, c.id))))))
+      return h_flex().flex_none().items_center().gap(2).when(w >= NARROW, (e) => e.child(small("grill", "think", chat ? "To its questions" : `Grill me: ${agentOf(this.picked(c).agent).name} asks about this block with choices until it is clear, and writes it down here`, (cx) => (chat ? this.goTo(cx, c) : this.shape(cx, c.id)), chat ? t.accent : t.muted).size(22)))
         .child(h_flex().id(`run-${c.id}`).size(22).flex_none().items_center().justify_center().rounded(6).tooltip(not ?? `Start it with ${who}, in this Space`).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .bg(not ? tint(t.foreground, "0c") : tint(t.accent, "26")).when(Boolean(not), (e) => e.opacity(0.6).cursor_not_allowed()).when(!not, (e) => e.cursor_pointer().hover((s) => s.bg(tint(t.accent, "40"))))
           .on_click((_e, cx) => { cx.stop_propagation(); if (!not) this.launch(cx, c.id); }).child(glyph(open ? "branch" : not ? "clock" : "play", 11, not ? t.dim : t.accent)));
@@ -1189,7 +1374,33 @@ export class TodoView {
       .child(div().absolute().when(kept, (e) => e.right(8)).when(!kept, (e) => e.left(8)).top(2).w(Math.min(420, this.width - 16)).child(v_flex().id("todo-old").w_full().max_h(Math.max(90, (this.height ?? HEIGHT) - BAR - 12)).overflow_y_scrollbar().p(5).gap(1).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg()
         .child(div().px(8).py(4).flex_none().text_size(10).text_color(t.dim).whitespace_normal().child(head))
         .children(rows.map((x) => h_flex().id(`old-${x.id}`).flex_none().px(8).py(5).gap(8).items_center().rounded(7).cursor_pointer().text_size(11.5).hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); x.act(cx); })
-          .child(glyph(kept ? "reload" : "plus", 11, t.dim)).child(div().flex_1().min_w(0).whitespace_normal().child(x.text)).children(x.chips ?? []).when(Boolean(x.end), (e) => e.child(div().flex_none().text_size(10).text_color(t.dim).child(x.end)))))));
+          .child(glyph(kept ? "reload" : "plus", 11, t.dim)).child(div().flex_1().min_w(0).whitespace_normal().child(x.text)).children(x.chips ?? []).when(Boolean(x.end), (e) => e.child(div().flex_none().text_size(10).text_color(t.dim).child(x.end)))))
+        .when(kept && this.board.lanes[t9.doneLane(this.board)].cards.length > 0, (e) => { const n = this.board.lanes[t9.doneLane(this.board)].cards.length; return e.child(h_flex().id("todo-clear").flex_none().mt(4).px(8).py(5).gap(8).items_center().rounded(7).cursor_pointer().text_size(11.5).text_color(this.sure ? t.blocked : t.muted).bg(this.sure ? tint(t.blocked, "18") : "#00000000").hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.clear(cx, t9.doneLane(this.board)); }).child(glyph("trash", 11, this.sure ? t.blocked : t.dim)).child(this.sure ? "Click again: they are gone for good" : `Delete the ${n} finished on the board`)); })));
+  }
+
+  /** How wide a process's head is: what of the flow can be seen without scrolling. */
+  headWide(wide) { return Math.min(wide, this.room()); }
+
+  /** What can be put into a process, under its "Add". */
+  addMenu(t) {
+    const id = this.menu.slice(4) || null, g = this.placed?.groups.find((x) => (x.idea?.id ?? null) === id);
+    if (!g) return null;
+    const open = this.open ? t9.find(this.board, this.open)?.card : null, here_ = open && this.homeOf(open).id === id && open.id !== id ? `after "${plainOf(open)}"` : "after the last block";
+    const rows = [
+      id && ["plan", "think", "Plan more", "An agent asks first", "Say what is missing: it is planned into this process", (cx) => this.into(cx, id)],
+      ["block", "plus", "Block", "One to-do, by hand", "Make a block in this process yourself", (cx) => this.block(cx, id ? { idea: id } : {})],
+      ["xor", "branch", doors.NAMES.xor, "One answer is taken", `A question: ${doors.KINDS.xor.toLowerCase()}, ${here_}`, (cx) => this.fork(cx, "xor", id)],
+      ["or", "branch", doors.NAMES.or, "One or more answers", `A question: ${doors.KINDS.or.toLowerCase()}, ${here_}`, (cx) => this.fork(cx, "or", id)],
+      ["best", "columns", doors.NAMES.best, "Several, the best stays", `The open block several times side by side, or new tries after the last one`, (cx) => this.fork(cx, "best", id)],
+      ["while", "reload", doors.NAMES.while, "Again, until it is good", `The open block again and again, or a new one after the last: after each time it is asked whether once more`, (cx) => this.fork(cx, "while", id)],
+      ["and", "check", doors.NAMES.and, "Waits for all before it", "What comes after it begins when all that leads to it is done. Draw lines to and from it", (cx) => this.door(cx, id ?? g.parts[0].id, "and")],
+    ].filter(Boolean);
+    const W = Math.min(270, this.width - 12), H = rows.length * 28 + 10, room = (this.height ?? HEIGHT) - BAR - 8, o = this.flowing.offset(), all = Math.max(this.placed.width, Math.min(920, Math.max(this.room(), 520)));
+    const left = this.ideasWide() + this.headWide(all) - g.x - o.x - W, top = BAR + 29 + g.y - o.y + t9.NODE.head;
+    return div().id("todo-add-back").absolute().left(0).right(0).top(BAR).bottom(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { this.menu = null; cx.notify(); })
+      .child(div().absolute().left(Math.max(4, Math.min(left, this.width - W - 6))).top(Math.max(2, Math.min(top - BAR, room - H))).w(W).child(v_flex().id("todo-add").w_full().max_h(Math.max(60, room)).overflow_y_scrollbar().p(5).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg()
+        .children(rows.map(([k, icon, name, text, tip, act]) => h_flex().id(`add-${k}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(tip).on_click((_e, cx) => { cx.stop_propagation(); this.menu = null; act(cx); cx.notify(); })
+          .child(glyph(icon, 12, k === "plan" ? t.accent : t.muted)).child(div().w(66).flex_none().text_size(11.5).child(name)).child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(text))))));
   }
 
   // ---- drawing
@@ -1197,13 +1408,14 @@ export class TodoView {
   chips(t, card, m, take = null) {
     const s = t9.subs(card), n = s.filter((x) => x.done).length, base = (id) => h_flex().id(id).h(16).px(size(6)).gap(3).items_center().flex_none().max_w(170).rounded(8).text_size(size(10));
     const off = (id, act) => div().id(id).cursor_pointer().child(glyph("close", 9, t.dim)).on_click((_e, cx) => { cx.stop_propagation(); act(cx); });
+    const tagged = (x, el) => { dots.set(el, x); return wide_(el, `#${x}`, size(6) * 2); };
     const l = m.due ? t9.dueLabel(m.due, today()) : null, near = l && !t9.done(card) ? l.near : "none", ink = { late: t.blocked, today: t.working, soon: t.foreground, none: t.muted }[near];
     return [
       !take && t9.stackOf(card) && this.badge(t, t9.stackOf(card)),
-      ...m.tags.map((x) => base(`tag-${card.id}-${x}`).bg(tint(hue(t, x), "2e")).text_color(hue(t, x)).font_medium().tooltip(`#${x}`).child(div().min_w(0).truncate().child(`#${x}`)).when(Boolean(take), (e) => e.child(off(`untag-${x}`, (cx) => this.edit(cx, card.id, (_b, c) => c && this.text4(c, { tags: t9.meta(c.text).tags.filter((y) => y !== x) })))))),
-      l && base(`due-${card.id}`).bg(near === "late" || near === "today" ? tint(ink, "26") : tint(t.foreground, "14")).text_color(ink).tooltip(`Due ${m.due}`).child(glyph("calendar", 10, ink)).child(l.text).when(Boolean(take), (e) => e.child(off("undue", (cx) => this.due(cx, card.id, null)))),
-      !take && s.length > 0 && base(`subs-${card.id}`).bg(n === s.length ? tint(t.ansi2, "26") : tint(t.foreground, "14")).text_color(n === s.length ? t.ansi2 : t.muted).tooltip(`${n} of ${s.length} subtasks done`).child(glyph("check", 10, n === s.length ? t.ansi2 : t.dim)).child(`${n}/${s.length}`),
-      !take && t9.notes(card) && base(`notes-${card.id}`).px(2).tooltip("Has notes").child(glyph("list", 11, t.dim)),
+      ...m.tags.map((x) => tagged(x, base(`tag-${card.id}-${x}`).bg(tint(hue(t, x), "2e")).text_color(hue(t, x)).font_medium().tooltip(`#${x}`).child(div().min_w(0).truncate().child(`#${x}`)).when(Boolean(take), (e) => e.child(off(`untag-${x}`, (cx) => this.edit(cx, card.id, (_b, c) => c && this.text4(c, { tags: t9.meta(c.text).tags.filter((y) => y !== x) }))))))),
+      l && wide_(base(`due-${card.id}`).bg(near === "late" || near === "today" ? tint(ink, "26") : tint(t.foreground, "14")).text_color(ink).tooltip(`Due ${m.due}`).child(glyph("calendar", 10, ink)).child(l.text).when(Boolean(take), (e) => e.child(off("undue", (cx) => this.due(cx, card.id, null)))), l.text, size(6) * 2 + 13),
+      !take && s.length > 0 && wide_(base(`subs-${card.id}`).bg(n === s.length ? tint(t.ansi2, "26") : tint(t.foreground, "14")).text_color(n === s.length ? t.ansi2 : t.muted).tooltip(`${n} of ${s.length} subtasks done`).child(glyph("check", 10, n === s.length ? t.ansi2 : t.dim)).child(`${n}/${s.length}`), `${n}/${s.length}`, size(6) * 2 + 13),
+      !take && t9.notes(card) && wide_(base(`notes-${card.id}`).px(2).tooltip("Has notes").child(glyph("list", 11, t.dim)), "", 15),
     ].filter(Boolean);
   }
 
@@ -1227,34 +1439,40 @@ export class TodoView {
     const own = t9.stackOf(c), more = t9.asked(c), last_ = more.at(-1)?.text;
     return [
       this.pulse(t, c, kind), kind !== "done" && own && this.badge(t, own),
-      kind === "todo" && t9.link(c).skip != null && h_flex().id(`skip-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.blocked, "22")).text_color(t.blocked).tooltip(`An agent said it is no longer needed: ${t9.link(c).skip}`).child("Needed?"),
-      kind === "todo" && t9.link(c).by && h_flex().id(`by-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.accent, "22")).text_color(t.accent).tooltip(`Came up in: ${this.namely(t9.link(c).by)}`).child("New"),
-      kind !== "done" && t9.link(c).copy && div().id(`copy-${c.id}`).flex().h(16).flex_none().items_center().tooltip(`In a copy of the code of its own: ${t9.link(c).copy.at}`).child(glyph("split", 10, t.dim)),
-      more.length > 0 && h_flex().id(`asked-${c.id}`).h(16).px(size(6)).gap(3).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.foreground, "14")).text_color(t.muted).tooltip(`Asked ${more.length + 1} times${last_ ? `, last: ${last_.slice(0, 200)}` : ""}`).child(glyph("reload", 9, t.muted)).child(String(more.length + 1)),
-      parts.length > 0 && h_flex().h(16).px(size(6)).gap(3).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(n === parts.length ? t.ansi2 : t.accent, "26")).text_color(n === parts.length ? t.ansi2 : t.accent).child(glyph("check", 9, n === parts.length ? t.ansi2 : t.accent)).child(`${n}/${parts.length}`),
+      kind === "todo" && t9.link(c).skip != null && wide_(h_flex().id(`skip-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.blocked, "22")).text_color(t.blocked).tooltip(`An agent said it is no longer needed: ${t9.link(c).skip}`).child("Needed?"), "Needed?", size(6) * 2),
+      t9.link(c).old && wide_(h_flex().id(`old-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.blocked, "22")).text_color(t.blocked).tooltip("What it was made from has changed since: open it, and say whether it still holds").child("Check again"), "Check again", size(6) * 2),
+      t9.link(c).redo && wide_(h_flex().id(`redo-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.accent, "22")).text_color(t.accent).tooltip("It was done once, and is done again with what has changed before it").child("Again"), "Again", size(6) * 2),
+      kind === "todo" && t9.link(c).by && wide_(h_flex().id(`by-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.accent, "22")).text_color(t.accent).tooltip(`Came up in: ${this.namely(t9.link(c).by)}`).child("New"), "New", size(6) * 2),
+      kind !== "done" && t9.link(c).copy && wide_(div().id(`copy-${c.id}`).flex().h(16).flex_none().items_center().tooltip(`In a copy of the code of its own: ${t9.link(c).copy.at}`).child(glyph("split", 10, t.dim)), "", 10),
+      more.length > 0 && wide_(h_flex().id(`asked-${c.id}`).h(16).px(size(6)).gap(3).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.foreground, "14")).text_color(t.muted).tooltip(`Asked ${more.length + 1} times${last_ ? `, last: ${last_.slice(0, 200)}` : ""}`).child(glyph("reload", 9, t.muted)).child(String(more.length + 1)), more.length + 1, size(6) * 2 + 12),
+      parts.length > 0 && wide_(h_flex().h(16).px(size(6)).gap(3).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(n === parts.length ? t.ansi2 : t.accent, "26")).text_color(n === parts.length ? t.ansi2 : t.accent).child(glyph("check", 9, n === parts.length ? t.ansi2 : t.accent)).child(`${n}/${parts.length}`), `${n}/${parts.length}`, size(6) * 2 + 12),
     ].filter(Boolean);
   }
+
+  /** One of several tries that only waits to be compared. */
+  made(c, kind) { return kind === "review" && Boolean(t9.resultOf(c)) && !t9.link(c).stale && this.live.get(t9.link(c).id) !== "needs" && t9.contestOf(this.board, c)?.picked.length === 0; }
 
   /** Where a to-do is, in a word: its agent's word while that is at it. */
   status(t, c, kind, left) {
     const own = !left && this.pulse(t, c, kind), ink = left ? t.dim : { todo: t.muted, doing: t.working, review: t.blocked, done: t.ansi2 }[kind] ?? t.muted;
-    const word = h_flex().h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).bg(tint(ink, "22")).text_color(ink).child(kind === "done" ? glyph("check", 9, ink) : div().size(6).flex_none().rounded(3).bg(ink)).child(left ? "Left out" : STAGES[kind] ?? "");
-    if (!left && kind === "todo" && t9.link(c).me) { const now = !t9.waits(this.board, c, this.fates()).length, hot = now ? t.blocked : t.muted; return [h_flex().h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).bg(tint(hot, "22")).text_color(hot).child(div().size(6).flex_none().rounded(3).bg(hot)).child(now ? "Your turn" : "Yours")]; }
+    const says = left ? (t9.link(c).lost ? "Not taken" : "Left out") : STAGES[kind] ?? "", word = wide_(h_flex().h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).bg(tint(ink, "22")).text_color(ink).child(kind === "done" ? glyph("check", 9, ink) : div().size(6).flex_none().rounded(3).bg(ink)).child(says), says, size(6) * 2 + 13);
+    if (!left && this.made(c, kind)) return [wide_(h_flex().id(`made-${c.id}`).h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).bg(tint(t.accent, "22")).text_color(t.accent).tooltip("It is made, and is compared with the others when all are").child(glyph("check", 9, t.accent)).child("Made"), "Made", size(6) * 2 + 13)];
+    if (!left && kind === "todo" && t9.link(c).me) { const now = !t9.waits(this.board, c, this.fates()).length, hot = now ? t.blocked : t.muted; return [wide_(h_flex().h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).bg(tint(hot, "22")).text_color(hot).child(div().size(6).flex_none().rounded(3).bg(hot)).child(now ? "Your turn" : "Yours"), now ? "Your turn" : "Yours", size(6) * 2 + 10)]; }
     if (kind === "review" && !left) {
       const l = t9.link(c), now = this.live.get(`review:${l.id}`), [text, hot] = l.rs === "on" ? (now === "needs" ? ["Review asks", t.blocked] : ["AI review", t.accent]) : l.rs === "ok" ? ["Your check", t.ansi2] : l.rs === "held" ? ["Look at it", t.blocked] : [null];
-      if (text) return [h_flex().id(`rs-${c.id}`).h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).cursor_pointer().bg(tint(hot, "22")).text_color(hot).tooltip(t9.reviewOf(c) || "Click to look").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); const pane = l.rev && panes().find((p) => p.terminal === l.rev)?.pane; if (pane) run("pane.focus", { pane }); else if (this.open !== c.id) this.show(cx, c); }).child(l.rs === "on" && now !== "needs" ? spinner(hot, 9) : div().size(6).flex_none().rounded(3).bg(hot)).child(text)];
+      if (text) return [wide_(h_flex().id(`rs-${c.id}`).h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).cursor_pointer().bg(tint(hot, "22")).text_color(hot).tooltip(t9.reviewOf(c) || "Click to look").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); const pane = l.rev && panes().find((p) => p.terminal === l.rev)?.pane; if (pane) run("pane.focus", { pane }); else if (this.open !== c.id) this.show(cx, c); }).child(l.rs === "on" && now !== "needs" ? spinner(hot, 9) : div().size(6).flex_none().rounded(3).bg(hot)).child(text), text, size(6) * 2 + 13)];
     }
     return kind === "review" && own ? [word] : [own || word];
   }
 
   /** Whose it is: the agent that is or was at it, or the one that would start on it. */
-  whose(t, c, kind) {
+  whose(t, c, kind, short = false) {
     const l = t9.link(c), at = l.run && this.agentAt(c)?.app, own = t9.stackOf(c), next = kind === "todo" && !l.run && !own, want = next && !l.me ? this.picked(c) : null, ran = split(l.ran, null), all = modelsOn(active()?.machine);
     const id = { "claude-code": "claude", codex: "codex", antigravity: "agy" }[at] ?? (own ? this.stacks.get(own)?.r?.agent : null) ?? (want ? want.agent : next ? null : l.who);
     if (!id) return null;
-    const a = agentOf(id), label = want ? want.label : ran.agent === id ? labelOf(all, id, ran.model, ran.effort) : own ? labelOf(all, id, all[id]?.now) : null, name = label ? [label.name, label.effort].filter(Boolean).join(" · ") : "";
-    return h_flex().id(`who-${c.id}`).h(16).pl(4).pr(name ? 6 : 4).gap(4).when(Boolean(name), (e) => e.min_w(0)).when(!name, (e) => e.flex_none()).max_w(170).items_center().rounded(8).text_size(size(10)).bg(tint(t.foreground, "14")).text_color(want?.own ? t.foreground : t.muted).tooltip(`${a.name}${name ? `, ${name}` : ""}${want ? (want.own ? ": picked for this block" : ". Open the block to pick another") : ""}`).child(mark(t, a, 10)).when(Boolean(name), (e) => e.child(div().min_w(0).truncate().child(label.name.replace(/^GPT-/, "") || label.effort)).when(Boolean(label.name && label.effort), (x) => x.child(div().flex_none().text_color(t.accent).child(label.effort))));
+    const a = agentOf(id), label = want ? want.label : ran.agent === id ? labelOf(all, id, ran.model, ran.effort) : own ? labelOf(all, id, all[id]?.now) : null, name = label ? [label.name, label.effort].filter(Boolean).join(" · ") : "", model = label?.name?.replace(/^GPT-/, "") || label?.effort || "", effort = label?.name && label.effort ? label.effort : "", shown = Boolean(name) && !short;
+    return wide_(h_flex().id(`who-${c.id}`).h(16).pl(4).pr(shown ? 6 : 4).gap(4).flex_none().items_center().rounded(8).text_size(size(10)).bg(tint(t.foreground, "14")).text_color(want?.own ? t.foreground : t.muted).tooltip(`${a.name}${name ? `, ${name}` : ""}${want ? (want.own ? ": picked for this block" : ". Open the block to pick another") : ""}`).child(mark(t, a, 10)).when(shown, (e) => e.child(model).when(Boolean(effort), (x) => x.child(div().text_color(t.accent).child(effort)))), shown ? model + effort : "", shown ? 24 + (effort ? 4 : 0) : 18);
   }
 
   /** Which agent does a to-do, on which model and with how much effort; on an idea, who asks about it and does its to-dos. */
@@ -1270,23 +1488,35 @@ export class TodoView {
 
   /** A to-do where there is little room: its state as a dot and its name, and a button only for what can be done now. */
   thin(t, c, kind, { left, faded, near, h }) {
-    const name = plainOf(c), open = this.open === c.id, now = !left && ["doing", "review"].includes(kind) ? this.live.get(t9.link(c).id) : null, needs = kind === "review" || ["needs", "quiet"].includes(now), fate = this.fates();
+    const name = plainOf(c), open = this.open === c.id, now = !left && ["doing", "review"].includes(kind) ? this.live.get(t9.link(c).id) : null, needs = (kind === "review" && !this.made(c, kind)) || t9.link(c).old || ["needs", "quiet"].includes(now), fate = this.fates();
     const waits = kind === "todo" && (t9.waits(this.board, c, fate).length > 0 || Boolean(fate.open(c)) || Boolean(t9.link(c).chat)), ink = left ? t.dim : needs ? t.blocked : { doing: t.working, done: t.ansi2 }[kind] ?? (waits ? t.dim : t.accent), acts = !left && !waits && (kind === "todo" || this.sent.get(c.id) === "starting" || (kind === "doing" && ["gone", "quiet"].includes(now)));
-    return h_flex().id(`card-${c.id}`).w_full().h(h).flex_none().pl(8).pr(acts ? 3 : 8).gap(6).items_center().overflow_hidden().rounded(7).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left || waits ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
+    return h_flex().id(`card-${c.id}`).w_full().h(h).flex_none().pl(8).pr(acts ? 3 : 8).gap(6).items_center().overflow_hidden().rounded(6).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left || waits ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
       .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : kind === "todo" || left ? t.border : tint(ink, "90")).hover((s) => s.bg(t.hover)).tooltip(name).on_click((_e, cx) => this.show(cx, c))
-      .child(now === "working" ? spinner(ink, 9) : kind === "done" && !left ? glyph("check", 9, ink) : div().size(6).flex_none().rounded(3).bg(ink)).child(div().flex_1().min_w(0).truncate().child(name)).when(acts, (e) => e.child(this.hands(t, c, kind, 0)));
+      .child(now === "working" ? spinner(ink, 9) : kind === "done" && !left ? glyph(t9.link(c).old ? "reload" : "check", 9, ink) : div().size(6).flex_none().rounded(3).bg(ink)).child(div().flex_1().min_w(0).truncate().child(name)).when(acts, (e) => e.child(this.hands(t, c, kind, 0)));
+  }
+
+  /** What of a card's chips fits into `room`, in this order: tags become dots of their color, the agent's model goes, and then what is last. Nothing is cut in the middle. */
+  fitting(t, chips, room, shorter) {
+    const out = [...chips], wide = () => out.reduce((a, x) => a + (widths.get(x) ?? 40) + 4, -4);
+    for (let i = out.length - 1; i > 0 && wide() > room; i--) { const x = dots.get(out[i]); if (x) out[i] = wide_(div().id(`dot-of-${i}`).size(8).flex_none().mt(4).rounded(4).bg(hue(t, x)).tooltip(`#${x}`), "", 8); }
+    if (wide() > room && shorter) { const [was, now] = shorter(), i = out.indexOf(was); if (i >= 0) out[i] = now; }
+    while (out.length > 1 && wide() > room) out.pop();
+    chips.forEach((x, i) => { if (!dots.has(x) || !out[i] || out[i] === x) return; const dot = out[i]; out[i] = x; if (wide() > room) out[i] = dot; }); // what there is room for again
+    return out;
   }
 
   /** An idea on the left, or a to-do in the flow. */
   card(t, c, kind, { left = false, faded = false, near = false, w = t9.NODE.w, h = t9.NODE.h, thin = false } = {}) {
     if (thin) return this.thin(t, c, kind, { left, faded, near, h });
-    const slim = w < NARROW;
-    const m = t9.meta(c.text), open = this.open === c.id, edge = left ? null : { doing: t.working, review: t.blocked, done: t.ansi2 }[kind], idea = kind === "idea", into = idea && this.goes(c);
-    const chips = [...(idea ? [] : [...this.status(t, c, kind, left), !left && this.whose(t, c, kind)]), ...this.news(t, c, kind).slice(idea || !this.pulse(t, c, kind) ? 0 : 1), into && h_flex().h(16).px(size(6)).max_w(130).items_center().rounded(8).text_size(size(10)).bg(tint(t.accent, "1c")).text_color(t.accent).child(div().min_w(0).truncate().child(`into ${into}`)), ...this.chips(t, kind === "done" ? { ...c, body: [] } : c, m)].filter(Boolean);
-    return h_flex().id(`card-${c.id}`).w_full().h(t9.NODE.h).flex_none().pl(size(9)).pr(4).gap(6).items_center().overflow_hidden().rounded(8).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
+    const slim = kind !== "idea" && w < NARROW;
+    const m = t9.meta(c.text), open = this.open === c.id, edge = left ? null : this.made(c, kind) ? t.accent : { doing: t.working, review: t.blocked, done: t.ansi2 }[kind], idea = kind === "idea", into = idea && this.goes(c);
+    const who = idea || left ? null : this.whose(t, c, kind), minis = !["idea", "done"].includes(kind) && !left && !t9.link(c).me && w >= 215, hands = idea ? (t9.link(c).chat || t9.partsOf(this.board, c).length ? 6 : 48) : left ? 0 : kind === "todo" && !t9.link(c).me ? (slim ? 22 : 46) : kind === "review" ? 41 : kind === "todo" ? 20 : 0;
+    const all = [...(idea ? [] : [...this.status(t, c, kind, left), who]), ...this.news(t, c, kind).slice(idea || !this.pulse(t, c, kind) ? 0 : 1), into && wide_(h_flex().h(16).flex_none().px(size(6)).max_w(130).items_center().rounded(8).text_size(size(10)).bg(tint(t.accent, "1c")).text_color(t.accent).child(div().min_w(0).truncate().child(`into ${into}`)), "", Math.min(130, textWide(`into ${into}`, size(10)) + 12)), ...this.chips(t, kind === "done" ? { ...c, body: [] } : c, m)].filter(Boolean);
+    const chips = this.fitting(t, all, w - size(9) - 6 - (idea ? 18 : 0) - (hands ? hands + 6 : 0) - (minis ? 50 : 0), who && (() => [who, this.whose(t, c, kind, true)]));
+    return h_flex().id(`card-${c.id}`).w_full().h(t9.NODE.h).flex_none().pl(size(9)).pr(4).gap(6).items_center().overflow_hidden().rounded(7).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
       .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : edge ? tint(edge, "90") : t.border).hover((s) => s.bg(t.hover)).tooltip(m.plain || "Untitled").on_click((_e, cx) => { this.show(cx, c); if (idea && this.open) this.reveal(c.id); })
       .when(idea, (e) => e.child(this.sign(t, kind, 12)))
-      .child(v_flex().flex_1().min_w(0).gap(slim ? 1 : 4).child(div().w_full().when(chips.length > 0, (e) => e.truncate()).when(!chips.length, (e) => e.whitespace_normal().line_height(1.35).max_h(32).overflow_hidden()).child(m.plain || "Untitled")).when(chips.length > 0, (e) => e.child(h_flex().w_full().h(slim ? 22 : 16).gap(4).items_center().child(h_flex().flex_1().min_w(0).h(16).overflow_hidden().gap(4).children(chips)).when(!["idea", "done"].includes(kind) && !left && !t9.link(c).me && w >= 215, (x) => x.child(this.minis(t, c))).when(slim, (x) => x.child(this.hands(t, c, kind, w))))))
+      .child(v_flex().flex_1().min_w(0).gap(slim ? 1 : 4).child(div().w_full().when(chips.length > 0, (e) => e.truncate()).when(!chips.length, (e) => e.whitespace_normal().line_height(1.35).max_h(32).overflow_hidden()).child(m.plain || "Untitled")).when(chips.length > 0, (e) => e.child(h_flex().w_full().h(slim ? 22 : 16).gap(4).items_center().child(h_flex().flex_1().min_w(0).h(16).overflow_hidden().gap(4).children(chips)).when(minis, (x) => x.child(this.minis(t, c))).when(slim, (x) => x.child(this.hands(t, c, kind, w))))))
       .when(!slim, (e) => e.child(this.hands(t, c, kind, w)));
   }
 
@@ -1294,7 +1524,7 @@ export class TodoView {
   reveal(id) { const n = (this.shown ?? []).indexOf(id); if (n >= 0) this.flowing.scroll_to_item(n); }
 
   /** How much room the flow has beside the ideas and open details. */
-  room() { return Math.round(Math.max(200, this.width - this.ideasWide() - (this.open || this.gate ? SHEET : 0) - 8)); }
+  room() { return Math.round(Math.max(200, this.width - this.ideasWide() - (this.open || this.gate || this.late ? SHEET : 0) - 8)); }
 
   /** The flow as it is drawn now: on its way from where it was to where it belongs, its lines with it. */
   glide(f) {
@@ -1305,8 +1535,12 @@ export class TodoView {
     return between(go.from, f, 1 - (1 - at) ** 3);
   }
 
+  /** Too little room for the ideas and the flow beside each other: one of them shows, and a button changes to the other. */
+  solo() { return this.width < 400; }
+
   lanes(t) {
     const w = this.ideasWide();
+    if (this.solo()) return h_flex().id("todo-lanes").relative().flex_1().min_w(0).min_h(0).items_stretch().child(this.listing ? this.ideas(t, w) : this.process(t));
     // The edge between the ideas and the flow is dragged like that between two panes. A double click: the usual width.
     return h_flex().id("todo-lanes").relative().flex_1().min_w(0).min_h(0).items_stretch().child(this.ideas(t, w)).child(this.process(t))
       .child(div().id("ideas-edge").absolute().top(0).bottom(0).left(w - 4).w(7).cursor_col_resize().hover((s) => s.bg(tint(t.accent, "80"))).when(Boolean(this.pull), (e) => e.bg(tint(t.accent, "80"))).tooltip("Drag: wider or narrower. Double click: the usual width")
@@ -1317,8 +1551,9 @@ export class TodoView {
 
   /** How wide the ideas are: as the person dragged it, but both sides keep room to be read. */
   ideasWide(px = prefs().ideas ?? (this.width < 620 ? 176 : IDEAS)) {
-    const room = this.width - ((this.open || this.gate) && this.width >= SHEET + 420 ? SHEET : 0);
-    return Math.round(Math.max(130, Math.min(px, room - 200)));
+    if (this.solo()) return this.listing ? Math.round(this.width) - 2 : 0;
+    const sheet = (this.open || this.gate || this.late) && !this.covered(), room = this.width - (sheet ? SHEET : 0);
+    return Math.round(Math.max(130, Math.min(px, room - (sheet ? 280 : 200))));
   }
 
   ideas(t, w) {
@@ -1329,10 +1564,10 @@ export class TodoView {
     if (this.draft) body.child(h_flex().w_full().h(t9.NODE.h).flex_none().gap(8).pl(8).pr(10).items_center().rounded(8).bg(t.raised).border_1().border_color(t.accent)
       .on_key_down((e, cx) => { if (e.keystroke !== "escape") return; this.draft = null; cx.stop_propagation(); cx.notify(); }).child(this.sign(t, "idea", 12)).child(Input.new(this.draft.input).flex_1().min_w(0).text_size(12).text_color(t.foreground)));
     else body.child(row("new-idea", "plus", "Write an idea", (cx) => this.start(cx)));
-    body.children(seen.map((c) => this.card(t, c, "idea")));
-    if (this.old.length) body.child(row("old-cards", "history", `${this.old.length} from the board before…`, (cx) => { this.menu = this.menu ? null : "old"; cx.notify(); }));
+    body.children(seen.map((c) => this.card(t, c, "idea", { w: w - 13 })));
+    if (this.old.length) body.child(row("old-cards", "history", `${this.old.length} from the board before…`, (cx) => { this.menu = this.menu === "old" ? null : "old"; cx.notify(); }));
     return v_flex().w(w).flex_none().min_h(0).bg(tint(t.foreground, "08")).border_r_1().border_color(t.border)
-      .child(h_flex().h(30).flex_none().px(12).gap(6).items_center().child(this.sign(t, "idea", 11)).child(div().text_size(11.5).font_semibold().child("Ideas")).child(div().text_size(10).text_color(t.dim).child(String(list.length)))).child(body);
+      .child(h_flex().h(30).flex_none().px(12).gap(6).items_center().child(this.sign(t, "idea", 11)).child(div().text_size(11.5).font_semibold().child("Ideas")).child(div().text_size(10).text_color(t.dim).child(String(list.length))).when(this.solo(), (e) => e.child(div().flex_1()).child(iconButton(t, "ideas-off", "branch", "Back to the flow", (cx) => { this.listing = false; cx.notify(); })))).child(body);
   }
 
   /** The processes the ideas came to: their steps to the right, a card's stage as its status. */
@@ -1343,33 +1578,39 @@ export class TodoView {
     if (was && was !== this.drawn && changed(seen, this.drawn.f)) this.moving = { from: seen, since: Date.now() };
     const f = this.placed = this.glide(this.drawn.f), me = this.open ? t9.find(this.board, this.open)?.card : null, near = me ? t9.related(this.board, me) : [];
     const ink = { out: tint(t.foreground, "2c"), waiting: tint(t.foreground, "70"), done: tint(t.ansi2, "b8"), active: tint(t.working, "c8") }, rank = ["out", "waiting", "done", "active"];
-    if (me) this.recent = this.homeOf(me); else if (this.gate) { const at = doors.gateAt(this.board, this.gate.id)?.idea; if (at) this.recent = this.homeOf(at); }
     this.shown = f.groups.map((g) => g.idea?.id ?? null);
     const count = (k) => this.board.lanes[t9.laneOf(this.board, k)].cards.length;
-    const legend = h_flex().h(30).flex_none().px(10).gap(4).items_center().children(Object.keys(STAGES).map((k) => h_flex().id(`only-${k}`).h(20).px(7).gap(5).items_center().rounded(10).cursor_pointer().text_size(10.5).bg(this.only === k ? t.selected : "#00000000").text_color(this.only === k ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).tooltip(this.only === k ? "Show all alike again" : `Look for what is ${STAGES[k].toLowerCase()}`)
-      .on_click((_e, cx) => { this.only = this.only === k ? null : k; cx.notify(); }).child(this.sign(t, k, 10)).child(STAGES[k]).child(div().text_color(t.dim).child(String(count(k))))));
+    const tight = room < 400, bare = room < 300; // the words go first, then the shapes
+    const legend = h_flex().h(30).w_full().flex_none().px(tight ? 6 : 10).gap(tight ? 1 : 4).items_center().overflow_hidden().when(this.solo(), (e) => e.child(h_flex().id("ideas-on").h(20).px(7).gap(5).flex_none().items_center().rounded(10).cursor_pointer().text_size(10.5).bg(tint(t.accent, "1c")).text_color(t.accent).hover((s) => s.opacity(0.8)).tooltip("Show the ideas").on_click((_e, cx) => { this.listing = true; cx.notify(); }).child(this.sign(t, "idea", 10)).child(String(count("idea"))))).children(Object.keys(STAGES).map((k) => h_flex().id(`only-${k}`).h(20).px(tight ? 5 : 7).gap(5).flex_none().items_center().rounded(10).cursor_pointer().text_size(10.5).bg(this.only === k ? t.selected : "#00000000").text_color(this.only === k ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).tooltip(this.only === k ? "Show all alike again" : `${STAGES[k]}: click to look for these`)
+      .on_click((_e, cx) => { this.only = this.only === k ? null : k; cx.notify(); }).child(this.sign(t, k, 10)).when(!tight, (e) => e.child(STAGES[k])).child(div().text_color(t.dim).child(String(count(k))))));
     const wide = Math.max(f.width, Math.min(920, Math.max(room, 520))); // the settings of a short process need room too
     const all = div().relative().w(wide).h(f.height).flex_none(), draw = (path, color) => all.child(window.paint_path(path, color).absolute().top(0).left(0).size_full());
     const small = (id, text, tip, color, act) => h_flex().id(id).h(18).px(7).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).bg(tint(color, "22")).text_color(color).hover((x) => x.opacity(0.8)).tooltip(tip).on_click((_e, cx) => act(cx)).child(text);
-    legend.child(div().flex_1()).child(small("block-new", "+ Block", "Make a block yourself, without an idea", t.muted, (cx) => this.block(cx)))
-      .children(["xor", "or"].map((k) => small(`fork-${k}`, `+ ${k.toUpperCase()}`, `Put a choice into the flow: ${doors.KINDS[k].toLowerCase()}. It comes after the block that is open, and has two options with a block each`, t.muted, (cx) => this.fork(cx, k))));
+    legend.child(div().flex_1());
+    // The blocks without an idea have an "Add" of their own once there are some.
+    if (!f.groups.some((g) => !g.idea)) legend.child(small("block-new", tight ? "+" : "+ Block", "Make a block yourself, without an idea", t.muted, (cx) => this.block(cx)));
     for (const g of f.groups) {
       const can = g.idea ? t9.ready(this.board, g.idea, this.fates()) : [];
       all.child(div().absolute().left(4).top(g.y).w(wide - 8).h(g.h).rounded(10).bg(tint(t.foreground, "08")));
-      all.child(h_flex().absolute().left(g.x).top(g.y).h(head).max_w(wide - g.x * 2).gap(5).items_center().text_size(11).child(div().min_w(0).truncate().font_medium().text_color(g.over ? t.dim : t.muted).child(g.idea ? plainOf(g.idea) : "Without an idea"))
-        .when(Boolean(g.idea), (e) => e.child(iconButton(t, `into-${g.idea.id}`, "plus", "Add something to this process: it is planned into it", (cx) => this.into(cx, g.idea.id), { color: t.dim }).size(18)).child(small(`block-${g.idea.id}`, "Block", "Make a block in this process yourself", t.muted, (cx) => this.block(cx, { idea: g.idea.id })))
-          .children(["xor", "or", "and"].map((k) => small(`door-${k}-${g.idea.id}`, k.toUpperCase(), `Make an ${k.toUpperCase()} block: ${doors.KINDS[k].toLowerCase()}. Then draw lines to and from it`, t.muted, (cx) => this.door(cx, g.idea.id, k))))
-          .children(this.boxes(t, g.idea)))
-        .when(can.length > 1, (e) => e.child(h_flex().id(`all-${g.idea?.id ?? "loose"}`).h(18).px(7).gap(4).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).bg(tint(t.accent, "26")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip(`Start side by side, each with a copy of the code of its own: ${can.map(plainOf).join(", ")}`).on_click((_e, cx) => this.startAll(cx, g.idea)).child(this.many ? spinner(t.accent, 9) : glyph("play", 9, t.accent)).child(`Start ${can.length} together`))));
+      // Its settings stand at the right of what can be seen, under each other from process to process.
+      const key = `add:${g.idea?.id ?? ""}`, own = this.headWide(wide) - g.x * 2, less = own < 430;
+      all.child(h_flex().absolute().left(g.x).top(g.y).h(head).w(own).gap(less ? 3 : 6).items_center().text_size(11).child(div().flex_1().min_w(0).truncate().font_medium().text_color(g.over ? t.dim : t.muted).child(g.idea ? plainOf(g.idea) : "Without an idea"))
+        .when(can.length > 1, (e) => e.child(h_flex().id(`all-${g.idea?.id ?? "loose"}`).h(18).px(7).gap(4).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).bg(tint(t.accent, "26")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip(`Start side by side, each with a copy of the code of its own: ${can.map(plainOf).join(", ")}`).on_click((_e, cx) => this.startAll(cx, g.idea)).child(this.many ? spinner(t.accent, 9) : glyph("play", 9, t.accent)).child(less ? String(can.length) : `Start ${can.length} together`)))
+        .when(Boolean(g.idea) && !bare, (e) => e.children(this.boxes(t, g.idea, less)))
+        .child(small(key, less ? "+" : "+ Add", "Add a block or a question to this process", this.menu === key ? t.accent : t.muted, (cx) => { this.menu = this.menu === key ? null : key; cx.notify(); })));
     }
-    const sorted = [...f.lines].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state)).map((l) => { const [x, y] = l.points.at(-1); return { ...l, points: [...l.points.slice(0, -1), [x - 5, y]] }; }); // a little air before the card
+    const sorted = [...f.lines].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state)).map((l) => { const [x, y] = l.points.at(-1); return { ...l, points: [...l.points.slice(0, -1), l.back ? [x, y - 3] : l.b.type === "option" ? [x, y] : [x - 5, y]] }; }); // a little air before the card
     for (const l of sorted) draw(curve(l.points, l.state === "out"), this.cutting && this.cutting === this.ends(l)?.join(">") ? t.blocked : ink[l.state]);
+    for (const l of f.lines) if (l.back) {
+      const g = l.a.gate, [x, y] = l.points[1], on = g.picked.includes(0) && g.round > 0, yes = g.options[0] || "Yes", w = Math.max(34, 14 + yes.length * 7);
+      all.child(h_flex().id(`yes-${g.id}`).absolute().left(x - 22 - w).top(y - 8).h(16).w(w).items_center().justify_center().rounded(8).cursor_pointer().text_size(10.5).bg(t.surface).text_color(on ? t.ansi2 : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(`${g.question} ${yes}: once more`).on_click((_e, cx) => this.choose(cx, g, 0)).child(yes));
+    }
     // The tips over all lines, so that none is crossed out.
-    for (const l of sorted) draw(arrow(l.points), ink[l.state]);
+    const tips = new Map(sorted.filter((l) => l.b.type !== "option").map((l) => [`${l.points.at(-1)}`, l])); // an answer stands on its line; one tip where several lines end
+    for (const l of tips.values()) draw(arrow(l.points), ink[l.state]);
     for (const n of f.nodes) all.child(div().absolute().left(n.x).top(n.y).w(n.w).h(n.h).child(this.node(t, n, { hit, near })));
     this.cuts(t, all, sorted);
-    // Only what is still to do can be put after something.
-    if (!this.moving) for (const n of f.nodes) if (doors.keyOf(n)) { all.child(this.dot(t, n, true)); if (n.type === "gate" || n.kind === "todo") all.child(this.dot(t, n, false)); }
+    if (!this.moving) for (const n of f.nodes) if (doors.keyOf(n)) { all.child(this.dot(t, n, true)); if (n.type !== "option") all.child(this.dot(t, n, false)); }
     if (this.wire) this.drawing(t, all, draw);
     all.on_window_mouse_move((e, cx) => { if (!this.wire) return; if (e.pressed_button !== "left") this.wire = null; else this.wire.to = this.aim(e); cx.notify(); })
       .on_window_mouse_up("left", (e, cx) => { if (this.wire) this.drop(cx, e); });
@@ -1398,8 +1639,20 @@ export class TodoView {
   /** Can the line that is being drawn end here? Tried once for each place it comes to. */
   fits(n) {
     const w = this.wire, key = doors.keyOf(n);
-    if (w.tried?.key !== key) w.tried = { key, ok: doors.fits(t9.parse(t9.write(this.board)), ...(w.next ? [w.id, key] : [key, w.id])) };
+    if (w.tried?.key !== key) {
+      const ends = w.next ? [w.id, key] : [key, w.id], copy = t9.parse(t9.write(this.board)), [a, b] = ends.map((x) => t9.find(copy, x)?.card), late = a && b && t9.late(copy, a, b), was = b && t9.fates(copy).left(b), r = late ? null : doors.join(copy, ...ends);
+      w.tried = { key, ok: typeof r !== "string", why: typeof r === "string" ? r : late ? "It was begun already: let go, and say what should happen" : b && !was && t9.fates(copy).left(b) ? "It is left out then: what it would come after wasn't chosen" : null };
+    }
     return w.tried.ok;
+  }
+  /** The same for a new block on free ground: {ok, why}. */
+  frees() {
+    const w = this.wire;
+    return w.free ??= (() => {
+      const card = t9.find(this.board, w.id)?.card;
+      if (card) return { ok: true, why: w.next ? (this.fates().left(card) ? "It won't start: what it comes after wasn't chosen" : null) : t9.begun(this.board, card) ? "That one was begun already: let go, and say what should happen" : null };
+      const r = doors.grown(t9.parse(t9.write(this.board)), w.id, w.next); return { ok: typeof r !== "string", why: typeof r === "string" ? r : null };
+    })();
   }
 
   /** The line was let go: on a block it joins the two, on free ground it makes a new one there. */
@@ -1410,6 +1663,12 @@ export class TodoView {
     if (to.fresh) return this.block(cx, w.id?.startsWith("gate ") ? { gate: w.id, next: w.next } : w.next ? { after: w.id } : { before: w.id });
     if (!to.on) return;
     const [a, b] = w.next ? [w.id, doors.keyOf(to.on)] : [doors.keyOf(to.on), w.id];
+    const [first, next] = [a, b].map((x) => t9.find(this.board, x)?.card);
+    if (first && next && t9.late(this.board, first, next)) return cx.spawn(async (cx) => {
+      // Both need a name of their own first.
+      let ids = null; await this.change(cx, (x) => { const two = [a, b].map((k) => t9.find(x, k)?.card); if (two.some((c) => !c)) return null; for (const c of two) if (!t9.link(c).id) t9.setLink(c, {}); ids = two.map((c) => t9.link(c).id); return null; });
+      if (ids) this.ask(cx, ...ids);
+    });
     cx.spawn((cx) => this.change(cx, (x) => {
       const r = doors.join(x, a, b);
       if (typeof r === "string") { notify({ title: "Not connected", body: r, level: "warning" }); return null; }
@@ -1429,10 +1688,11 @@ export class TodoView {
   drawing(t, all, draw) {
     const { to, next } = this.wire;
     if (!to) return;
-    const ok = to.on ? this.fits(to.on) : to.fresh, ink = ok ? t.accent : to.on ? t.blocked : t.dim, end = to.on ? [next ? to.on.x : to.on.x + to.on.w, to.on.y + to.on.h / 2] : [to.x, to.y], [a, b] = next ? [to.from, end] : [end, to.from], bend = Math.max(24, Math.abs(b[0] - a[0]) / 2);
+    const free = to.fresh ? this.frees() : null, ok = to.on ? this.fits(to.on) : Boolean(free?.ok), why = to.on ? this.wire.tried.why : free?.why, ink = ok ? t.accent : to.on || to.fresh ? t.blocked : t.dim, end = to.on ? [next ? to.on.x : to.on.x + to.on.w, to.on.y + to.on.h / 2] : [to.x, to.y], [a, b] = next ? [to.from, end] : [end, to.from], bend = Math.max(24, Math.abs(b[0] - a[0]) / 2);
     draw(PathBuilder.stroke(1.75).move_to(...a).cubic_bezier_to(b[0], b[1], a[0] + bend, a[1], b[0] - bend, b[1]).build(), ink);
     if (to.on) all.child(div().absolute().left(to.on.x - 2).top(to.on.y - 2).w(to.on.w + 4).h(to.on.h + 4).rounded(10).border_2().border_color(ink));
-    else if (to.fresh) all.child(h_flex().absolute().left(next ? to.x + 4 : to.x - 84).top(to.y - 11).h(22).w(80).justify_center().items_center().rounded(8).text_size(10.5).bg(t.raised).border_1().border_color(t.accent).text_color(t.accent).child("New block"));
+    else if (to.fresh) all.child(h_flex().absolute().left(next ? to.x + 4 : to.x - 84).top(to.y - 11).h(22).w(80).justify_center().items_center().rounded(8).text_size(10.5).bg(t.raised).border_1().border_color(ink).text_color(ink).child("New block"));
+    if (why) all.child(div().absolute().left(Math.max(4, (to.on ? to.on.x : to.x) - (next ? 0 : 84))).top((to.on ? to.on.y + to.on.h : to.y + 11) + 5).w(250).px(8).py(4).rounded(7).whitespace_normal().text_size(10.5).bg(t.raised).border_1().border_color(ink).text_color(ok ? t.foreground : t.blocked).child(why));
   }
 
   /** The names of what a line joins, or null: the start and the end aren't joined by hand. */
@@ -1441,41 +1701,48 @@ export class TodoView {
   /** A line can be clicked, and then taken away. */
   cuts(t, all, lines) {
     for (const l of lines) {
-      const ends = this.ends(l); if (!ends) continue;
+      const ends = l.back ? null : this.ends(l); if (!ends) continue;
       const id = ends.join(">"), on = this.cutting === id;
       l.points.slice(1).forEach(([x, y], i) => {
         const [u, v] = l.points[i], a = i ? 0 : 8, b = i === l.points.length - 2 ? 8 : 0; // the ends belong to the dots
         const box = v === y ? { x: Math.min(u, x) + (u < x ? a : b), y: y - 4, w: Math.abs(x - u) - a - b, h: 8 } : { x: x - 4, y: Math.min(v, y), w: 8, h: Math.abs(y - v) };
-        if (box.w > 0 && box.h > 0) all.child(div().id(`line-${id}-${i}`).absolute().left(box.x).top(box.y).w(box.w).h(box.h).cursor_pointer().tooltip(l.first ? `${plainOf(l.next)}\ncomes after\n${plainOf(l.first)}` : "Click to take this line away").on_click((_e, cx) => { this.cutting = on ? null : id; cx.notify(); }));
+        if (box.w > 0 && box.h > 0) all.child(div().id(`line-${id}-${i}`).absolute().left(box.x).top(box.y).w(box.w).h(box.h).cursor_pointer().tooltip(l.first ? `${plainOf(l.next)}\ncomes after\n${plainOf(l.first)}` : "Click to take this line away").on_click((_e, cx) => { const why = on ? null : doors.fixed(this.board, ...ends); if (why) notify({ title: "This line stays", body: why, level: "info" }); this.cutting = on || why ? null : id; cx.notify(); }));
       });
       if (!on) continue;
       const [[u, v], [x, y]] = l.points.length > 2 ? [l.points[1], l.points[2]] : l.points;
       all.child(div().id("line-cut").absolute().left((u + x) / 2 - 9).top((v + y) / 2 - 9).size(18).flex().items_center().justify_center().rounded(9).cursor_pointer().bg(t.blocked).hover((s) => s.opacity(0.85)).tooltip("Take this line away")
-        .on_click((_e, cx) => { this.cutting = null; cx.spawn((cx) => this.change(cx, (z) => doors.cut(z, ...ends))); cx.notify(); }).child(glyph("close", 9, t.background)));
+        .on_click((_e, cx) => { this.cutting = null; cx.spawn((cx) => this.change(cx, (z) => { const r = doors.cut(z, ...ends); if (typeof r === "string") { notify({ title: "This line stays", body: r, level: "info" }); return null; } return r; })); cx.notify(); }).child(glyph("close", 9, t.background)));
     }
   }
 
   /** What stands in the flow: a to-do, a choice and its options, a card of another process, the start and the end. */
   node(t, n, how) {
-    scale = n.thin ? 0.92 : n.type === "task" || (n.type === "gate" && n.gate.kind !== "and") ? scaleOf(n.w) : 1;
+    scale = n.thin ? 0.92 : n.type === "task" ? scaleOf(n.w) : n.door ? 0.85 + 0.15 * Math.min(1, n.w / t9.DIAMOND.w) : 1;
     try { return this.drawNode(t, n, how); } finally { scale = 1; }
   }
   drawNode(t, n, { hit, near }) {
     if (n.type === "task") return this.card(t, n.card, n.kind, { left: n.left, faded: !hit(n.card) || Boolean(this.only && (this.only !== n.kind || n.left)), near: near.includes(n.card), w: n.w, h: n.h, thin: n.thin });
-    if (n.type === "start") return div().size_full().rounded(6).border_1().border_color(t.muted).bg(t.background);
-    if (n.type === "end") return h_flex().size_full().gap(4).items_center().justify_center().rounded(13).text_size(10.5).border_1().border_color(n.done ? t.ansi2 : t.border).text_color(n.done ? t.ansi2 : t.dim).when(n.done, (e) => e.child(glyph("check", 9, t.ansi2))).child(n.count);
+    if (n.type === "start") return h_flex().size_full().items_center().justify_center().rounded(n.h / 2).border_1().border_color(t.muted).bg(t.background).text_size(10).text_color(t.muted).child("Start");
+    if (n.type === "end") return h_flex().size_full().gap(4).items_center().justify_center().rounded(n.h / 2).text_size(10).border_1().border_color(n.done ? t.ansi2 : t.border).text_color(n.done ? t.ansi2 : t.dim).when(n.done, (e) => e.child(glyph("check", 9, t.ansi2))).child(`End ${n.count}`);
     if (n.type === "ref") return h_flex().id(`ref-${n.card.id}-${n.x}-${n.y}`).size_full().px(8).gap(5).items_center().rounded(8).cursor_pointer().border_1().border_color(t.border).text_size(10.5).text_color(t.muted).hover((s) => s.bg(t.hover)).tooltip(`From another process: ${plainOf(n.card)}`).on_click((_e, cx) => this.show(cx, n.card)).child(this.sign(t, n.kind, 10)).child(div().min_w(0).truncate().child(plainOf(n.card)));
-    const g = n.gate, one = g.kind === "xor", open = !g.picked.length && !n.left;
-    const lit = this.gate?.id === g.id;
-    if (n.thin && n.type === "gate" && g.kind !== "and") return h_flex().id(`gate-${g.id}`).size_full().px(6).gap(6).items_center().rounded(7).cursor_pointer().overflow_hidden().opacity(n.left ? 0.5 : 1).bg(tint(t.accent, open ? "1c" : "0e")).border_1().border_color(tint(t.accent, lit ? "ff" : open ? "b0" : "50")).hover((s) => s.bg(tint(t.accent, "2a"))).tooltip(g.question).on_click((_e, cx) => this.enter(cx, g.id))
-      .child(h_flex().h(15).px(5).flex_none().items_center().rounded(4).bg(t.accent).text_color(t.accent_foreground).text_size(9).font_semibold().child(one ? "XOR" : "OR")).child(div().flex_1().min_w(0).truncate().text_size(size(11.5)).child(g.question));
-    if (n.type === "gate" && g.kind === "and") return h_flex().id(`gate-${g.id}`).size_full().items_center().justify_center().rounded(14).cursor_pointer().opacity(n.left ? 0.5 : 1).bg(tint(t.accent, lit ? "3a" : "1c")).border_1().border_color(tint(t.accent, lit ? "ff" : "80")).text_color(t.accent).text_size(10.5).font_semibold().hover((s) => s.bg(tint(t.accent, "2a"))).tooltip("What comes after it begins when all that leads to it is done").on_click((_e, cx) => this.enter(cx, g.id)).child("AND");
-    if (n.type === "gate") return h_flex().id(`gate-${g.id}`).size_full().px(9).gap(8).items_center().rounded(8).cursor_pointer().overflow_hidden().opacity(n.left ? 0.5 : 1).bg(tint(t.accent, open ? "1c" : "0e")).border_1().border_color(tint(t.accent, open ? "b0" : "50")).hover((s) => s.bg(tint(t.accent, "2a"))).tooltip(`${g.question}\n${one ? "One of them is done" : "One or more of them are done"}: click an option to take it, or this to change it`).on_click((_e, cx) => this.enter(cx, g.id))
-      .child(h_flex().h(18).px(6).flex_none().items_center().rounded(5).bg(t.accent).text_color(t.accent_foreground).text_size(10).font_semibold().child(one ? "XOR" : "OR"))
-      .child(v_flex().flex_1().min_w(0).gap(2).child(div().w_full().whitespace_normal().text_size(size(11.5)).line_height(1.3).max_h(31).overflow_hidden().child(g.question)).when([...g.question].reduce((n, c) => n + (c > "\u1100" ? 2 : 1), 0) < 22 * n.w / t9.NODE.w, (e) => e.child(div().text_size(size(10)).text_color(open ? t.accent : t.dim).child(open ? (!g.options.length ? "Draw lines to its options" : one ? "Choose one" : "Choose one or more") : "Chosen"))));
-    const on = g.picked.includes(n.n), off = g.picked.length > 0 && !on && one;
-    return h_flex().id(`option-${g.id}-${n.n}`).size_full().px(8).gap(6).items_center().rounded(13).cursor_pointer().text_size(11).opacity(off ? 0.5 : 1).bg(on ? tint(t.accent, "26") : t.raised).border_1().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).tooltip(`${t9.labelOf(this.board, g, n.n)}: ${on ? "click to give it back" : "click to take it"}`).on_click((_e, cx) => this.choose(cx, g, n.n))
-      .child(div().size(12).flex().flex_none().items_center().justify_center().rounded(one ? 6 : 3).border_1().border_color(on ? t.accent : t.dim).bg(on ? t.accent : "#00000000").when(on, (e) => e.child(glyph("check", 8, t.accent_foreground)))).child(div().min_w(0).truncate().child(t9.labelOf(this.board, g, n.n)));
+    const g = n.gate, one = g.kind !== "or", open = !g.picked.length && !n.left, lit = this.gate?.id === g.id;
+    if (n.type === "gate" && !n.door) return h_flex().id(`gate-${g.id}`).size_full().items_center().justify_center().rounded(n.h / 2).cursor_pointer().opacity(n.left ? 0.5 : 1).bg(lit ? t.selected : t.background).border_1().border_color(lit ? t.accent : t.muted).text_color(t.muted).text_size(n.thin ? 8.5 : 9.5).font_semibold().hover((s) => s.bg(t.hover)).tooltip("What comes after it begins when all that leads to it is done").on_click((_e, cx) => this.enter(cx, g.id)).child("AND");
+    if (n.type === "gate") {
+      const on = g.rs === "on", asks = this.live.get(`gate:${g.id}`) === "needs", held = g.rs === "held" || asks, turn = open && this.asks(g.id), ink = n.left ? t.dim : held ? t.blocked : on ? t.working : t9.settled(g) ? t.ansi2 : t.accent, hot = lit || held || on || turn;
+      const mute = t9.mute(g), word = held ? "You decide" : on ? "Deciding" : g.picked.length ? (g.kind === "best" ? `Try ${g.after.indexOf(g.won) + 1}` : g.kind === "while" && g.picked.includes(0) ? `Round ${(g.round ?? 0) + 1}` : "Decided") : mute ? "By what?" : turn ? (g.ai ? "Decide" : "You decide") : g.ai ? agentOf(this.decider(g, doors.gateAt(this.board, g.id).idea).agent).short : "Me";
+      const top = { best: `BEST OF ${g.after.length}`, while: `WHILE${g.round ? ` ${g.round}/${g.max ?? t9.ROUNDS}` : ""}`, or: "OR", and: "CHECK", xor: "IF" }[g.kind], plays = turn && g.ai && !on && !mute && !asks;
+      const shape = h_flex().id(`gate-${g.id}`).relative().size_full().items_center().justify_center().cursor_pointer().opacity(n.left ? 0.5 : 1).hover((s) => s.opacity(0.85)).tooltip(`${g.question}${g.why ? `\n${g.why}` : ""}\nClick: who decides it, by what, and its answers`).on_click((_e, cx) => this.enter(cx, g.id))
+        .child(window.paint_path(diamond(n.w, n.h, n.thin, 0), t.raised).absolute().top(0).left(0).size_full()).child(window.paint_path(diamond(n.w, n.h, n.thin, 0), tint(ink, lit ? "38" : hot ? "24" : "12")).absolute().top(0).left(0).size_full()).child(window.paint_path(diamond(n.w, n.h, n.thin, lit ? 1.75 : 1.25), tint(ink, hot ? "ff" : "90")).absolute().top(0).left(0).size_full());
+      const go = (e) => (plays ? e.on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); cx.spawn((cx) => this.letDecide(cx, g.id)); }) : e), mark_ = () => (on && !asks ? spinner(ink, 9) : glyph(plays ? "play" : t9.settled(g) ? "check" : g.kind === "while" ? "reload" : g.ai ? "bot" : "think", 9, ink));
+      if (n.thin) return shape.child(h_flex().size_full().px(13).gap(5).items_center().child(go(div().id(`go-${g.id}`).flex_none().child(mark_()))).child(div().flex_1().min_w(0).truncate().text_size(size(11)).child(g.question)));
+      return shape.child(v_flex().size_full().items_center().justify_center().child(div().h(11).text_size(8).font_semibold().text_color(ink).child(top))
+        .child(div().w(Math.round(n.w * 0.62)).h(30).flex().items_center().justify_center().child(div().w_full().text_center().whitespace_normal().text_size(size(11)).line_height(1.25).max_h(29).overflow_hidden().child(g.question)))
+        .child(go(h_flex().id(`go-${g.id}`).h(15).px(5).gap(3).items_center().rounded(7).text_size(9).text_color(ink).when(plays, (e) => e.bg(tint(ink, "2e")).hover((s) => s.bg(tint(ink, "50"))).tooltip("Let the agent decide now")).child(mark_()).child(word))));
+    }
+    // An answer stands on the line that leaves the question.
+    const on = g.picked.includes(n.n), off = g.picked.length > 0 && !on && one && !(g.kind === "while" && n.n === 1);
+    return h_flex().id(`option-${g.id}-${n.n}`).size_full().px(5).gap(4).items_center().justify_center().rounded(n.h / 2).cursor_pointer().text_size(10.5).opacity(off ? 0.5 : 1).bg(on ? tint(t.ansi2, "24") : "#00000000").text_color(on ? t.ansi2 : t.muted).when(on, (e) => e.font_medium()).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(`${t9.labelOf(this.board, g, n.n)}: ${on ? "click to give it back" : "click to take it"}`).on_click((_e, cx) => this.choose(cx, g, n.n))
+      .when(on, (e) => e.child(glyph("check", 8, t.ansi2))).child(div().min_w(0).truncate().child(t9.labelOf(this.board, g, n.n)));
   }
 
   calendar(t, id, due) {
@@ -1492,38 +1759,50 @@ export class TodoView {
     const known = t9.tagsOf(this.board).filter((x) => !m.tags.includes(x)).slice(0, 8), pulse = this.pulse(t, card, kind), wait = kind === "todo" ? t9.waits(this.board, card) : [], own = t9.stackOf(card), gone = ["gone", "quiet"].includes(this.live.get(t9.link(card).id)), more = t9.asked(card);
     const prior = kind === "todo" ? t9.before(this.board, card) : [], near = t9.related(this.board, card);
     const line = kind === "idea" ? this.timeline(t, card, (full ? this.width : SHEET) - 34) : null, way = kind === "idea" ? null : this.way(t, card);
-    const fate = this.fates(), only = fate.of(card)?.g.kind === "and" ? null : fate.of(card), left = fate.left(card), open_ = kind === "todo" && fate.open(card), choices = kind === "idea" ? t9.gates(card).filter((g) => g.kind !== "and") : [], mine = Boolean(t9.link(card).me);
+    const fate = this.fates(), only = ["and", "best", "while"].includes(fate.of(card)?.g.kind) ? null : fate.of(card), left = fate.left(card), open_ = kind === "todo" && fate.open(card), choices = kind === "idea" ? t9.gates(card).filter((g) => ["xor", "or"].includes(g.kind)) : [], contest = kind === "idea" ? null : t9.contestOf(this.board, card), mine = Boolean(t9.link(card).me);
     const label = (s) => div().text_size(10).font_medium().text_color(t.dim).child(s), well = (e) => e.w_full().min_h(28).px(8).items_center().rounded(8).bg(t.background).border_1().border_color(t.border);
     const pick = (k, text, act, hot = false) => h_flex().id(k).h(22).px(8).items_center().flex_none().rounded(11).cursor_pointer().text_size(10).bg(hot ? t.selected : tint(t.foreground, "14")).text_color(hot ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).on_click((_e, cx) => act(cx)).child(div().min_w(0).truncate().child(text));
-    return v_flex().id("todo-sheet").min_h(0).bg(t.surface).when(!full, (e) => e.w(SHEET).flex_none().border_l_1().border_color(t.border)).when(full, (e) => e.flex_1())
+    // What can be done with it stands first, so that no scrolling is needed for it; `stuck` says why it can't start.
+    const chat = Boolean(t9.link(card).chat), parts = kind === "idea" ? t9.partsOf(this.board, card).length : 0, into = kind === "idea" && this.goes(card), go = kind === "todo" && !mine && !left;
+    const stuck = !go ? null : chat ? "Its questions are still open: answer them, then it can start." : open_ ? `It can start once this is chosen: ${open_.question}` : wait.length ? `It can start after: ${wait.map(plainOf).join(", ")}` : null;
+    const acts = [
+      kind === "idea" && !pulse && button(t, "sheet-shape", busy ? "Opening…" : parts ? "Plan more to-dos" : into ? `Plan it into ${into.slice(0, 24)}` : "Make to-dos of it", (cx) => this.shape(cx, id), { primary: true, iconName: "think" }).tooltip(`${who} asks about it with choices, then shows the to-dos. They are made when you say yes`),
+      kind === "idea" && !parts && button(t, "sheet-block", "By hand", (cx) => this.block(cx, { idea: id }), { iconName: "plus" }).tooltip("Make a block of it yourself"),
+      go && !stuck && button(t, "sheet-run", busy ? "Starting…" : "Start", (cx) => this.launch(cx, id), { primary: true, iconName: "play" }).tooltip(`Start it with ${who}, in this Space`),
+      go && button(t, "sheet-grill", chat ? "To its questions" : busy ? "Opening…" : "Grill me", (cx) => (chat ? this.goTo(cx, card) : this.shape(cx, id)), { iconName: "think", primary: chat }).tooltip(`${who} asks about it with choices, then writes what you settled on this block`),
+      go && !stuck && !this.stacks.has(own) && button(t, "sheet-stack", "Stack", (cx) => this.begin(cx, id), { iconName: "stack" }).tooltip("Start a stack: set up, design, tidy, build, check"),
+      kind === "doing" && gone && button(t, "sheet-again", busy ? "Starting…" : "Start again", (cx) => this.launch(cx, id), { primary: true, iconName: "reload" }),
+      kind === "review" && button(t, "sheet-done", contest && !contest.picked.length ? "Take this one" : "Good: Done", (cx) => this.approve(cx, id), { primary: true, iconName: "check" }),
+      kind === "review" && t9.link(card).rs !== "on" && button(t, "sheet-review", t9.reviewOf(card) ? "Review it again" : "Have it reviewed", (cx) => this.again(cx, id), { iconName: "search" }),
+    ].filter(Boolean);
+    return v_flex().id("todo-sheet").min_h(0).bg(t.surface).when(!full, (e) => e.w(SHEET).flex_none().border_l_1().border_color(t.border)).when(full, (e) => e.flex_1().min_w(0))
       .on_key_down((e, cx) => { if (e.keystroke === "escape") { this.close(); cx.stop_propagation(); cx.notify(); } })
       .child(h_flex().h(36).flex_none().pl(12).pr(6).gap(7).items_center().child(this.sign(t, kind, 12)).child(div().flex_none().text_size(11).font_medium().text_color(t.muted).child(this.board.lanes[lane].title)).when(Boolean(pulse), (e) => e.child(pulse)).child(div().flex_1())
         .child(iconButton(t, "sheet-close", "close", "Close (Esc)", (cx) => { this.close(); cx.notify(); })))
-      .child(v_flex().id("sheet-body").flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(12).gap(9)
+      .child(v_flex().id("sheet-body").w_full().flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(12).gap(9)
         .child(Input.new(i.title).w_full().text_size(13).font_medium().text_color(t.foreground))
-        .when(kind === "idea" && !pulse, (e) => e.child(h_flex().child(button(t, "sheet-shape", busy ? "Opening…" : t9.partsOf(this.board, card).length ? "Plan more to-dos" : this.goes(card) ? `Plan it into ${this.goes(card).slice(0, 24)}` : "Make to-dos of it", (cx) => this.shape(cx, id), { primary: true, iconName: "think" }))).child(div().text_size(10.5).text_color(t.dim).whitespace_normal().child(`${who} asks about it with choices, then shows the to-dos. They are made when you say yes.`)))
-        .when(kind === "idea", (e) => e.child(h_flex().child(button(t, "sheet-block", "Make a block myself", (cx) => this.block(cx, { idea: id }), { iconName: "plus" }))))
+        .when(acts.length > 0, (e) => e.child(h_flex().flex_wrap().gap(6).children(acts))).when(Boolean(stuck), (e) => e.child(div().whitespace_normal().text_size(10.5).text_color(t.dim).child(stuck)))
         .when(kind === "todo", (e) => e.child(label("Who does it")).child(h_flex().gap(4).child(pick("who-agent", "An agent", (cx) => this.edit(cx, id, (_b, c) => c && t9.setLink(c, { me: false })), !mine)).child(pick("who-me", "Me", (cx) => this.edit(cx, id, (_b, c) => c && t9.setLink(c, { me: true })), mine))))
         .when((kind === "todo" && !mine) || (kind === "doing" && gone), (e) => e.children(this.maker(t, card, pick)))
         .when(kind === "idea", (e) => e.child(label("Who plans it and does its to-dos")).children(this.maker(t, card, pick, true)))
         .when(kind !== "done" && !mine, (e) => e.child(label(kind === "idea" ? "When a step of it is made" : "When it is made")).child(h_flex().gap(6).children(this.boxes(t, card))))
         .when(Boolean(t9.reviewOf(card)), (e) => e.child(label("What the review said")).child(div().whitespace_normal().text_size(11.5).text_color(t9.link(card).rs === "held" ? t.blocked : t.muted).child(t9.reviewOf(card))))
-        .when(kind === "review" && t9.link(card).rs !== "on", (e) => e.child(h_flex().child(button(t, "sheet-review", t9.reviewOf(card) ? "Review it again" : "Have it reviewed", (cx) => this.again(cx, id), { iconName: "search" }))))
         .when(kind === "todo" && mine, (e) => e.child(well(div()).py(6).child(Textarea.new(i.result).w_full().text_size(11.5).text_color(t.foreground))).when(!wait.length && !open_ && !left, (x) => x.child(h_flex().child(button(t, "sheet-did", "I did it", (cx) => this.did(cx, id, i.result.value()), { primary: true, iconName: "check" })))))
         .when(kind === "done" && mine, (e) => e.child(h_flex().child(button(t, "sheet-undo", "Not done after all", (cx) => this.edit(cx, id, (b, c) => c && t9.move(b, c.id, t9.laneOf(b, "todo"))), { iconName: "reload" }))))
+        .when(t9.link(card).old, (e) => { const own_ = t9.link(card).id, since = t9.before(this.board, card).map(plainOf).join(", "); return e.child(v_flex().w_full().p(8).gap(6).rounded(8).bg(tint(t.blocked, "18")).child(div().whitespace_normal().text_size(11.5).child(`What this was made from has changed since${since ? ` (it comes after: ${since})` : ""}. Until you say whether it still holds, nothing after it starts by itself.`)).child(h_flex().gap(4).child(pick("old-holds", "It still holds", (cx) => this.holds(cx, own_), true)).child(pick("old-redo", kind === "doing" ? "Stop its agent, and do it again" : "Do it again", (cx) => { this.close(); cx.spawn((cx) => this.redo(cx, own_, null, this.at(), true)); cx.notify(); })))); })
+        .when(kind === "todo" && !left && t9.shaky(this.board, card, fate).length > 0, (e) => e.child(div().whitespace_normal().text_size(10.5).text_color(t.blocked).child(`It doesn't start by itself: say first whether this still holds: ${t9.shaky(this.board, card, fate).map(plainOf).join(", ")}`)))
+        .when(kind === "todo" && left, (e) => e.child(div().whitespace_normal().text_size(10.5).text_color(t.blocked).child(t9.link(card).lost ? "Another try was taken. What this one made stays in its copy of the code." : "It is left out and won't start: what it hangs on wasn't chosen. Take that option, or draw its line to another block.")))
         .when(kind === "todo" && t9.link(card).skip != null, (e) => e.child(v_flex().w_full().p(8).gap(6).rounded(8).bg(tint(t.blocked, "18")).child(div().whitespace_normal().text_size(11.5).child(`An agent said this is no longer needed: ${t9.link(card).skip}`)).child(h_flex().gap(4).child(pick("skip-keep", "Keep it", (cx) => this.edit(cx, id, (_b, c) => c && t9.setLink(c, { skip: null })), true)).child(pick("skip-drop", "Delete it", (cx) => { this.close(); cx.spawn((cx) => this.change(cx, (b) => t9.remove(b, id))); cx.notify(); })))))
         .when(Boolean(t9.link(card).by), (e) => e.child(div().whitespace_normal().text_size(10.5).text_color(t.dim).child(`Came up in: ${this.namely(t9.link(card).by)}`)))
         .when(Boolean(t9.link(card).copy) && kind !== "done", (e) => e.child(div().whitespace_normal().text_size(10.5).text_color(t.dim).child(`In a copy of the code: ${t9.link(card).copy?.at}. It is brought over to your folder with "Good: Done".`)))
+        .when(Boolean(contest), (e) => e.child(h_flex().child(pick("to-contest", `One of ${contest.after.length} tries: ${contest.question}`, (cx) => this.enter(cx, contest.id)))))
         .when(Boolean(only), (e) => e.child(label(only.g.kind === "xor" ? "Only if chosen, one of" : "Only if chosen, one or more of")).child(div().whitespace_normal().text_size(11.5).text_color(t.muted).child(only.g.question)).child(h_flex().flex_wrap().gap(4).children(only.g.options.map((_o, n) => pick(`take-${n}`, t9.labelOf(this.board, only.g, n), (cx) => this.choose(cx, only.g, n), only.g.picked.includes(n)).max_w(280).border_1().border_color(n === only.n ? t.accent : "#00000000")))))
         .when(choices.length > 0, (e) => e.child(label("Choices")).children(choices.map((g) => v_flex().w_full().p(8).gap(6).rounded(8).bg(t.background).border_1().border_color(t.border).child(div().whitespace_normal().text_size(11.5).child(g.question))
           .child(h_flex().flex_wrap().gap(4).children(g.options.map((_o, n) => pick(`g-${g.id}-${n}`, t9.labelOf(this.board, g, n), (cx) => this.choose(cx, g, n), g.picked.includes(n)).max_w(280))))
-          .child(h_flex().gap(4).items_center().children([["xor", "XOR: one"], ["or", "OR: one or more"]].map(([k, s]) => pick(`k-${g.id}-${k}`, s, (cx) => this.edit(cx, id, (b, me) => (t9.setKind(b, g.id, k), me)), g.kind === k))).child(div().flex_1()).child(iconButton(t, `ungate-${g.id}`, "trash", "Take the choice away: all its to-dos count then", (cx) => this.edit(cx, id, (b, me) => (t9.ungate(b, g.id), me)), { color: t.dim }).size(20))))))
-        .when(kind === "todo" && !mine && !left, (e) => e.child(h_flex().gap(8).items_center().child(button(t, "sheet-grill", t9.link(card).chat ? "To its questions" : busy ? "Opening…" : "Grill me", (cx) => (t9.link(card).chat ? this.goTo(cx, card) : this.shape(cx, id)), { iconName: "think" })).child(div().flex_1().min_w(0).whitespace_normal().text_size(10.5).text_color(t.dim).child(`${who} asks about it with choices, then writes what you settled on this block.`))))
-        .when(kind === "todo" && !mine && !t9.link(card).chat && !wait.length && !open_ && !left, (e) => e.child(h_flex().flex_wrap().gap(6).child(button(t, "sheet-run", busy ? "Starting…" : "Start", (cx) => this.launch(cx, id), { primary: true, iconName: "play" })).when(!this.stacks.has(own), (x) => x.child(button(t, "sheet-stack", "Stack", (cx) => this.begin(cx, id), { iconName: "stack" })))))
-        .when(kind === "doing" && gone, (e) => e.child(h_flex().child(button(t, "sheet-again", busy ? "Starting…" : "Start again", (cx) => this.launch(cx, id), { primary: true, iconName: "reload" }))))
+          .child(h_flex().gap(4).items_center().children([["xor", "One of them"], ["or", "One or more"]].map(([k, s]) => pick(`k-${g.id}-${k}`, s, (cx) => this.edit(cx, id, (b, me) => (t9.setKind(b, g.id, k), me)), g.kind === k))).child(div().flex_1()).child(iconButton(t, `ungate-${g.id}`, "trash", "Take the choice away: all its to-dos count then", (cx) => this.edit(cx, id, (b, me) => (t9.ungate(b, g.id), me)), { color: t.dim }).size(20))))))
         .when(Boolean(line), (e) => e.child(label("Progress")).child(line))
         .when(kind === "review" || (kind === "doing" && !gone), (e) => e.child(well(div()).py(6).child(Textarea.new(i.fix).w_full().text_size(11.5).text_color(t.foreground)))
-          .child(h_flex().gap(6).child(button(t, "sheet-fix", busy ? "Sending…" : "Ask its agent", (cx) => { const fix = i.fix.value().trim(); if (fix) { this.launch(cx, id, fix); i.fix.set_value(""); } else i.fix.focus(); }, { iconName: "send" })).when(kind === "review", (x) => x.child(button(t, "sheet-done", "Good: Done", (cx) => this.approve(cx, id), { primary: true, iconName: "check" })))))
+          .child(h_flex().gap(6).child(button(t, "sheet-fix", busy ? "Sending…" : "Ask its agent", (cx) => { const fix = i.fix.value().trim(); if (fix) { this.launch(cx, id, fix); i.fix.set_value(""); } else i.fix.focus(); }, { iconName: "send" }))))
         .when(Boolean(t9.resultOf(card)) && !(mine && kind === "todo"), (e) => e.child(label(mine ? "What came of it" : "What its agent did")).child(div().whitespace_normal().text_size(11.5).text_color(t.muted).child(t9.resultOf(card))))
         .when(more.length > 0, (e) => e.child(label(`Asked ${more.length + 1} times`)).child(v_flex().w_full().gap(1).children([{ text: "The task" }, ...more].map((x, n, all) => {
           const now = n === all.length - 1 && kind === "doing";
@@ -1539,9 +1818,9 @@ export class TodoView {
         .child(h_flex().flex_wrap().gap(4).items_center().children(this.chips(t, card, { ...m, due: null }, true)).child(h_flex().h(22).w(96).px(8).items_center().rounded(11).bg(t.background).border_1().border_color(t.border).child(Input.new(i.tag).w_full().text_size(10.5).text_color(t.foreground))))
         .when(known.length > 0, (e) => e.child(h_flex().flex_wrap().gap(4).children(known.map((x) => pick(`known-${x}`, `+ #${x}`, (cx) => this.tag(cx, id, x)).bg(tint(hue(t, x), "1f")).text_color(hue(t, x))))))
         .child(label("Due date"))
-        .child(h_flex().flex_wrap().gap(5).items_center().child(h_flex().h(26).w(126).pl(4).pr(8).gap(4).items_center().rounded(8).bg(t.background).border_1().border_color(t.border)
+        .child(h_flex().flex_wrap().gap(5).items_center().child(h_flex().h(26).w(116).pl(4).pr(8).gap(4).items_center().rounded(8).bg(t.background).border_1().border_color(t.border)
           .child(iconButton(t, "cal", "calendar", "Pick a day", (cx) => { const d = t9.dateOf(m.due ?? now); this.cal = this.cal ? null : { y: d.getFullYear(), m: d.getMonth() }; this.fit(); cx.notify(); }).size(20)).child(Input.new(i.due).flex_1().min_w(0).text_size(11).text_color(t.foreground)))
-          .children([[0, "Today"], [1, "Tomorrow"], [7, "In a week"]].map(([n, s]) => pick(`in-${n}`, s, (cx) => this.due(cx, id, t9.plus(now, n)), m.due === t9.plus(now, n)))).when(Boolean(m.due), (e) => e.child(pick("no-due", "No date", (cx) => this.due(cx, id, null)))))
+          .children([[0, "Today"], [1, "Tomorrow"], [7, "1 week"]].map(([n, s]) => pick(`in-${n}`, s, (cx) => this.due(cx, id, t9.plus(now, n)), m.due === t9.plus(now, n)))).when(Boolean(m.due), (e) => e.child(pick("no-due", "No date", (cx) => this.due(cx, id, null)))))
         .when(Boolean(this.cal), (e) => e.child(this.calendar(t, id, m.due)))
         .child(label(subs.length ? `Subtasks ${subs.filter((s) => s.done).length}/${subs.length}` : "Subtasks"))
         .children(subs.map((s) => h_flex().id(`sub-${s.at}`).gap(8).items_center().text_size(11.5).text_color(s.done ? t.dim : t.foreground).child(this.tick(t, `st-${s.at}`, s.done, 15, (cx) => this.edit(cx, id, (_b, c) => c && t9.checkSub(c, s.at)))).child(div().flex_1().min_w(0).whitespace_normal().child(s.text)).child(iconButton(t, `sd-${s.at}`, "close", "Remove", (cx) => this.edit(cx, id, (_b, c) => c && t9.dropSub(c, s.at)), { color: t.dim }).size(20))))
@@ -1550,18 +1829,25 @@ export class TodoView {
         .when(this.stacks.has(t9.stackOf(card)), (e) => { const own = t9.stackOf(card), r = this.stacks.get(own).r; return e.child(label("Stack")).child(v_flex().w_full().px(8).py(6).gap(4).rounded(8).bg(t.background).border_1().border_color(t.border).text_size(11)
           .child(h_flex().gap(6).items_center().child(this.badge(t, own)).child(div().flex_1()).child(pick("stack-off", "Take off", (cx) => this.edit(cx, id, (_b, c) => c && t9.setStack(c, null))).tooltip("The branch and its files stay")))
           .children([`${r.machine ?? "This computer"} · ${r.agent}`, r.branch, r.work].filter(Boolean).map((s, n) => div().id(`stack-at-${n}`).truncate().text_size(10).text_color(t.dim).tooltip(s).child(s)))); })
-        .child(h_flex().flex_wrap().gap(6).child(button(t, "todo-copy", this.sent.get(id) === "copied" ? "Copied" : "Copy", (cx) => this.copy(cx, id), { iconName: "copy" })).child(div().flex_1()).child(button(t, "todo-delete", "Delete", (cx) => { this.close(); cx.spawn((cx) => this.change(cx, (b) => t9.remove(b, id))); cx.notify(); }, { danger: true, iconName: "trash" }))));
+        .child(h_flex().flex_wrap().gap(6).child(button(t, "todo-copy", this.sent.get(id) === "copied" ? "Copied" : "Copy", (cx) => this.copy(cx, id), { iconName: "copy" })).child(div().flex_1()).child(button(t, "todo-delete", "Delete", (cx) => { if (["doing", "review"].includes(kind) && this.agentAt(card)) this.deleting = id; else this.erase(cx, card); cx.notify(); }, { danger: true, iconName: "trash" })))
+        .when(this.deleting === id, (e) => e.child(v_flex().w_full().p(8).gap(6).rounded(8).bg(tint(t.blocked, "18")).child(div().whitespace_normal().text_size(11.5).child(`Its agent is still there. ${t9.link(card).copy ? `What it changed stays in its copy: ${t9.link(card).copy.at}` : "The files it changed stay."}`)).child(h_flex().flex_wrap().gap(4).child(pick("delete-stop", "Stop its agent and delete", (cx) => this.erase(cx, card, true), true)).child(pick("delete-only", "Delete only the block", (cx) => this.erase(cx, card))).child(pick("delete-not", "Keep it", (cx) => { this.deleting = null; cx.notify(); }))))));
+  }
+  /** Deletes a block, and stops the agent at it when the person says so. */
+  erase(cx, card, stop = false) {
+    this.close(); this.dismiss(card);
+    cx.spawn(async (cx) => { const own = t9.link(card).id; await this.change(cx, (b) => { const c = own ? t9.cardsOf(b).find((x) => t9.link(x).id === own) : t9.find(b, card.id)?.card; return c ? t9.remove(b, c.id) : null; }); if (stop && !this.cardOf(own) && this.agentAt(card)) this.shut(t9.link(card).run); });
+    cx.notify();
   }
 
-  autoButton(t) {
+  autoButton(t, short) {
     const on = this.going(), good = on ? [] : this.waiting().good, can = on ? [] : this.able(), names = (x) => x.map(plainOf).join(", ");
     const tip = on ? "It runs: what comes after a finished block starts by itself, up to one with Me. Click: nothing new starts" : [good.length && `Good, and done with this click: ${names(good)}`, can.length && `Starts now: ${names(can)}`, "Then it goes on by itself, and stops at a block with Me until you click again"].filter(Boolean).join("\n");
     return h_flex().id("todo-auto").h(24).px(8).gap(5).flex_none().items_center().rounded(7).cursor_pointer().text_size(11).font_medium().bg(on ? t.accent : tint(t.accent, good.length ? "3a" : "14")).text_color(on ? t.background : t.accent).hover((x) => x.opacity(0.8)).tooltip(tip)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.auto(cx)).child(this.resuming || on ? spinner(on ? t.background : t.accent, 10) : glyph("play", 10, t.accent)).child(on ? "Auto start: on" : good.length ? "Auto start: go on" : "Auto start");
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.auto(cx)).child(this.resuming || on ? spinner(on ? t.background : t.accent, 10) : glyph("play", 10, t.accent)).when(!short, (e) => e.child(on ? "Auto start: on" : good.length ? "Auto start: go on" : "Auto start"));
   }
 
   bar(t, folded) {
-    const lanes = this.board.lanes, count = (k) => lanes[t9.laneOf(this.board, k)]?.cards.length ?? 0, p = prefs(), last = t9.doneLane(this.board), wide = this.width >= 660, space = active(), doneN = count("done");
+    const lanes = this.board.lanes, count = (k) => lanes[t9.laneOf(this.board, k)]?.cards.length ?? 0, p = prefs(), wide = this.width >= 660, tiny = this.width < 430, hidden = !folded && this.covered(), space = active(), doneN = count("done");
     const line = ["todo", "doing", "review"].filter(count).map((k) => `${count(k)} ${{ todo: "to do", doing: "doing", review: "to review" }[k]}`).concat(doneN ? `${doneN} done` : []).join(" · ");
     // Folded, the bar tells what waits for the person and what is being done.
     const next = folded ? ["review", "doing"].flatMap((k) => lanes[t9.laneOf(this.board, k)].cards.map((c) => [c, k])).slice(0, this.width >= 900 ? 3 : 2) : [];
@@ -1569,17 +1855,16 @@ export class TodoView {
       .on_mouse_down("left", (e, cx) => { if (e.click_count === 2) this.zoom(cx, !prefs().zoomed); })
       .child(h_flex().id("todo-fold").h(26).px(6).gap(7).min_w(0).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(folded ? "Show the board" : "Fold").on_click((_e, cx) => this.fold(cx, !folded))
         .child(glyph(folded ? "right" : "down", 9, t.dim)).child(glyph("kanban", 14, t.muted)).child(div().min_w(0).max_w(220).truncate().font_semibold().child(space?.name ?? "TODO")).when(Boolean(space?.machine), (e) => e.child(h_flex().gap(3).flex_none().items_center().text_size(10).text_color(t.dim).child(glyph("server", 10, t.dim)).child(space.machine))))
-      .when(wide || folded, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(line)))
+      .when(folded && this.width >= 520, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(line)))
       .child(h_flex().flex_1().min_w(0).gap(6).overflow_hidden().children(next.map(([c, k]) => h_flex().id(`next-${c.id}`).h(24).min_w(0).max_w(300).px(8).gap(6).items_center().rounded(7).cursor_pointer().bg(tint(t.foreground, "0c")).hover((s) => s.bg(t.hover)).text_size(11)
         .on_click((_e, cx) => { this.fold(cx, false); if (this.open !== c.id) this.show(cx, c); }).child(this.sign(t, k, 10)).child(div().min_w(0).truncate().child(plainOf(c))).children(this.news(t, c, k).slice(0, 1)))))
-      .when(!folded && wide, (e) => e.child(h_flex().h(24).w(130).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(11).text_color(t.foreground))))
+      .when(!folded && (wide || Boolean(this.filter.value())), (e) => e.child(h_flex().h(24).w(wide ? 130 : 90).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(11).text_color(t.foreground))))
       .when(!folded, (e) => e.child(iconButton(t, "todo-hide", "eye-off", p.hideDone ? "Show what is done" : "Hide what is done", (cx) => { save({ hideDone: !p.hideDone }); cx.notify(); }, { on: p.hideDone }))
-        .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" }))
-        .when(doneN > 0, (x) => x.child(iconButton(t, "todo-clear", "trash", `Delete the ${doneN} finished`, (cx) => this.clear(cx, last), { color: this.sure ? t.blocked : null, on: Boolean(this.sure) }))))
-      .child(this.autoButton(t))
+        .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" })))
+      .child(this.autoButton(t, tiny))
       .child(h_flex().id("todo-boss").h(24).px(8).gap(5).flex_none().items_center().rounded(7).cursor_pointer().text_size(11).bg(tint(t.accent, this.boss() ? "26" : "14")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip("Ask about this board, or have it changed: a chat that knows every card and agent here")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.openBoss(cx)).child(this.hiring ? spinner(t.accent, 11) : glyph("bot", 13, t.accent)).when(this.width >= 760, (x) => x.child("Manager")))
-      .child(iconButton(t, "todo-new", "plus", "Write an idea", (cx) => this.start(cx)))
+      .when(folded || hidden, (e) => e.child(iconButton(t, "todo-new", "plus", "Write an idea", (cx) => this.start(cx)))) // else it is over the ideas
       .child(iconButton(t, "todo-zoom", p.zoomed ? "shrink" : "expand", p.zoomed ? "Back to its size" : "Fill the main area", (cx) => this.zoom(cx, !p.zoomed), { on: p.zoomed }));
   }
 
@@ -1590,19 +1875,23 @@ export class TodoView {
     cx.spawn((cx) => this.change(cx, (b) => { const gone = b.lanes[lane]?.cards ?? []; if (b.lanes[lane]) b.lanes[lane].cards = []; for (const c of gone) t9.keepGates(b, c); return null; }));
   }
 
+  /** Do the open details stand over the whole board? */
+  covered() { return Boolean(this.open || this.gate || this.late) && this.width < SHEET + 420; }
+
   render() {
-    const t = theme(), p = prefs(), folded = p.folded, found = this.open ? t9.find(this.board, this.open) : null, door = !found && this.gate ? doors.gateAt(this.board, this.gate.id) : null, full = Boolean(found || door) && this.width < SHEET + 420;
+    const t = theme(), p = prefs(), folded = p.folded, found = this.open ? t9.find(this.board, this.open) : null, door = !found && this.gate ? doors.gateAt(this.board, this.gate.id) : null, full = Boolean(found || door || this.late) && this.width < SHEET + 420;
     const root = v_flex().id("tern-todo").relative().size_full().overflow_hidden().rounded(12).bg(t.background).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground).on_size_change((s, cx) => this.resized(s, cx)).child(this.bar(t, folded));
     if (folded) return root;
     const lanes = full ? null : this.lanes(t);
     root.child(div().h(1).w_full().flex_none().bg(t.border)).when(Boolean(this.problem), (e) => e.child(div().px(12).py(4).text_size(10.5).text_color(t.blocked).child(this.problem)))
-      .child(h_flex().flex_1().min_h(0).items_stretch().when(!full, (e) => e.child(lanes)).when(Boolean(found), (e) => e.child(this.sheet(t, found, full))).when(Boolean(door), (e) => e.child(this.gateSheet(t, door, full))));
+      .child(h_flex().flex_1().min_h(0).items_stretch().when(!full, (e) => e.child(lanes)).when(Boolean(found), (e) => e.child(this.sheet(t, found, full))).when(Boolean(door), (e) => e.child(this.gateSheet(t, door, full))).when(Boolean(this.late), (e) => e.child(this.lateSheet(t, full))));
     // The lower edge sets the height, like the edge between two panes. A double click: the usual height.
     if (!p.zoomed) root.child(div().id("todo-edge").absolute().left(0).right(0).bottom(0).h(6).cursor_row_resize().hover((s) => s.bg(tint(t.accent, "80"))).when(Boolean(this.edge), (e) => e.bg(tint(t.accent, "80")))
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) return this.tall(cx, HEIGHT); this.edge = { y: e.position.y, from: this.height }; })
       .on_window_mouse_move((e, cx) => { const g = this.edge; if (!g) return; if (e.pressed_button !== "left") { this.edge = null; return cx.notify(); } this.tall(cx, g.from + (e.position.y - g.y) / zoom()); })
       .on_window_mouse_up("left", (_e, cx) => { if (this.edge) { this.edge = null; cx.notify(); } }));
-    if (this.menu) root.child(this.pickList(t));
+    const list = this.menu?.startsWith("add:") ? (full ? null : this.addMenu(t)) : this.menu ? this.pickList(t) : null;
+    if (list) root.child(list);
     return root;
   }
 }

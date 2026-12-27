@@ -29,8 +29,14 @@ export function dayFrom(word, today) {
   return day && between(today, day) < -60 ? real(y + 1, +m[1], +m[2]) : day; // "1/5" in December is next year's
 }
 
+// A board is asked the same things thousands of times while it is drawn. So what a text or a card's lines say is read once and
+// kept until they are others; it is frozen, as all who ask get the same.
+const frozen_ = (x) => { if (x && typeof x === "object" && !Object.isFrozen(x)) { Object.freeze(x); Object.values(x).forEach(frozen_); } return x; };
+const byText = (read) => { const had = new Map(); return (text) => { let v = had.get(text); if (v === undefined) { if (had.size > 2000) had.clear(); had.set(text, v = frozen_(read(text))); } return v; }; };
+const byBody = (read) => { const had = new WeakMap(); return (card) => { const b = card.body, was = had.get(card); if (was && was.lines.length === b.length && was.lines.every((l, i) => l === b[i])) return was.is; const is = frozen_(read(card)); had.set(card, { lines: [...b], is }); return is; }; };
+
 /** What a card's text holds, as Tern reads it: `#tags`, a due date (`due:2026-12-31`, `📅 …` or `@{…}`), the rest. */
-export function meta(text) {
+export const meta = byText((text) => {
   const tags = []; let due = null;
   const plain = text.replace(/(^|\s)(?:#([\p{L}\p{N}_/-]+)|(?:due:|📅 *|@\{)(\d{4}-\d\d-\d\d)\}?)(?=\s|$)/giu, (all, sp, tag, day) => {
     if (tag) { if (/^\d+$/.test(tag)) return all; if (!tags.includes(tag)) tags.push(tag); return sp; }
@@ -40,7 +46,7 @@ export function meta(text) {
     return sp;
   }).replace(/\s+/g, " ").trim();
   return { plain, tags, due };
-}
+});
 export const compose = ({ plain, tags, due }) => [plain, ...tags.map((t) => `#${t}`), ...(due ? [`due:${due}`] : [])].filter(Boolean).join(" ");
 export const tagOf = (text) => text.trim().replace(/^#+/, "").replace(/\s+/g, "-").replace(/[^\p{L}\p{N}_/-]/gu, "").slice(0, 40);
 /** Every category on the board, in the order it shows. */
@@ -114,7 +120,8 @@ export function write(board) {
 
 const KINDS = [["idea", /^(ideas?|inbox|backlog|아이디어)$/i], ["todo", /^(todo|to-do|to do|next|할\s*일)$/i], ["doing", /^(doing|in progress|진행\s*중?)$/i], ["review", /^(review(\s*\/\s*fix)?|fix|검토|재검토|수정)$/i], ["done", /^(done|complete|completed|finished|closed|shipped|완료)$/i]];
 /** Which stage a lane is, by its name; null: one of the person's own. */
-export const kindOf = (lane) => KINDS.find(([, re]) => re.test(lane?.title.trim() ?? ""))?.[0] ?? null;
+const kindBy = byText((title) => KINDS.find(([, re]) => re.test(title))?.[0] ?? null);
+export const kindOf = (lane) => kindBy(lane?.title.trim() ?? "");
 export const laneOf = (board, kind) => board.lanes.findIndex((l) => kindOf(l) === kind);
 /** The lane finished cards belong in: the first with such a name. */
 export const doneLane = (board) => laneOf(board, "done");
@@ -173,6 +180,8 @@ export function remove(board, id) {
   board.lanes[f.lane].cards.splice(f.at, 1);
   if (kindOf(board.lanes[f.lane]) !== "idea") keepGates(board, f.card);
   tidyOption(board, own.in);
+  // The first block of a loop goes: the next ones are its first.
+  if (own.id && cardsOf(board).flatMap((c) => gates(c)).some((g) => heads(own, g))) for (const c of cardsOf(board)) if (link(c).after.includes(own.id) && !link(c).in) setLink(c, { in: own.in, loop: own.loop });
   // A choice that came after it comes after what was before it.
   if (own.id) for (const c of cardsOf(board)) { const had = gates(c); if (had.some((g) => g.after.includes(own.id))) setGates(c, had.map((g) => ({ ...g, after: [...new Set(g.after.flatMap((x) => (x === own.id ? own.after : [x])))] }))); }
   if (own.id) for (const c of cardsOf(board)) { const l = link(c); if (l.after.includes(own.id)) setLink(c, { after: [...new Set(l.after.flatMap((x) => (x === own.id ? own.after : [x])))] }); }
@@ -182,7 +191,7 @@ export function remove(board, id) {
 /** A card's lines below its first: tasks among them are subtasks, the rest its notes. */
 export const subs = (card) => card.body.map((l, i) => { const m = SUB.exec(l); return m ? { at: i, done: isDone(m[2]), text: m[4] } : null; }).filter(Boolean);
 const STACK = /^\s*<!-- stack:([a-z0-9]+) -->\s*$/; // the card's stack (stack.js), out of a reader's sight
-const LINK = /^\s*<!-- flow((?: [a-z]+=[^\s>]*)*) -->\s*$/, GATE = /^\s*<!-- gate id=(\S+) kind=(xor|or|and) after=(\S*) picked=(\S*) \| (.*) -->\s*$/, ASKED = /^\s*<!-- asked at=(\d*) turn=(\d*) run=([^\s>]*) \| (.*) -->\s*$/, RESULT = /^\s*<!-- result \| (.*) -->\s*$/, REVIEW = /^\s*<!-- review \| (.*) -->\s*$/, own = (l) => STACK.test(l) || REVIEW.test(l) || RESULT.test(l) || LINK.test(l) || ASKED.test(l) || GATE.test(l);
+const LINK = /^\s*<!-- flow((?: [a-z]+=[^\s>]*)*) -->\s*$/, GATE = /^\s*<!-- gate id=(\S+) kind=(xor|or|and|while|best) after=(\S*) picked=(\S*)((?: [a-z]+=[^\s>]*)*) \| (.*) -->\s*$/, ASKED = /^\s*<!-- asked at=(\d*) turn=(\d*) run=([^\s>]*) \| (.*) -->\s*$/, RESULT = /^\s*<!-- result \| (.*) -->\s*$/, REVIEW = /^\s*<!-- review \| (.*) -->\s*$/, own = (l) => STACK.test(l) || REVIEW.test(l) || RESULT.test(l) || LINK.test(l) || ASKED.test(l) || GATE.test(l);
 export const stackOf = (card) => card.body.map((l) => STACK.exec(l)?.[1]).find(Boolean) ?? null;
 export function setStack(card, id) { card.body = card.body.filter((l) => !STACK.test(l)); if (id) card.body.push(`  <!-- stack:${id} -->`); return card; }
 export const notes = (card) => card.body.filter((l) => !SUB.test(l) && !own(l)).map((l) => l.replace(/^(\t| {1,4})/, "")).join("\n").trim();
@@ -211,23 +220,25 @@ export function addNote(card, text) { const had = notes(card), more = String(tex
 // stands: `rs` (on, ok, held: the person has to look), `rev` its terminal, `rat` since when, `tries` how often it was sent back.
 // `who`: the agent that is or was at the card, `ran` what it ran on; `pick`: who the person wants for it, `<agent>:<model>#<effort>`.
 // `part`: the card it came up in (`by`) gave it away as a part of its own work.
-// `stale`: what its agent said it did is from before the last fix.
+// `lost`: it was one of several tries at the same, and another was taken.
+// `stale`: what its agent said it did is from before the last fix. `old`: it was begun, and what it was made from has changed since: the
+// person says whether it still holds. `redo`: it was done once and is to be done again.
 
 export const newId = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
 export const cardsOf = (board) => board.lanes.flatMap((l) => l.cards);
 // Text and records in a link are written as one word.
 const open = (x) => { try { return x ? JSON.parse(decodeURIComponent(x)) : null; } catch { return null; } }, shut = (x) => (x == null ? "" : encodeURIComponent(JSON.stringify(x)).replaceAll("--", "-%2D"));
-export function link(card) {
+export const link = byBody((card) => {
   const m = card.body.map((l) => LINK.exec(l)?.[1]).find((x) => x != null) ?? "", v = Object.fromEntries(m.trim().split(" ").filter(Boolean).map((x) => { const at = x.indexOf("="); return [x.slice(0, at), x.slice(at + 1)]; }));
-  return { id: v.id || null, after: v.after ? v.after.split(",") : [], near: v.near ? v.near.split(",") : [], in: v.in || null, into: v.into || null, from: v.from || null, n: Number(v.n) || 0, chat: v.chat || null, run: v.run || null, did: v.did || null, at: Number(v.at) || 0, on: Number(v.on) || 0, keep: v.keep || null,
-    by: v.by || null, found: v.found ? v.found.split(",") : [], skip: open(v.skip), copy: open(v.copy), turn: Number(v.turn) || 0, fresh: Boolean(v.fresh), me: Boolean(v.me), part: Boolean(v.part), who: v.who || null, ran: open(v.ran), pick: open(v.pick), dir: open(v.dir),
-    look: v.look || null, ai: v.ai || null, rs: v.rs || null, rev: v.rev || null, rat: Number(v.rat) || 0, tries: Number(v.tries) || 0, stale: Boolean(v.stale) };
-}
+  return { id: v.id || null, after: v.after ? v.after.split(",") : [], near: v.near ? v.near.split(",") : [], in: v.in || null, loop: v.loop || null, into: v.into || null, from: v.from || null, n: Number(v.n) || 0, chat: v.chat || null, run: v.run || null, did: v.did || null, at: Number(v.at) || 0, on: Number(v.on) || 0, keep: v.keep || null,
+    by: v.by || null, found: v.found ? v.found.split(",") : [], skip: open(v.skip), copy: open(v.copy), turn: Number(v.turn) || 0, fresh: Boolean(v.fresh), me: Boolean(v.me), part: Boolean(v.part), pass: Boolean(v.pass), lost: Boolean(v.lost), who: v.who || null, ran: open(v.ran), pick: open(v.pick), dir: open(v.dir),
+    look: v.look || null, ai: v.ai || null, rs: v.rs || null, rev: v.rev || null, rat: Number(v.rat) || 0, tries: Number(v.tries) || 0, stale: Boolean(v.stale), old: Boolean(v.old), redo: Boolean(v.redo) };
+});
 export function setLink(card, change) {
   const v = { ...link(card), ...change };
   v.id ??= newId();
   card.body = card.body.filter((l) => !LINK.test(l));
-  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "part", "who", "ran", "pick", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "part", "stale"].includes(k) ? (v[k] ? 1 : "") : ["dir", "skip", "copy", "ran", "pick"].includes(k) ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
+  card.body.push(`  <!-- flow${["id", "after", "near", "from", "in", "loop", "into", "n", "chat", "run", "did", "at", "on", "keep", "by", "found", "skip", "copy", "turn", "fresh", "me", "part", "pass", "lost", "who", "ran", "pick", "dir", "look", "ai", "rs", "rev", "rat", "tries", "stale", "old", "redo"].map((k) => { const x = Array.isArray(v[k]) ? v[k].join(",") : ["fresh", "me", "part", "pass", "lost", "stale", "old", "redo"].includes(k) ? (v[k] ? 1 : "") : ["dir", "skip", "copy", "ran", "pick"].includes(k) ? shut(v[k]) : v[k]; return x ? ` ${k}=${x}` : ""; }).join("")} -->`);
   return card;
 }
 /** What its agent said it did, for the to-dos after it, or "". Commands stay as they are: only what would end the comment changes. */
@@ -278,11 +289,23 @@ export function promptsIn(screen) {
 const byLink = (board) => new Map(cardsOf(board).map((c) => [link(c).id, c]).filter(([id]) => id));
 const over = (board) => { const l = board.lanes[doneLane(board)]?.cards ?? []; return (c) => done(c) || l.includes(c); };
 /** The choices of a process, kept on its idea: {id, kind, after, picked, question, options}. The to-dos of option n have
- *  `in=<id>:<n>`. xor: one option is taken; or: one or more. What isn't taken is left out. */
-export const gates = (idea) => idea.body.map((l) => GATE.exec(l)).filter(Boolean).map((m) => { const [question, ...options] = m[5].split(" || "); return { id: m[1], kind: m[2], after: m[3] ? m[3].split(",") : [], picked: m[4] ? m[4].split(",").map(Number) : [], question, options }; });
+ *  `in=<id>:<n>`. xor: one option is taken; or: one or more. What isn't taken is left out. while: the blocks of option 0 are done first,
+ *  then it is asked: yes (0) has them done again, no (1) goes on. It stands at 0 while they are done, also the first time. `round`: how often it went round, `max`: how often
+ *  an agent may send it round. `ai`: an agent decides, by what `say` tells it (judge.js); `rs` (on, held: the person has to), its
+ *  terminal `rev`, since when `rat`, `pick` who, and `why` it decided so. An AND with `ai` is only passed when the agent says so.
+ *  best: the blocks in `after` all try the same, side by side; the best of them is taken (`won`, its id) and the others are left out (`lost`). */
+const gatesIn = byBody((idea) => idea.body.map((l) => GATE.exec(l)).filter(Boolean).map((m) => {
+  const [question, ...options] = m[6].split(" || "), v = Object.fromEntries(m[5].trim().split(" ").filter(Boolean).map((x) => { const at = x.indexOf("="); return [x.slice(0, at), x.slice(at + 1)]; }));
+  for (const k of ["round", "max", "rat"]) if (v[k]) v[k] = Number(v[k]) || 0;
+  for (const k of ["say", "why", "pick"]) if (v[k]) v[k] = open(v[k]) ?? undefined;
+  if (v.ai) v.ai = true;
+  return { id: m[1], kind: m[2], after: m[3] ? m[3].split(",") : [], picked: m[4] ? m[4].split(",").map(Number) : m[2] === "while" && !v.round ? [0] : [], question, options, ...v };
+}));
+/** Its own copies: they are changed, and then set again. */
+export const gates = (idea) => gatesIn(idea).map((g) => ({ ...g, after: [...g.after], picked: [...g.picked], options: [...g.options] }));
 export function setGates(idea, list) {
   const safe = (x) => x.replace(/\s+/g, " ").replace(/--+/g, "—").replace(/>/g, "›").replace(/\|\|+/g, "|").trim();
-  idea.body = [...idea.body.filter((l) => !GATE.test(l)), ...list.map((g) => `  <!-- gate id=${g.id} kind=${g.kind} after=${g.after.join(",")} picked=${g.picked.join(",")} | ${[g.question, ...g.options].map(safe).join(" || ")} -->`)];
+  idea.body = [...idea.body.filter((l) => !GATE.test(l)), ...list.map((g) => `  <!-- gate id=${g.id} kind=${g.kind} after=${g.after.join(",")} picked=${g.picked.join(",")}${["ai", "round", "max", "won", "rs", "rev", "rat", "pick", "say", "why"].map((k) => (g[k] ? ` ${k}=${k === "ai" ? 1 : ["pick", "say", "why"].includes(k) ? shut(g[k]) : g[k]}` : "")).join("")} | ${[g.question, ...g.options].map(safe).join(" || ")} -->`)];
   return idea;
 }
 /** An option's name: its own, or that of the to-dos behind it. */
@@ -303,58 +326,171 @@ export function tidyOption(board, at) {
 export function fates(board) {
   const all = byLink(board), end = over(board), kinds = new Map(board.lanes.flatMap((l) => l.cards.map((c) => [c, kindOf(l)]))), gate = new Map(cardsOf(board).flatMap((c) => gates(c)).map((g) => [g.id, g])), known = new Map();
   let cut = false;
-  const of = (c) => { const [id, n] = (link(c).in ?? "").split(":"); return gate.has(id) ? { g: gate.get(id), n: Number(n) } : null; };
+  const of = (c) => { const [id, n] = (link(c).in ?? "").split(":"); return gate.has(id) ? { g: gate.get(id), n: Number(n) } : null; }, ring = (c) => { const { loop } = link(c); return loop && gate.has(loop) ? gate.get(loop) : null; };
   const none = (ids, path) => { const list = ids.map((x) => all.get(x)).filter(Boolean); return list.length > 0 && list.every((x) => left(x, path)); };
+  const bodies = new Map(), body = (g) => bodies.get(g.id) ?? bodies.set(g.id, bodyOf(board, g).map((c) => link(c).id).filter(Boolean)).get(g.id);
   const left = (c, path = new Set()) => {
     if (known.has(c)) return known.get(c);
     if (path.has(c)) { cut = true; return false; }
     path.add(c);
-    const o = of(c), v = !end(c) && !["doing", "review"].includes(kinds.get(c)) && Boolean((o && ((o.g.picked.length && !o.g.picked.includes(o.n)) || none(o.g.after, path))) || none(link(c).after, path));
+    const o = of(c), w = ring(c), v = !end(c) && !["doing", "review"].includes(kinds.get(c)) && Boolean(link(c).lost || (w && w.picked.length > 0 && !w.picked.includes(0)) || (o && ((o.g.picked.length && !o.g.picked.includes(o.n) && !(o.g.kind === "while" && o.n === 1)) || none(o.g.after, path) || (o.g.kind === "while" && o.n === 1 && !o.g.picked.includes(1) && none(body(o.g), path)))) || none(link(c).after, path));
     path.delete(c);
     if (!path.size || !cut) known.set(c, v); // what was said inside a circle may be only half of it
     if (!path.size) cut = false;
     return v;
   };
-  return { all, end, left: (c) => left(c), gone: (g) => none(g.after, new Set()), of, open: (c) => { const o = of(c); return o && !o.g.picked.length ? o.g : null; } };
+  return { all, end, left: (c) => left(c), gone: (g) => none(g.after, new Set()) || (g.kind === "while" && !g.picked.includes(1) && none(body(g), new Set())), of, open: (c) => { const o = of(c); return o && (!o.g.picked.length || (o.g.kind === "while" && o.n === 1 && !o.g.picked.includes(1))) ? o.g : ring(c) && !ring(c).picked.length ? ring(c) : null; } };
+}
+/** Is this one of a loop's first blocks? One that hangs on another question besides has the loop in `loop`: `in` says what it hangs on. */
+export const heads = (l, g) => g.kind === "while" && (l.in === `${g.id}:0` || l.loop === g.id);
+/** What a loop does again and again: its first blocks and all that comes after them, but not what comes after its no. */
+export function bodyOf(board, g) {
+  if (g.kind !== "while") return [];
+  const links = cardsOf(board).map((c) => [c, link(c)]), all = cardsOf(board).flatMap((c) => gates(c)).filter((x) => x.id !== g.id);
+  const reach = (n) => {
+    const out = new Set(), next = links.filter(([, l]) => (n ? l.in === `${g.id}:${n}` : heads(l, g)));
+    while (next.length) { const [c, { id }] = next.pop(); if (out.has(c)) continue; out.add(c); if (!id) continue; const on = all.filter((x) => x.after.includes(id)).map((x) => x.id), inner = all.filter((x) => heads(link(c), x)).map((x) => `${x.id}:1`); next.push(...links.filter(([, l]) => l.after.includes(id) || (l.in && (on.includes(l.in.split(":")[0]) || inner.includes(l.in))))); }
+    return out;
+  };
+  const off = reach(1); return [...reach(0)].filter((c) => !off.has(c));
+}
+/** The innermost loop a card is in, or null. */
+export const loopOf = (board, card) => cardsOf(board).flatMap((c) => gates(c)).filter((g) => g.kind === "while").map((g) => ({ g, body: bodyOf(board, g) })).filter((x) => x.body.includes(card)).sort((a, b) => a.body.length - b.body.length)[0]?.g ?? null;
+const inside = (board, g, body = bodyOf(board, g)) => { const ids = body.map((c) => link(c).id).filter(Boolean); return cardsOf(board).flatMap((c) => gates(c)).filter((x) => x.id !== g.id && x.after.some((y) => ids.includes(y))); };
+/** Is it decided, and not to be decided again? */
+export const settled = (g) => (g.kind === "while" ? g.picked.includes(1) : g.picked.length > 0);
+const clear = (g) => { delete g.won; for (const k of ["rs", "rev", "rat", "why"]) delete g[k]; return g; };
+/** Is something in these cards' process still to be decided that no block waits for: another round, or an agent's word? */
+export const undecided = (board, cards, f = fates(board)) => cards.flatMap((c) => gates(c)).some((g) => (["while", "best"].includes(g.kind) || g.ai) && !settled(g) && !f.gone(g));
+/** The choices, loops and checks it has come to: all before them is done, and nobody has decided yet. */
+export function asking(board, f = fates(board)) {
+  return cardsOf(board).flatMap((c) => gates(c)).filter((g) => {
+    if (g.picked.length || (g.kind === "and" && !g.ai) || f.gone(g)) return false;
+    const prior = g.after.map((x) => f.all.get(x)).filter(Boolean); if (!prior.length && !cardsOf(board).some((c) => link(c).in?.startsWith(`${g.id}:`))) return false;
+    if (g.kind === "best" && !prior.some((c) => !f.left(c))) return false;
+    return prior.every((c) => (f.end(c) || f.left(c) || (g.kind === "best" && tried(board, c))) && !link(c).old) && !bodyOf(board, g).some((c) => ["doing", "review"].includes(stage(board, c)) || link(c).old);
+  });
+}
+/** One of several tries is made: its agent said what it did. */
+const tried = (board, c) => stage(board, c) === "review" && Boolean(resultOf(c)) && !link(c).stale && !link(c).old;
+/** What compares this try with others, or null. */
+export const contestOf = (board, card) => { const { id } = link(card); return (id && cardsOf(board).flatMap((c) => gates(c)).find((g) => g.kind === "best" && g.after.includes(id))) || null; };
+/** One of the tries is taken: the others are left out, with what they made in their copies. A string: why it can't. */
+export function win(board, id, n, why = "") {
+  const home = cardsOf(board).find((c) => gates(c).some((x) => x.id === id)), g = home && gates(home).find((x) => x.id === id), all = byLink(board), end = over(board), list = g ? g.after.map((x) => all.get(x)) : [], best = list[n], named = (c) => `"${meta(c.text).plain}"`;
+  if (!g || !best) return "It is gone";
+  if (g.picked.length) return "The best was taken already";
+  const busy = list.find((c) => c && stage(board, c) === "doing"); if (busy) return `${named(busy)} is still at work`;
+  if (!end(best) && !tried(board, best)) return `${named(best)} isn't made yet`;
+  setGates(home, gates(home).map((x) => (x.id === id ? { ...clear(x), picked: [0], won: link(best).id, why: brief(why) } : x)));
+  for (const c of list) if (c && c !== best && !end(c)) { setLink(c, { lost: true, rs: null, rev: null }); if (stage(board, c) !== "todo") move(board, c.id, laneOf(board, "todo")); }
+  return home;
+}
+const brief = (x) => String(x).replace(/\s+/g, " ").trim().slice(0, 1500);
+/** What a new one asks, until the person writes something. */
+export const ASKS = { xor: "Which one?", or: "Which of them?", and: "All of it", while: "Go round again?", best: "Which is best?" };
+/** An agent is to decide, but nobody has written by what. */
+export const mute = (g) => Boolean(g.ai) && g.kind !== "best" && !g.say && g.question === ASKS[g.kind];
+/** What agents can decide now. */
+export const due = (board, f = fates(board)) => asking(board, f).filter((g) => g.ai && !g.rs && !mute(g));
+/** A loop whose round is done stands before its question again. */
+export function rounds(board) {
+  for (const { g } of cardsOf(board).flatMap((c) => gates(c)).filter((x) => x.kind === "while" && x.picked[0] === 0).map((g) => ({ g }))) {
+    const body = bodyOf(board, g), f = fates(board); if (!body.length || f.gone(g)) continue;
+    if (!body.every((c) => (f.end(c) || f.left(c)) && !link(c).old) || inside(board, g, body).some((x) => !settled(x) && !f.gone(x))) continue;
+    const at = cardsOf(board).find((c) => gates(c).some((x) => x.id === g.id));
+    setGates(at, gates(at).map((x) => (x.id === g.id ? { ...x, picked: [], round: (x.round ?? 0) + 1 } : x)));
+  }
+  // What only joins two questions is no work: it is done as soon as it is come to, and hands on what came of them.
+  for (let c; (c = ready(board).find(joins)); ) {
+    const f = fates(board), o = f.of(c), why = o?.g.why ? [`${o.g.question} ${labelOf(board, o.g, o.n)}: ${o.g.why}`] : [];
+    setResult(c, [...why, ...before(board, c).filter((x) => !f.left(x) && resultOf(x)).map((x) => `${meta(x.text).plain}: ${resultOf(x).slice(0, 500)}`)].join(" ")); move(board, c.id, laneOf(board, "done"));
+  }
+}
+/** A block that stands between two questions, as long as nobody wrote anything into it. */
+export const JOIN = { best: "Go on with the best", while: "Go on after the loop" };
+const joins = (c) => link(c).pass && Object.values(JOIN).includes(meta(c.text).plain) && !notes(c) && !subs(c).length;
+const joint = (board, idea, kind, ref) => { const c = block(board, { idea }); c.text = c.text.replace("New block", JOIN[kind]); return setLink(c, { in: ref, pass: true }); };
+/** The ids of a card or question, and of the blocks that only join it with what comes next. */
+export function beyond(board, id) {
+  const out = new Set([id]), list = cardsOf(board).filter(joins), all = cardsOf(board).flatMap((c) => gates(c));
+  for (let more = true; more; ) { more = false; for (const c of list) { const l = link(c), g = l.in?.split(":")[0]; if (!out.has(l.id) && (out.has(g) || l.after.some((x) => out.has(x)) || all.find((x) => x.id === g)?.after.some((x) => out.has(x)))) { out.add(l.id); more = true; } } }
+  return out;
+}
+/** A loop goes round (0) or on (1); once more takes that back. */
+function steer(board, home, list, g, n) {
+  const body = bodyOf(board, g), named = (c) => `"${meta(c.text).plain}"`, busy = body.find((c) => ["doing", "review"].includes(stage(board, c))), late = g.picked.includes(1) && cardsOf(board).find((c) => link(c).in === `${g.id}:1` && begun(board, c)), back = g.picked.includes(n), had = back && n === 0 && body.find((c) => begun(board, c));
+  if (busy) return `${named(busy)} in the loop is under way`;
+  if (back && n === 0) return "It goes round already: it is asked when the round is done";
+  if (late || had) return `${named(late || had)} was begun already`;
+  g.picked = back ? (g.round ? [] : [0]) : [n]; clear(g); setGates(home, list);
+  if (back || n === 1) return home;
+  // All of it is to be done again, with its own choices.
+  const again = new Set(inside(board, g, body).map((x) => x.id)), end = over(board);
+  for (const c of cardsOf(board)) if (gates(c).some((x) => again.has(x.id))) setGates(c, gates(c).map((x) => (again.has(x.id) ? { ...clear(x), picked: (x.kind === "and" && !x.ai) || x.kind === "while" ? [0] : [], round: 0 } : x)));
+  // Tries begin anew from what the best of them came to; the others go on where they were.
+  for (const c of body) if (contestOf(board, c) && (end(c) || link(c).lost)) { if (end(c)) redo(board, c); setLink(c, { lost: false, redo: false, run: null, copy: null, did: null, turn: 0, found: [] }); } else if (end(c)) { redo(board, c); if (link(c).me) setResult(setLink(c, { redo: false }), ""); }
+  return home;
 }
 /** Takes an option of a choice, or gives it back. A string: why it can't. */
 export function choose(board, id, n) {
   const idea = cardsOf(board).find((c) => gates(c).some((g) => g.id === id)), list = idea ? gates(idea) : [], g = list.find((x) => x.id === id);
+  if (g?.kind === "best") return win(board, id, n);
   if (!g || g.kind === "and" || g.options[n] == null) return "The choice is gone";
+  if (g.kind === "while") return steer(board, idea, list, g, n);
   const now = g.picked.includes(n) ? g.picked.filter((x) => x !== n) : g.kind === "xor" ? [n] : [...g.picked, n].sort((a, b) => a - b), dropped = g.picked.filter((x) => !now.includes(x));
   for (const l of board.lanes) if (kindOf(l) !== "todo") for (const c of l.cards) if (dropped.some((x) => link(c).in === `${id}:${x}`)) return `"${meta(c.text).plain}" was begun already`;
-  g.picked = now;
+  g.picked = now; clear(g);
   setGates(idea, list);
   return idea;
 }
 /** Takes exactly the options with these labels. A string: why it can't. */
 export function take(board, id, labels) {
-  const g = cardsOf(board).flatMap((c) => gates(c)).find((x) => x.id === id), want = g ? [...new Set(labels.map((x) => g.options.findIndex((_o, i) => labelOf(board, g, i).toLowerCase() === x.toLowerCase())))] : [];
+  const g = cardsOf(board).flatMap((c) => gates(c)).find((x) => x.id === id);
+  if (g?.kind === "best") { const all = byLink(board), n = labels.length === 1 ? g.after.findIndex((x) => x === labels[0].replace(/^@/, "") || meta(all.get(x)?.text ?? "").plain.toLowerCase() === labels[0].toLowerCase()) : -1; return n < 0 ? "It has no such try" : win(board, id, n); }
+  const want = g ? [...new Set(labels.map((x) => g.options.findIndex((_o, i) => labelOf(board, g, i).toLowerCase() === x.toLowerCase())))] : [];
   if (!g || g.kind === "and") return "The choice is gone";
-  if (want.includes(-1)) return "It has no such option";
-  if (g.kind === "xor" && want.length > 1) return "Only one of them can be taken";
+  return want.includes(-1) ? "It has no such option" : takeAt(board, g, want);
+}
+/** The same by their numbers. */
+function takeAt(board, g, want) {
+  const id = g.id;
+  if (want.some((n) => g.options[n] == null)) return "It has no such option";
+  if (g.kind !== "or" && want.length > 1) return "Only one of them can be taken";
   let now = null;
   // For one of several, taking the new one gives the old one back.
-  for (const n of g.kind === "xor" ? want.filter((x) => !g.picked.includes(x)) : g.options.map((_, i) => i).filter((i) => g.picked.includes(i) !== want.includes(i))) { now = choose(board, id, n); if (typeof now === "string") return now; }
+  for (const n of g.kind !== "or" ? want.filter((x) => !g.picked.includes(x)) : g.options.map((_, i) => i).filter((i) => g.picked.includes(i) !== want.includes(i))) { now = choose(board, id, n); if (typeof now === "string") return now; }
   return now ?? cardsOf(board).find((c) => gates(c).some((x) => x.id === id));
 }
+/** An agent has decided: these options, and why. A string: why that can't be. */
+export function decide(board, id, want, why = "") {
+  const at = cardsOf(board).find((c) => gates(c).some((x) => x.id === id)), g = at && gates(at).find((x) => x.id === id); if (!g) return "The choice is gone";
+  if (!want.length) return "It took none of them";
+  if (g.kind === "best") return want.length > 1 ? "Only one of them can be taken" : win(board, id, want[0], why);
+  if (g.kind === "while" && want[0] === 0 && (g.round ?? 0) >= (g.max ?? ROUNDS)) return `It went round ${g.round} times, and would go on`;
+  if (g.kind === "and") { if (want.some((n) => n !== 0)) return "Not yet"; } else { const x = takeAt(board, g, want); if (typeof x === "string") return x; }
+  return setGates(at, gates(at).map((x) => (x.id === id ? { ...clear(x), picked: g.kind === "and" ? [0] : x.picked, why: brief(why) } : x)));
+}
+/** How often an agent may send a loop round when the person says nothing else. */
+export const ROUNDS = 5;
 /** One of several, or one or more. */
 export function setKind(board, id, kind) {
   const idea = cardsOf(board).find((c) => gates(c).some((g) => g.id === id));
-  return idea ? setGates(idea, gates(idea).map((g) => (g.id === id && g.kind !== "and" ? { ...g, kind, picked: kind === "xor" ? g.picked.slice(0, 1) : g.picked } : g))) : null;
+  return idea ? setGates(idea, gates(idea).map((g) => (g.id === id && ["xor", "or"].includes(g.kind) ? { ...g, kind, ...(g.question === ASKS[g.kind] ? { question: ASKS[kind] } : {}), picked: kind === "xor" ? g.picked.slice(0, 1) : g.picked } : g))) : null;
 }
 /** Takes a choice away: what stood in its options then counts for all. */
 export function ungate(board, id) {
   const idea = cardsOf(board).find((c) => gates(c).some((g) => g.id === id)); if (!idea) return null;
-  const g = gates(idea).find((x) => x.id === id);
-  for (const c of cardsOf(board)) if (link(c).in?.startsWith(`${id}:`)) setLink(c, { in: null, after: [...new Set([...link(c).after, ...g.after])] });
+  const g = gates(idea).find((x) => x.id === id), body = bodyOf(board, g), ends = body.map((c) => link(c).id).filter((x) => x && !body.some((c) => link(c).after.includes(x))); // what came after a loop comes after its last blocks
+  for (const c of cardsOf(board)) if (link(c).in?.startsWith(`${id}:`)) setLink(c, { after: [...new Set([...link(c).after, ...g.after, ...(link(c).in === `${id}:1` ? ends : [])])], in: null });
+  for (const c of cardsOf(board)) if (link(c).loop === id) setLink(c, { loop: null });
   return setGates(idea, gates(idea).filter((x) => x !== g && x.id !== id));
 }
 
 /** The cards that have to be done before this one can begin. */
 export function waits(board, card, f = fates(board)) { const { all, end } = f, ids = [...link(card).after, ...(f.of(card)?.g.after ?? [])]; return [...new Set(ids)].map((id) => all.get(id)).filter((c) => c && !end(c) && !f.left(c)); }
 /** What a card comes after, as the lines say it: also through an XOR, OR or AND. */
-const idsBefore = (board, card, list = null) => { const [id] = (link(card).in ?? "").split(":"), g = id && (list ?? cardsOf(board).flatMap((c) => gates(c))).find((x) => x.id === id); return [...new Set([...link(card).after, ...(g ? g.after : [])])]; };
+const idsBefore = (board, card, list = null) => { const [id, n] = (link(card).in ?? "").split(":"), g = id && (list ?? cardsOf(board).flatMap((c) => gates(c))).find((x) => x.id === id); return [...new Set([...link(card).after, ...(g ? g.after : []), ...(g?.kind === "while" && n === "1" ? bodyOf(board, g).map((c) => link(c).id).filter(Boolean) : [])])]; };
 export const before = (board, card) => { const all = byLink(board); return idsBefore(board, card).map((id) => all.get(id)).filter(Boolean); };
 /** Whether `card` could come after `other` without the flow running in a circle. */
 export function canFollow(board, card, other) {
@@ -373,7 +509,7 @@ export function told(board, idea) {
   const home = link(idea).into ?? link(idea).id, short = (x) => x.replace(/\s+/g, " ").trim().slice(0, 300), f = fates(board);
   return board.lanes.flatMap((l) => { const own = (c) => Boolean(home) && link(c).from === home, list = l.cards.filter((c) => c !== idea && link(c).id), last = kindOf(l) === "done" ? 12 : 40; return list.filter((c, i) => own(c) || i < last).map((c) => {
     const from = ideaOf(board, c), o = f.of(c);
-    return { id: link(c).id, title: meta(c.text).plain, stage: f.left(c) ? "Left out" : l.title, idea: from ? meta(from.text).plain : "", after: link(c).after, notes: short(notes(c)), ...(link(c).me ? { me: true } : {}), own: own(c) || link(c).id === link(idea).into, ...(o && o.g.kind !== "and" ? { choice: `${o.g.question}: ${labelOf(board, o.g, o.n)}` } : {}) };
+    return { id: link(c).id, title: meta(c.text).plain, stage: f.left(c) ? "Left out" : l.title, idea: from ? meta(from.text).plain : "", after: link(c).after, notes: short(notes(c)), ...(link(c).me ? { me: true } : {}), own: own(c) || link(c).id === link(idea).into, ...(o && !["and", "best"].includes(o.g.kind) ? { choice: `${o.g.question}: ${labelOf(board, o.g, o.n)}` } : {}) };
   }); });
 }
 
@@ -405,10 +541,11 @@ export function applyPlan(board, asked_, plan) {
   const follow = (card, ids) => { for (const o of ids.map(find_)) if (o && lanes.get(o) !== "idea" && !link(card).after.includes(link(o).id) && canFollow(board, card, o)) setLink(card, { after: [...link(card).after, link(o).id] }); };
   for (const x of plan.tasks) follow(made.get(x.id), x.after);
   const choices = (plan.choices ?? []).map((g) => {
-    const id = newId(), options = g.options.map((o, n) => { for (const x of o.tasks) { const c = made.get(x); if (c && !link(c).in) setLink(c, { in: `${id}:${n}` }); } return o.label; });
-    return { id, kind: g.kind, after: g.after.map(find_).filter((c) => c && lanes.get(c) !== "idea").map((c) => link(c).id), picked: [], question: g.question, options };
+    const id = newId(), { by } = g, options = g.options.map((o, n) => { for (const x of o.tasks) { const c = made.get(x); if (c && !link(c).in) setLink(c, { in: `${id}:${n}` }); } return o.label; });
+    return { id, kind: g.kind, after: g.after.map(find_).filter((c) => c && lanes.get(c) !== "idea").map((c) => link(c).id), picked: g.kind === "and" && !by ? [0] : [], question: g.question, options, ...(by ? { ai: true, say: by } : {}) };
   });
   if (choices.length) setGates(idea, [...gates(idea), ...choices]);
+  repeat(board, idea, plan, made); compete(board, idea, plan, made);
   for (const x of plan.changes ?? []) { const c = find_(x.card); if (!c || lanes.get(c) !== "todo") continue; follow(c, x.after); if (x.note) addNote(c, x.note); }
   for (const x of plan.related ?? []) {
     const a = find_(x.a), b = find_(x.b);
@@ -419,6 +556,40 @@ export function applyPlan(board, asked_, plan) {
   }
   if (target) for (const l of board.lanes) l.cards = l.cards.filter((c) => c !== asked_);
   return [...made.values()];
+}
+
+const regate = (idea, edit) => setGates(idea, gates(idea).map((g) => ({ ...g, ...edit(g) }))), swapped = (ids, of, to) => [...new Set(ids.flatMap((x) => (of.includes(x) ? to : [x])))];
+/** Hangs a card on an answer: the first block of a loop stays that. False: it hangs on another one. */
+function hang(board, c, ref) {
+  const l = link(c), had = l.in && cardsOf(board).flatMap((x) => gates(x)).find((g) => g.id === l.in.split(":")[0]);
+  if (had && !(heads(l, had) && !l.loop)) return false;
+  setLink(c, had ? { in: ref, loop: had.id } : { in: ref }); return true;
+}
+/** What came after `ids` comes after the answer `ref`; what hangs on another question, and another question, gets a block between. */
+function shift(board, idea, kind, ref, ids, skip = [], own = () => false) {
+  let mid = null; const via = () => (mid ??= link(joint(board, idea, kind, ref)).id);
+  for (const c of partsOf(board, idea)) { const l = link(c); if (skip.includes(c) || l.pass || !l.after.some((x) => ids.includes(x))) continue; const rest = l.after.filter((x) => !ids.includes(x)); if (hang(board, c, ref)) setLink(c, { after: rest }); else setLink(c, { after: [...rest, via()] }); }
+  const id = ref.split(":")[0], list = gates(idea).filter((g) => g.id !== id && !own(g) && g.after.some((x) => ids.includes(x))).map((g) => g.id);
+  if (list.length) { const m = via(); regate(idea, (g) => (list.includes(g.id) ? { after: swapped(g.after, ids, [m]) } : {})); }
+}
+/** The loops of a plan: their blocks, and what comes after them behind the no. */
+function repeat(board, idea, plan, made) {
+  for (const w of plan.loops ?? []) {
+    const body = w.tasks.map((x) => made.get(x)).filter(Boolean), ids = body.map((c) => link(c).id), id = newId(); if (!body.length) continue;
+    const inner = gates(idea).filter((g) => body.some((c) => link(c).in?.startsWith(`${g.id}:`)) && g.after.some((x) => ids.includes(x))).map((g) => g.id), first = body.filter((c) => { const l = link(c); return !l.after.some((x) => ids.includes(x)) && !inner.includes(l.in?.split(":")[0]); });
+    if (!first.length || first.some((c) => link(c).loop || gates(idea).some((g) => heads(link(c), g)))) continue; // that would be two loops on one block
+    setGates(idea, [...gates(idea), { id, kind: "while", after: [], picked: [0], question: w.question || ASKS.while, options: ["Yes", "No"], ai: true, ...(w.by ? { say: w.by } : {}), ...(w.max ? { max: w.max } : {}) }]);
+    for (const c of first) setLink(c, link(c).in ? { loop: id } : { in: `${id}:0` });
+    shift(board, idea, "while", `${id}:1`, ids, body, (g) => inner.includes(g.id));
+  }
+}
+/** The blocks of a plan that are tried several times, and the best of each. */
+function compete(board, idea, plan, made) {
+  for (const x of plan.tasks.filter((x) => x.tries > 1 && !x.me)) {
+    const c = made.get(x.id), id = newId(), all = [c]; for (let n = 1; n < x.tries; n++) all.push(twin(board, c));
+    setGates(idea, [...gates(idea), { id, kind: "best", after: all.map((y) => link(y).id), picked: [], question: ASKS.best, options: ["Best"], ai: true, ...(x.best ? { say: x.best } : {}) }]);
+    shift(board, idea, "best", `${id}:0`, [link(c).id]);
+  }
 }
 
 /** The person draws a line: `next` comes after `first`. Returns `next`, or why not. */
@@ -438,6 +609,56 @@ export function disconnect(first, next) {
   const { id } = link(first), had = link(next).after;
   return id && had.includes(id) ? setLink(next, { after: had.filter((x) => x !== id) }) : null;
 }
+/** All that comes after a card, however far, also through an XOR, OR or AND. */
+function behind(board, card) {
+  const list = cardsOf(board), all = list.flatMap((c) => gates(c)), out = new Set(), ids = [link(card).id];
+  while (ids.length) { const id = ids.pop(); if (id) for (const c of list) if (c !== card && !out.has(c) && idsBefore(board, c, all).includes(id)) { out.add(c); ids.push(link(c).id); } }
+  return [...out];
+}
+const stage = (board, c) => kindOf(board.lanes.find((l) => l.cards.includes(c)));
+export const begun = (board, c) => ["doing", "review", "done"].includes(stage(board, c));
+/** What was finished in `was` and isn't anymore: whatever was begun after it was made from something that changes now. */
+export function age(board, was) {
+  const end = over(board), had = new Set(cardsOf(was).filter(over(was)).map((c) => link(c).id).filter(Boolean));
+  for (const c of cardsOf(board)) if (had.has(link(c).id) && !end(c)) for (const x of behind(board, c)) if (begun(board, x) && !link(x).old) setLink(x, { old: true });
+}
+/** The finished blocks right before a card that may no longer hold: it doesn't start by itself then. */
+export const shaky = (board, card, f = fates(board)) => [...new Set([...link(card).after, ...(f.of(card)?.g.after ?? [])])].map((id) => f.all.get(id)).filter((c) => c && link(c).old);
+/** A line to a block that was begun already changes nothing about how that was made. What can be done instead, {follow, redo}, or null
+ *  when it isn't about that. */
+export function late(board, first, next) {
+  if (first === next || !begun(board, next) || !["todo", "doing", "review", "done"].includes(stage(board, first))) return null;
+  if (link(first).id && link(next).after.includes(link(first).id) || !canFollow(board, next, first) || !canFollow(board, first, next)) return null;
+  return { follow: stage(board, first) === "todo", redo: true };
+}
+/** `first` comes after `next` instead, and what is still to do after `next` waits for it. */
+export function follow(board, first, next) {
+  for (const c of [first, next]) if (!link(c).id) setLink(c, {});
+  const x = link(first).id, n = link(next).id, { from } = link(next), swap = (ids) => [...new Set(ids.map((i) => (i === n ? x : i)))];
+  const mine = !link(first).from && from ? { from, n: Math.max(0, ...partsOf(board, ideaOf(board, next) ?? next).map((c) => link(c).n)) + 1 } : {};
+  // What comes before `next` comes before it anyway.
+  setLink(first, { ...mine, after: [...link(first).after.filter((id) => { const c = byLink(board).get(id); return c && !behind(board, c).includes(next); }), n] });
+  const can = (c) => c !== first && stage(board, c) === "todo" && link(c).from === from && canFollow(board, c, first);
+  for (const c of cardsOf(board)) if (link(c).after.includes(n) && can(c)) setLink(c, { after: swap(link(c).after) });
+  for (const c of cardsOf(board)) for (const g of gates(c)) if (g.after.includes(n) && cardsOf(board).filter((y) => link(y).in?.startsWith(`${g.id}:`)).every(can)) setGates(c, gates(c).map((y) => (y.id === g.id ? { ...y, after: swap(y.after) } : y)));
+  return first;
+}
+/** It is to be done again, after `first` if there is one: with what came of all before it. */
+export function redo(board, card, first = null) {
+  for (const c of [card, first]) if (c && !link(c).id) setLink(c, {});
+  if (first && !link(card).after.includes(link(first).id)) setLink(card, { after: [...link(card).after, link(first).id] });
+  setLink(card, { redo: true, old: false, rs: null, rev: null, tries: 0, did: null });
+  return stage(board, card) === "todo" ? card : move(board, card.id, laneOf(board, "todo"), 0);
+}
+const looped = (g) => `This step is in a loop, now in round ${(g.round ?? 0) + 1}. After each round it is decided whether it goes round again: ${g.question}${g.say ? ` ${g.say}` : ""}${g.round && g.why ? `\nWhy it goes round again: ${g.why}` : ""}`;
+/** What its agent is told then. */
+export function redone(board, card, both = []) {
+  const fate = fates(board), prior = before(board, card).filter((c) => !fate.left(c)), loop = loopOf(board, card), round = loop?.round ? loop.round + 1 : 0;
+  return [round ? `${looped(loop)} Do your step again for this round: look at what is there now and take it further.` : "What this was built on has changed since it was done. Look at what is there now and do it again as far as that needs: keep what still holds, put right the rest.",
+    prior.length && `Before it, as it is now:\n${prior.map((c) => `- ${meta(c.text).plain}${resultOf(c) ? `: ${resultOf(c)}` : ""}`).join("\n")}`,
+    both.length && `Your copy of the code has what the others changed since. Both versions of the same places are marked with conflict markers in: ${both.slice(0, 20).join(", ")}. Settle them first so that both changes hold.`,
+    round ? `End with the \`[[did: ...]]\` line again, and begin what it says with "Round ${round}: ".` : "End with the `[[did: ...]]` line again."].filter(Boolean).join("\n\n");
+}
 /** Which block, choice or option of a drawn flow is at a point, or a little beside it. */
 export const blockAt = (f, x, y, near = 6) => f.nodes.find((n) => ["task", "gate", "option"].includes(n.type) && x >= n.x - near && x <= n.x + n.w + near && y >= n.y - near && y <= n.y + n.h + near) ?? null;
 
@@ -446,9 +667,14 @@ export function block(board, { idea = null, after = null, before: next = null } 
   const beside = after ?? next, home = idea ?? (beside && ideaOf(board, beside)), parts = home ? partsOf(board, home) : [];
   for (const c of [home, beside]) if (c && !link(c).id) setLink(c, {});
   const card = add(board, laneOf(board, "todo"), compose({ plain: "New block", tags: home ? meta(home.text).tags : [], due: null }));
-  setLink(card, { from: home ? link(home).id : null, n: Math.max(0, ...parts.map((c) => link(c).n)) + 1, after: after ? [link(after).id] : [], in: !after && next ? link(next).in : null });
+  setLink(card, { from: home ? link(home).id : null, n: Math.max(0, ...parts.map((c) => link(c).n)) + 1, after: after ? [link(after).id] : [], in: !after && next ? link(next).in : null, loop: !after && next ? link(next).loop : null });
   if (next) setLink(next, { after: [...link(next).after, link(card).id] });
   return card;
+}
+/** The same to-do once more, beside it. */
+export function twin(board, card) {
+  const l = link(card), idea = ideaOf(board, card), c = add(board, laneOf(board, "todo"), card.text); c.body = card.body.filter((x) => !own(x)).map((x) => x.replace(/^(\s*[-*+] \[)[xX](\])/, "$1 $2"));
+  return setLink(c, { from: l.from, n: idea ? Math.max(0, ...partsOf(board, idea).map((x) => link(x).n)) + 1 : l.n + 1, after: l.after, in: l.in, loop: l.loop, pick: l.pick, look: l.look, ai: l.ai });
 }
 /** The to-dos of agents a card comes after, also those with one of the person's own in between. */
 function agentsBefore(board, card, seen = new Set()) {
@@ -471,14 +697,14 @@ export function outOfCopy(board, folder) {
  *  in a copy of the code: what others brought over since isn't there. */
 export function heirOf(board, card) {
   const l = link(card), end = over(board);
-  if (l.fresh || l.run || l.copy || l.me) return null;
+  if (l.fresh || l.run || l.copy || l.me || contestOf(board, card)) return null;
   return agentsBefore(board, card).filter((c) => end(c) && link(c).run && !link(c).copy).sort((a, b) => link(b).at - link(a).at)[0] ?? null;
 }
 
 /** What a card's agent is told: the work, what it is part of, what came before and what is not its own. `on`: the to-do it
  *  has just done itself, when it goes on in the same session. */
 export function order(board, card, fix = null, on = null) {
-  const idea = ideaOf(board, card), name = (c) => `- ${meta(c.text).plain}`, since = asked(card).filter((x) => x.text).map((x) => `- ${x.text}`), prior = before(board, card), fate = fates(board), taken = fate.of(card), { copy } = link(card), rest = idea ? partsOf(board, idea).filter((c) => c !== card && c !== on && !prior.includes(c) && !fate.left(c)) : [];
+  const idea = ideaOf(board, card), name = (c) => `- ${meta(c.text).plain}`, since = asked(card).filter((x) => x.text).map((x) => `- ${x.text}`), prior = before(board, card), fate = fates(board), taken = fate.of(card), { copy } = link(card), contest = contestOf(board, card), loop = fix ? null : loopOf(board, card), last = loop?.round ? bodyOf(board, loop).filter((c) => resultOf(c) && !fate.left(c)).map((c) => `${name(c)}: ${resultOf(c)}`) : [], rest = idea ? partsOf(board, idea).filter((c) => c !== card && !contest?.after.includes(link(c).id) && c !== on && !prior.includes(c) && !fate.left(c)) : [];
   // The flow as it stands: who does each of the others, how far it is, and what came of it.
   const end = over(board), kinds = new Map(board.lanes.flatMap((l) => l.cards.map((c) => [c, kindOf(l)]))), stands = (c) => [link(c).me && "the person does it", end(c) ? "done" : { doing: "under way", review: "being looked at" }[kinds.get(c)], end(c) && resultOf(c).slice(0, 300)].filter(Boolean).map((x) => `: ${x}`).join("");
   return [
@@ -487,13 +713,17 @@ export function order(board, card, fix = null, on = null) {
     fix && resultOf(card) && `What was done so far: ${resultOf(card)}`,
     since.length && `Asked for since then:\n${since.join("\n")}`,
     idea && `It is one step of this idea: ${meta(idea.text).plain}${notes(idea) ? `\n${notes(idea)}` : ""}`,
-    taken && taken.g.kind !== "and" && `Decided: ${taken.g.question} ${labelOf(board, taken.g, taken.n)}`,
+    taken && !["and", "best"].includes(taken.g.kind) && !(taken.g.kind === "while" && taken.n === 0) && `Decided: ${taken.g.question} ${labelOf(board, taken.g, taken.n)}${taken.g.why ? `\nWhy: ${taken.g.why}` : ""}`,
+    taken && ["and", "best"].includes(taken.g.kind) && taken.g.why && `What came before was checked: ${taken.g.why}`,
+    loop && looped(loop), last.length && `What came of the last round:\n${last.join("\n")}`,
+    contest && !contest.picked.length && `You are one of ${contest.after.length} agents who each do this same step, apart from each other. The results are compared, and only the best is taken, as it is. So make it whole and check it yourself, the way someone who uses it would. What the task leaves open you decide yourself. Leave the others' work alone.${copy ? "" : ` There is no copy of the folder for each of you: put what you make into a folder of your own, \`try-${link(card).id}\`.`}`,
     prior.length && `Done before it:\n${prior.filter((c) => !fate.left(c)).map((c) => `${name(c)}${c !== on && resultOf(c) ? `\n  What ${link(c).me ? "the person who did it" : "its agent"} said: ${resultOf(c)}` : ""}`).join("\n")}`,
     copy && `You are in a copy of the code of your own, \`${copy.at}\`: others work at other steps in theirs at the same time. Stay in it, and leave \`${copy.root}\` and the branches alone: what you change here is brought over there, joined with theirs, when the person says it is good. What git ignores isn't here (packages, .env): install or copy what you need.`,
     rest.length && `Other steps, which are not yours${copy ? "" : " (some may be under way in the same folder now: touch only what your step needs)"}:\n${rest.map((c) => `${name(c)}${link(c).id ? ` (@${link(c).id})` : ""}${stands(c)}`).join("\n")}`,
     `Read from this where the whole stands and build on it. Do only this step. When you are done, say in a few lines what you changed and how to check it: it is looked at next. When you can't finish or have to ask, say that and leave out the line below. End with one line of this form, also after each later request, then with all that this step came to; the agents of the steps after it read it:
 [[did: <what changed and in which files, what was decided and why, what the next one has to know>]]`,
-    `Look at your step before you begin, and again as you learn more: does the process need another block? You can add one at any time. Write it in a message as soon as you see it, while you go on working, on a line of its own that begins with \`[[\`, each only once. It is on the board a moment later, and Herdr can start another agent on it beside you, in a copy of the code as it is then. That agent sees only what you write here, so say all it needs: what, why, which files, how to check it.
+    // A try is one agent's work: what it gave away would be there for all of them.
+    contest && !contest.picked.length ? null : `Look at your step before you begin, and again as you learn more: does the process need another block? You can add one at any time. Write it in a message as soon as you see it, while you go on working, on a line of its own that begins with \`[[\`, each only once. It is on the board a moment later, and Herdr can start another agent on it beside you, in a copy of the code as it is then. That agent sees only what you write here, so say all it needs: what, why, which files, how to check it.
 [[todo part: <title> | <what and why>]] is a part of your own step that you give away, to be done at the same time as the rest: the steps after yours wait for it too. Do this where a part stands on its own: other files than those you change, nothing it needs from you, and work enough for an agent of its own, not a matter of minutes. Then leave that part alone and don't wait for it
 [[todo beside: <title> | <what and why>]] is other work that hangs on nothing and can be done at the same time
 [[todo first: <title> | <what and why>]] has to be done before the steps after this one can go on
@@ -542,7 +772,7 @@ export function settle(board, card, is) {
   return is.more.map((x) => {
     const c = add(board, laneOf(board, "todo"), compose({ plain: meta(x.title).plain, tags: old.tags, due: null }));
     if (x.notes) setNotes(c, x.notes);
-    setLink(c, { from: me.from, n: ++n, in: me.in, after: x.where === "after" ? [me.id] : x.where === "before" ? link(card).after : [] });
+    setLink(c, { from: me.from, n: ++n, in: me.in, loop: me.loop, after: x.where === "after" ? [me.id] : x.where === "before" ? link(card).after : [] });
     if (x.where === "before") setLink(card, { after: [link(c).id] });
     return c;
   });
@@ -572,7 +802,7 @@ export function grow(board, card, list) {
     if (mine.some((c) => hash(meta(c.text).plain) === hash(x.title))) continue;
     const c = add(board, laneOf(board, "todo"), x.title), free = x.do === "beside" || x.do === "part";
     if (x.text) addNote(c, x.text);
-    setLink(c, { from: me.from, n: ++n, by: me.id, me: x.me, part: x.do === "part", in: free ? me.in : null, after: free ? [] : x.do === "next" ? [me.id, ...parts] : [me.id], look: me.look, ai: me.ai, pick: me.pick });
+    setLink(c, { from: me.from, n: ++n, by: me.id, me: x.me, part: x.do === "part", in: free ? me.in : null, loop: free ? me.loop : null, after: free ? [] : x.do === "next" ? [me.id, ...parts] : [me.id], look: me.look, ai: me.ai, pick: me.pick });
     if (x.do === "part") parts.push(link(c).id);
     if (x.do === "first" || x.do === "part") for (const b of behind) setLink(b, { after: [...new Set([...link(b).after, link(c).id])] });
     out.made.push(c);
@@ -599,17 +829,19 @@ export function checked(board, idea) {
 }
 /** What is next for a card in Review whose agent has stopped: review | hear | cancel | finish, or null: it is the person's. */
 export function nextCheck(board, card) {
-  const { me, ai } = checks(board, card), { rs, stale } = link(card);
+  const { me, ai } = checks(board, card), { rs, stale, old, id } = link(card), contest = contestOf(board, card);
+  // One of several tries: comparing them is the review.
+  if (contest) return rs === "on" ? "cancel" : !contest.picked.length || contest.won !== id || rs === "held" || !resultOf(card) || stale || old || me ? null : "finish";
   if (rs === "on") return ai ? "hear" : "cancel";
   // Without its word that it is done, it may have stopped to ask.
-  if (rs === "held" || !resultOf(card) || stale) return null;
+  if (rs === "held" || !resultOf(card) || stale || old) return null;
   return ai && rs !== "ok" ? "review" : me ? null : "finish";
 }
 /** What a finished card makes possible: to-dos after it that wait for nothing else, {agents, mine, asks}. `mine`: the person
  *  does them; `asks`: agents came up with them, and too many or too far from what was planned to start by themselves. The others
  *  that agents came up with are in `thoughtUp`: those can start before the card is finished. */
 export function opened(board, id, f = fates(board)) {
-    const list = board.lanes[laneOf(board, "todo")].cards.filter((c) => (link(c).after.includes(id) || f.of(c)?.g.after.includes(id)) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && link(c).skip == null && !link(c).chat).sort((a, b) => link(a).n - link(b).n);
+    const ids = beyond(board, id), list = board.lanes[laneOf(board, "todo")].cards.filter((c) => (link(c).after.some((x) => ids.has(x)) || f.of(c)?.g.after.some((x) => ids.has(x))) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && !shaky(board, c, f).length && link(c).skip == null && !link(c).chat).sort((a, b) => link(a).n - link(b).n);
   const free = list.filter((c) => !link(c).me);
   return { mine: list.filter((c) => link(c).me), agents: free.filter((c) => !link(c).by), asks: free.filter((c) => link(c).by && !trusted(board, c)) };
 }
@@ -625,20 +857,22 @@ function trusted(board, card) {
 export const thoughtUp = (board, f = fates(board)) => ready(board, null, f).filter((c) => link(c).by && trusted(board, c));
 /** What waits for the person in Review: `good` only for their look, `stuck` for something they have to settle. */
 export function waiting(board, busy = () => false) {
-  const list = board.lanes[laneOf(board, "review")].cards.filter((c) => link(c).run && !busy(c) && !nextCheck(board, c)), fine = (c) => Boolean(resultOf(c)) && !link(c).stale && link(c).rs !== "held";
-  return { good: list.filter(fine), stuck: list.filter((c) => !fine(c)) };
+  const list = board.lanes[laneOf(board, "review")].cards.filter((c) => link(c).run && !busy(c) && !nextCheck(board, c) && !(tried(board, c) && contestOf(board, c)?.picked.length === 0)), fine = (c) => Boolean(resultOf(c)) && !link(c).stale && !link(c).old && link(c).rs !== "held", end = over(board);
+  // A finished one that may no longer hold, once all before it is settled again.
+  const settled = (c, seen = new Set()) => before(board, c).every((x) => seen.has(x) || (seen.add(x), end(x) && settled(x, seen))), old = cardsOf(board).filter((c) => end(c) && link(c).old && settled(c));
+  return { good: list.filter(fine), stuck: [...list.filter((c) => !fine(c)), ...old] };
 }
 /** Is there nothing left that could go on: no agent at work or looking, no step of the person, no choice to make, no questions about a to-do? */
 export function still(board, f = fates(board)) {
   const lane = (k) => board.lanes[laneOf(board, k)].cards;
-  return !lane("doing").length && !lane("review").some((c) => nextCheck(board, c)) && !lane("todo").some((c) => !f.left(c) && !waits(board, c, f).length && (link(c).me || link(c).chat || f.open(c)));
+  return !asking(board, f).some((g) => g.ai || ["while", "best"].includes(g.kind)) && !lane("doing").length && !lane("review").some((c) => nextCheck(board, c)) && !lane("todo").some((c) => !f.left(c) && !waits(board, c, f).length && (link(c).me || link(c).chat || f.open(c)));
 }
 /** A block made by hand that says nothing yet. */
 export const blank = (c) => meta(c.text).plain === "New block" && !notes(c) && !subs(c).length;
 /** What agents can start on now: to-dos that wait for nothing and hang on no open choice. */
 export function ready(board, idea = null, f = fates(board)) {
   const list = board.lanes[laneOf(board, "todo")].cards;
-  return list.filter((c) => (!idea || link(c).from === link(idea).id) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && link(c).skip == null && !link(c).me && !link(c).chat).sort((a, b) => link(a).n - link(b).n);
+  return list.filter((c) => (!idea || link(c).from === link(idea).id) && !f.left(c) && !f.open(c) && !waits(board, c, f).length && !shaky(board, c, f).length && link(c).skip == null && !link(c).me && !link(c).chat).sort((a, b) => link(a).n - link(b).n);
 }
 
 export const NODE = { w: 316, h: 54, gapY: 10, gutter: 36, pad: 12, head: 26 };
@@ -646,12 +880,15 @@ export const LEAST = 104; // the narrowest a step gets
 const TIGHT = 28; // and the gap before it
 // Where steps would get narrower than `from`, they become thin, `h` high, and the process goes on in a second line, `turn` below.
 export const THIN = { from: 150, least: 116, most: 210, h: 30, turn: 14 };
-const SIZE = { start: [12, 12], option: [120, 26], ref: [150, 26], end: [66, 26] };
+// A flowchart: a start and an end, steps as boxes, a question as a diamond with its answers on the lines that leave it, and a loop's way back over its row.
+export const DIAMOND = { w: 236, h: 84 };
+const SIZE = { start: [44, 22], option: [120, 22], ref: [150, 26], end: [70, 24] }, LIFT = 18, LOOPGAP = 24;
+const wordy = (s) => [...s].reduce((n, c) => n + (c > "\u1100" ? 11 : 6), 0);
 /** The processes, each from its start to its end: {groups: [{idea, parts, over, x, y}], nodes, lines, width, height}.
  *  Steps go to the right; what can go side by side stands under each other. A node is {type, x, y, w, h, …}: `task` {card, kind,
  *  left}, `gate` and `option` {gate, n} for a choice, `ref` {card} for a card of another process it comes after, `start`, `end`
  *  {done, count}. Lines are {points, state: done | active | waiting | out}, level and upright by turns: they go between the
- *  columns and through the gaps between the rows, never over a node.
+ *  columns and through the gaps between the rows, never over a node. `back`: from the question at the end of a loop to its first block, into that from above.
  *  In a `room` too narrow for it the steps get narrower, and before they can't be read well they become thin and go on in a
  *  second line, from the left again, or in as many as it takes; the lines join the same steps. */
 export function flow(board, shows = () => true, room = Infinity) {
@@ -659,22 +896,26 @@ export function flow(board, shows = () => true, room = Infinity) {
   const ideas = board.lanes[laneOf(board, "idea")]?.cards ?? [], used = new Set(ideas), groups = [], nodes = [], lines = [];
   for (const idea of ideas) { const parts = partsOf(board, idea).filter((c) => kinds.get(c) !== "idea"); for (const c of parts) used.add(c); if (parts.length) groups.push({ idea, parts }); }
   const loose = cardsOf(board).filter((c) => !used.has(c)); if (loose.length) groups.push({ idea: null, parts: loose }); // their idea is gone
-  for (const g of groups) g.over = g.parts.every((c) => end_(c) || fate.left(c));
+  for (const g of groups) g.over = g.parts.every((c) => (end_(c) || fate.left(c)) && !link(c).old) && !undecided(board, [...(g.idea ? [g.idea] : []), ...g.parts], fate);
   let top = 4, right = 0;
   const out = groups.filter(shows).sort((a, b) => a.over - b.over);
   for (const g of out) {
     const task = new Map(g.parts.map((c) => [link(c).id ?? c, { type: "task", card: c, kind: kinds.get(c), left: fate.left(c), w, h }])), own = [...task.values()], at = (id) => task.get(id), edges = [];
-    const state = (x) => (x.type === "task" || x.type === "ref" ? (fate.left(x.card) ? "out" : end_(x.card) ? "done" : ["doing", "review"].includes(kinds.get(x.card)) ? "active" : "waiting") : x.type === "start" ? "done" : x.type === "option" ? (x.gate.picked.includes(x.n) ? "done" : x.gate.picked.length || fate.gone(x.gate) ? "out" : "waiting") : fate.gone(x.gate) ? "out" : x.gate.kind === "and" ? (x.gate.after.every((id) => !all.has(id) || end_(all.get(id)) || fate.left(all.get(id))) ? "done" : "waiting") : x.gate.picked.length ? "done" : "waiting");
-    const start = { type: "start" }, last = { type: "end" }, choice = [], refs = new Map();
+    const state = (x) => (x.type === "task" || x.type === "ref" ? (fate.left(x.card) ? "out" : end_(x.card) ? "done" : ["doing", "review"].includes(kinds.get(x.card)) ? "active" : "waiting") : x.type === "start" ? "done" : x.type === "option" ? (x.gate.picked.includes(x.n) ? "done" : (x.gate.picked.length && !(x.gate.kind === "while" && x.n === 1)) || fate.gone(x.gate) ? "out" : "waiting") : fate.gone(x.gate) ? "out" : x.gate.kind === "and" && !x.gate.ai ? (x.gate.after.every((id) => !all.has(id) || end_(all.get(id)) || fate.left(all.get(id))) ? "done" : "waiting") : settled(x.gate) ? "done" : "waiting");
+    const start = { type: "start" }, last = { type: "end" }, choice = [], loops = [], refs = new Map();
     const prior = (id) => at(id) ?? (all.has(id) && !end_(all.get(id)) && kinds.get(all.get(id)) !== "idea" ? refs.get(id) ?? refs.set(id, { type: "ref", card: all.get(id), kind: kinds.get(all.get(id)) }).get(id) : null);
     const from = (x, ids) => { for (const y of new Set(ids.map(prior))) if (y && y !== x) edges.push([y, x]); };
     for (const gate of [...(g.idea ? [g.idea] : []), ...g.parts].flatMap(gates)) {
-      const node = { type: "gate", gate, left: fate.gone(gate), ...(gate.kind === "and" ? { w: 58, h: 28 } : { w, h }) }, options = (gate.kind === "and" ? [] : gate.options).map((_, n) => ({ type: "option", gate, n }));
-      choice.push(node, ...options); from(node, gate.after);
-      if (gate.kind === "and") { const mine = own.filter((x) => link(x.card).in === `${gate.id}:0`), ids = mine.map((x) => link(x.card).id); for (const x of mine) if (!link(x.card).after.some((y) => ids.includes(y))) edges.push([node, x]); }
+      const node = { type: "gate", gate, left: fate.gone(gate), ...(gate.kind === "and" && !gate.ai ? { w: 34, h: 34 } : DIAMOND), door: gate.kind !== "and" || Boolean(gate.ai) }, options = (["and", "best"].includes(gate.kind) ? [] : gate.options).map((_, n) => n).filter((n) => gate.kind !== "while" || n === 1).map((n) => ({ type: "option", gate, n, w: Math.max(44, Math.min(120, 26 + wordy(labelOf(board, gate, n)))), h: SIZE.option[1] }));
+      choice.push(node, ...options);
+      if (gate.kind === "while") { const mine = own.filter((x) => heads(link(x.card), gate)), ids = mine.map((x) => link(x.card).id), first = mine.filter((x) => !link(x.card).after.some((y) => ids.includes(y))); for (const x of first.length ? first : [node]) from(x, gate.after); loops.push({ node, first, no: options[0], n: bodyOf(board, gate).length }); } else from(node, gate.after);
+      if (["and", "best"].includes(gate.kind)) { const mine = own.filter((x) => link(x.card).in === `${gate.id}:0`), ids = mine.map((x) => link(x.card).id); for (const x of mine) if (!link(x.card).after.some((y) => ids.includes(y))) edges.push([node, x]); }
       for (const o of options) { edges.push([node, o]); const mine = own.filter((x) => link(x.card).in === `${gate.id}:${o.n}`), ids = mine.map((x) => link(x.card).id); for (const x of mine) if (!link(x.card).after.some((y) => ids.includes(y))) edges.push([o, x]); }
     }
     for (const x of own) from(x, link(x.card).after);
+    // A loop's question stands after all in it; the inner loops first.
+    const onto = (list) => { const out = new Set(), next = [...list]; while (next.length) { const y = next.pop(); if (y && !out.has(y)) { out.add(y); next.push(...edges.filter((e) => e[0] === y).map((e) => e[1])); } } return out; };
+    for (const l of loops.sort((a, b) => a.n - b.n)) { const off = onto([l.no]), on = l.on = new Set([...onto(l.first)].filter((x) => !off.has(x) && x !== l.node)); for (const x of on) if (!edges.some((e) => e[0] === x && on.has(e[1]))) edges.push([x, l.node]); }
     const list = [...choice, ...own], into = (x) => edges.filter((e) => e[1] === x).map((e) => e[0]);
     // How far along: one more than the furthest of what comes before it. A circle, written by hand, is cut where it closes.
     const deep = new Map(), cut = new Set(), far = (x, path = new Set()) => { if (deep.has(x)) return deep.get(x); path.add(x); let d = 1; for (const y of into(x)) { if (path.has(y)) { cut.add(edges.find((e) => e[0] === y && e[1] === x)); continue; } if (y.type !== "ref") d = Math.max(d, far(y, path) + 1); else d = Math.max(d, 2); } path.delete(x); deep.set(x, d); return d; };
@@ -711,28 +952,36 @@ export function flow(board, shows = () => true, room = Infinity) {
     };
     // As few lines as can be read, and in those the widest steps.
     let q = less;
-    if (thin) search: for (let n = 2; n <= cols.length; n++) for (q = THIN.most; q >= THIN.least; q -= 2) if (lay(q).length <= n) break search;
-    if (thin) q = Math.max(q, THIN.least);
-    const lay_ = lay(q), band = [], xs = [], sizes = [], low = [], tops = []; let far_ = 0, under = top + head;
-    for (const x of everything) { if (x.w === w) { x.w = q; if (thin && x.h === h) x.h = tall; } else if (thin) x.w = Math.min(x.w, q); x.thin = thin; x.group = g; }
+    if (thin) { let best = Infinity; for (let x = THIN.most; x >= THIN.least; x -= 2) { const n = Math.max(2, lay(x).length); if (n < best) { best = n; q = x; } } }
+    if (thin) q = Math.max(THIN.least, Math.min(q, Math.floor(room - 2 * pad - start.w - 26))); // the first step stands beside the start
+    const lay_ = lay(q), band = [], xs = [], sizes = [], ys = [], hs = [], tops = [], lift = loops.length ? LIFT : 0, gapR = loops.length ? LOOPGAP : gapY; let far_ = 0, under = top + head + lift;
+    for (const x of everything) { if (thin && (x.h === h || x.door)) x.h = tall; x.w = x.w === w ? q : Math.min(x.w, q); x.thin = thin; x.group = g; }
     lay_.forEach((ds, n) => {
       let x_ = n ? pad + 26 : pad; const at_ = ds.flatMap((d) => cols[d].map((x) => x.row));
       for (const d of ds) { band[d] = n; xs[d] = x_; sizes[d] = Math.max(0, ...cols[d].map((x) => x.w)); x_ += sizes[d] + (d === 0 ? 26 : gut); far_ = Math.max(far_, d === fin ? x_ - gut : lay_.length > 1 ? x_ - pad : 0); }
-      low[n] = Math.min(...at_); tops[n] = under; under += (Math.max(...at_) - low[n] + 1) * (tall + gapY) + THIN.turn;
+      tops[n] = under; ys[n] = new Map(); hs[n] = new Map();
+      // A row is as high as the highest in it; one that is empty in this line takes no room.
+      for (let row = Math.min(...at_); row <= Math.max(...at_); row++) { if (lay_.length > 1 && !at_.includes(row)) { ys[n].set(row, under); hs[n].set(row, 0); continue; } const high = Math.max(tall, ...ds.flatMap((d) => cols[d].filter((x) => x.row === row).map((x) => x.h))); ys[n].set(row, under); hs[n].set(row, high); under += high + gapR; }
+      under += THIN.turn + lift;
     });
-    under -= THIN.turn;
-    const line = (d, row) => tops[band[d]] + (row - low[band[d]]) * (tall + gapY);
-    for (const x of everything) { x.x = xs[x.col]; x.y = line(x.col, x.row) + (tall - x.h) / 2; }
+    under -= THIN.turn + lift;
+    const line = (d, row) => ys[band[d]].get(row), below = (d, row) => line(d, row) + hs[band[d]].get(row) + gapR / 2;
+    for (const x of everything) { x.x = xs[x.col]; x.y = line(x.col, x.row) + (hs[band[x.col]].get(x.row) - x.h) / 2; }
     const mid = (x) => x.y + x.h / 2, turn = new Map(), place = (x) => { if (!turn.has(x)) turn.set(x, turn.size); return [0, 5, -5, 10, -10][turn.get(x) % 5]; };
     for (const [a, b] of live) {
       // The upright part stands in the gap before a column, each start's a little apart; what goes to a step in a later line goes there as one.
       const gap = (d) => (d === 1 ? 14 : gut / 2), off = place(band[a.col] === band[b.col] ? a : b) * sway, sa = xs[a.col] + sizes[a.col] + (a.col ? gut : 26) - gap(a.col + 1) + (a.col ? off : 0), sb = xs[b.col] - gap(b.col) + (b.col > 1 ? off : 0), ya = mid(a), beside = everything.find((x) => x.col === b.col - 1 && x.row === b.row), mixed = a.row !== b.row && beside && beside !== a && live.some((e) => e[0] === beside) && !live.some((e) => e[0] === beside && e[1] === b), yb = mid(b) + (mixed ? (a.row < b.row ? -8 : 8) : 0); // not on the line of a node that doesn't lead here
       const open = (row) => { for (let d = a.col + 1; d < b.col; d++) if (busy.has(`${d},${row}`)) return false; return true; };
-      const via = b.col === a.col + 1 || open(a.row) ? ya : open(b.row) && !mixed ? yb : line(a.col, a.row) + tall + gapY / 2;
+      const via = b.col === a.col + 1 || open(a.row) ? ya : open(b.row) && !mixed ? yb : below(a.col, a.row);
       const between_ = (n) => tops[n] - THIN.turn / 2 + off * 0.5, [ba, bb] = [band[a.col], band[b.col]]; // the way from one line of steps to a later one
       const raw = ba !== bb ? [[a.x + a.w, ya], [sa, ya], [sa, between_(ba + 1)], ...(bb > ba + 1 ? [[8, between_(ba + 1)], [8, between_(bb)]] : []), [sb, between_(bb)], [sb, yb], [b.x, yb]] : b.col === a.col + 1 ? [[a.x + a.w, ya], [sa, ya], [sa, yb], [b.x, yb]] : [[a.x + a.w, ya], [sa, ya], [sa, via], [sb, via], [sb, yb], [b.x, yb]], once = raw.filter((p, i) => !i || p[0] !== raw[i - 1][0] || p[1] !== raw[i - 1][1]);
       const s = b.type === "option" ? state(b) : b.type === "end" || a.type === "start" ? (state(a) === "done" && b.type !== "end" ? (b.left ? "out" : state(b) === "waiting" ? "waiting" : state(b)) : state(a)) : b.left ? "out" : state(a);
       lines.push({ state: s, a, b, ...(a.card && b.card ? { first: a.card, next: b.card } : {}), points: once.filter((p, i) => !i || i === once.length - 1 || !((once[i - 1][0] === p[0] && p[0] === once[i + 1][0]) || (once[i - 1][1] === p[1] && p[1] === once[i + 1][1]))) });
+    }
+    for (const { node: a, first, on } of loops) {
+      const b = [...first].sort((x, y) => x.col - y.col || x.row - y.row)[0]; if (!b) continue;
+      const k = (band[a.col] === band[b.col] ? 7 : 13) + 5 * Math.min(2, loops.filter((o) => o.node !== a && on.has(o.node)).length), [ua, ub] = [a, b].map((x) => line(x.col, x.row) - k), [xa, xb] = [a, b].map((x) => x.x + x.w / 2), side = band[a.col] === band[b.col] ? xs[b.col] - (b.col === 1 ? 14 : gut / 2) : 5;
+      lines.push({ back: true, state: a.left || b.left ? "out" : a.gate.round && a.gate.picked[0] === 0 ? "done" : "waiting", a, b, points: [[xa, a.y], [xa, ua], ...(ua === ub ? [] : [[side, ua], [side, ub]]), [xb, ub], [xb, b.y]] });
     }
     const counted = g.parts.filter((c) => !fate.left(c)); last.done = g.over; last.count = `${counted.filter(end_).length}/${counted.length}`;
     nodes.push(...everything);
@@ -751,9 +1000,11 @@ export function report(board, { space, machine, folder, auto = false }, state) {
       const x = state(c) ?? {}, from = ideaOf(board, c), prior = before(board, c), wait = waits(board, c, fate), near = related(board, c), all = subs(c), text = notes(c).replace(/\s+/g, " ").slice(0, 500);
       out.push("", `### ${meta(c.text).plain}`, `- id: ${ref(c)}`);
       if (from) out.push(`- of the idea: ${meta(from.text).plain} (${ref(from)})`);
-      if (kindOf(l) === "idea") { const parts = partsOf(board, c); out.push(parts.length ? `- its to-dos: ${parts.map(ref).join(", ")}` : "- not planned yet"); for (const g of gates(c).filter((x) => x.kind !== "and")) out.push(`- choice @${g.id} (${g.kind === "xor" ? "one of" : "one or more of"}): ${g.question} ${g.options.map((_o, n) => `${labelOf(board, g, n)}${g.picked.includes(n) ? " [taken]" : ""}`).join(" / ")}${g.picked.length ? "" : "; open, the person decides"}`); }
+      if (kindOf(l) === "idea") { const parts = partsOf(board, c); out.push(parts.length ? `- its to-dos: ${parts.map(ref).join(", ")}` : "- not planned yet"); for (const g of gates(c).filter((x) => x.kind === "best")) out.push(`- best of @${g.id}: ${g.question} These are tried side by side: ${g.after.map((x) => `@${x}${g.won === x ? " [taken]" : ""}`).join(", ")}${g.picked.length ? "" : `; not decided yet, ${g.ai ? "an agent compares them" : "the person decides"}`}${g.why ? ` (${g.why})` : ""}`); for (const g of gates(c).filter((x) => !["and", "best"].includes(x.kind))) out.push(`- choice @${g.id} (${{ xor: "one of", or: "one or more of", while: `a loop: asked after its blocks, Yes has them done again, No goes on; ${g.round ?? 0} rounds so far` }[g.kind]}): ${g.question} ${g.options.map((_o, n) => `${labelOf(board, g, n)}${g.picked.includes(n) ? " [taken]" : ""}`).join(" / ")}${g.picked.length ? "" : g.ai ? `; open, an agent decides${g.rs === "held" ? ", but the person has to look" : g.rs ? " now" : ""}` : "; open, the person decides"}${g.why ? ` (${g.why})` : ""}`); }
       if (prior.length) out.push(`- after: ${prior.map((p) => `${meta(p.text).plain} (${ref(p)})`).join(", ")}${wait.length ? `; still waits for ${wait.map(ref).join(", ")}` : "; all of it is done"}`);
-      const o = fate.of(c); if (o && o.g.kind !== "and") out.push(`- only if "${labelOf(board, o.g, o.n)}" is taken in the choice @${o.g.id}${fate.left(c) ? ": it wasn't, so this is left out" : ""}`);
+      const o = fate.of(c); if (o && !["and", "best"].includes(o.g.kind)) out.push(`- only if "${labelOf(board, o.g, o.n)}" is taken in the choice @${o.g.id}${fate.left(c) ? ": it wasn't, so this is left out" : ""}`);
+      if (link(c).old) out.push("- what it was made from has changed since: the person has to say whether it still holds");
+      if (link(c).redo) out.push("- it was done once and is to be done again");
       if (link(c).me) out.push("- the person does this one, no agent");
       if (link(c).skip != null) out.push(`- an agent said it is no longer needed: ${link(c).skip}`);
       if (link(c).copy) out.push(`- worked on in a copy of its own: ${link(c).copy.at}`);
@@ -787,7 +1038,7 @@ export function toArchive(board, now, busy = () => false) {
   return processes(board).flatMap(({ idea, parts }) => {
     const own = [idea, ...parts], ons = own.map((c) => link(c).on), age = now - Math.max(...ons), ids = parts.map((c) => link(c).id);
     if (link(idea).keep || link(idea).chat || ons.includes(0) || own.some(busy)) return [];
-    if (parts.every(end) && parts.some(end_)) return age >= FINISHED ? [{ idea, parts, why: "finished" }] : [];
+    if (parts.every(end) && parts.some(end_) && !parts.some((c) => link(c).old) && !undecided(board, own, fate)) return age >= FINISHED ? [{ idea, parts, why: "finished" }] : [];
     // Not while something else still waits for one of its to-dos.
     return age >= OLD && !all.some((c) => !own.includes(c) && !end(c) && link(c).after.some((x) => ids.includes(x))) ? [{ idea, parts, why: "old" }] : [];
   });
