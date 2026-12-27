@@ -48,6 +48,19 @@
       },
       "description": "Per-Space Project board (Idea, Todo, Doing, Review / Fix, Done) over the panes."
     },
+    "usage": {
+      "kind": "switch",
+      "label": "Agent usage",
+      "description": "How much of each agent's plan is used, and when it resets, in the sidebar.",
+      "default": true,
+      "set": {
+        "off": {
+          "tern-usage": {
+            "hidden": true
+          }
+        }
+      }
+    },
     "files_git": {
       "kind": "switch",
       "label": "Git under Files",
@@ -90,11 +103,6 @@
     "widget_disk": {
       "kind": "switch",
       "label": "Widget: Disk",
-      "default": true
-    },
-    "widget_usage": {
-      "kind": "switch",
-      "label": "Widget: Agent usage",
       "default": true
     },
     "widget_clock": {
@@ -332,6 +340,19 @@
             "mod": "sheet-side",
             "props": {
               "part": "top"
+            }
+          }
+        },
+        {
+          "id": "tern-usage",
+          "type": "block",
+          "size": {
+            "px": 84
+          },
+          "content": {
+            "mod": "tern",
+            "props": {
+              "view": "usage"
             }
           }
         },

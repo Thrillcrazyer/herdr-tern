@@ -1,12 +1,12 @@
 # Tern
 
-Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven directly over ACP instead of through a terminal. Three buttons in the sidebar start a chat; its panel shows the conversation, folded tool work, diffs and approvals. HTML pages and PDFs open in panels beside it, and a bar along the foot shows CPU, memory, GPU, disk and agent usage. The colors are Herdr's own Atom One Dark and Paper. The interface text is Korean. The idea comes from [Tern](https://github.com/stencil-hq/tern); the code is new.
+Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven directly over ACP instead of through a terminal. Three buttons in the sidebar start a chat; its panel shows the conversation, folded tool work, diffs and approvals. HTML pages and PDFs open in panels beside it, and a bar along the foot shows CPU, memory, GPU and disk. The colors are Herdr's own Atom One Dark and Paper. The interface text is Korean. The idea comes from [Tern](https://github.com/stencil-hq/tern); the code is new.
 
 ![Tern](preview.png)
 
 ## What you see
 
-- **Sidebar, top:** the shipped search row (42 px), then the Bots list (150 px), the shipped Spaces list and Tern's Agents list, which also runs the layout's background work.
+- **Sidebar, top:** the shipped search row (42 px), then the agents' usage (84 px), the Bots list (150 px), the shipped Spaces list and Tern's Agents list, which also runs the layout's background work.
 - **Main area:** the shipped tabs (42 px) over panes drawn as cards: 8 px gaps, 12 px corners, a 1 px border.
 - **Chat panel:** a title row with past chats, new chat and web page buttons; the transcript in a centered column; the composer, a rounded box with a thin context meter on its top edge, chips for model, effort and mode, the usage limit, the token count and a round send button.
 - **Page panel:** back, reload, an address field, a two-way switch (Reader, Page), open in the browser, attach to a chat. A PDF adds its title, zoom and page count.
@@ -14,7 +14,7 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
 - **Past conversations:** `/resume` (with words to look for) or the clock button opens a searchable list over the composer, of this folder or of every folder; arrows and Enter pick, the arrow button opens one in a new tab. An empty chat offers the latest five. `/new` starts over.
 - **Launcher:** a 460 x 470 dialog with the three agents (keys 1 to 3), where to open (new tab, right, below) and a field for an address or a file path.
 - **Bots:** a list in the sidebar, under the buttons. A bot row has its emoji on a tinted tile, how much needs you, a button for its page and a fold with its conversations and workers. Its page: what needs you, a box for new work, its spaces, sessions, workers, schedules and memory. The 560 x 700 dialog sets name, face, color, purpose, agent, folder and the spaces it works across, each with what it is for.
-- **Foot, 32 px:** the folder and branch on the left; working and waiting agents, usage, CPU, memory, GPU, disk and a clock on the right. Items drop out as the window narrows.
+- **Foot, 32 px:** the folder and branch on the left; working and waiting agents, CPU, memory, GPU, disk and a clock on the right. Items drop out as the window narrows.
 
 ## How it behaves
 
@@ -77,9 +77,10 @@ Claude Code, Codex and Antigravity as native chat panels inside Herdr, driven di
   - **A card's stack:** the stack button opens stage 0, Setup (`setup.js`): the machine, the folder, the agent (Claude Code, Codex or Antigravity) and the details, which you write yourself and which stay on the card as its notes. Then come Design, Tidy, Build and Check, each by a fresh agent. Design interviews you, a round of questions at a time, until the plan is settled; with [grill-me](https://github.com/mattpocock/skills/tree/main/skills/productivity/grill-me) installed for Claude Code, that skill leads it. `stack/run.mjs` runs in a terminal and starts each agent with `hc run`; on another machine it does the same through `hc run --on`, `hc exec` and `hc file`, and shows the agent in a terminal here with `hc attach`; a stage ends when its agent has written `.stack/<n>-<stage>.md` with `Status: done`, which is also what the next one reads. The work happens on a branch `stack/…` in a worktree of its own, from the last commit; nothing is pushed or merged. The card shows the stage and whether it needs you: click that to go there, or to go on after a pause. The stages' instructions are in `stack/stages.mjs`.
   - The cards are plain Markdown in `data/tern/todo-<space>.md` in Herdr's folder on this computer. Cards of the older single board, `data/tern/TODO.md`, can be brought in from the Idea lane.
 - **Chats read by agents:** `node mods/tern/read-chats.mjs` lists the chats and prints one's turns; it only reads. `skills/herdr-chats` tells agents about it: copy that folder into `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/skills`.
-- **Resource, at the right beside Files:** every computer that has a space, compared by CPU, memory, GPU, VRAM or network, and for the chosen one graphs over 5 minutes to an hour, a cell for each core, disks and the busiest programs. The hour is kept while Herdr runs. The button is in `mods/tern-tabs`, a copy of Herdr's `sheet-tabs` with Resource in the place of Changes.
+- **Resource, at the right beside Files:** every computer that has a space, compared by CPU, memory, GPU, VRAM or network, and for the chosen one graphs over 5 minutes to an hour, a cell for each core, disks and the busiest programs. Those are looked at every 3 seconds (another computer: as fast as it answers), each with a line of its last two minutes; a click shows its CPU, memory, running time, PIDs and command line. The hour is kept while Herdr runs. The button is in `mods/tern-tabs`, a copy of Herdr's `sheet-tabs` with Resource in the place of Changes.
 - **Pages:** links work in both modes. A page from this computer is read again when the agent finishes. PDF pages are drawn as they scroll into view.
-- **Widgets:** click CPU, memory, GPU, disk or usage for a card with a graph and the busiest processes.
+- **Usage, in the sidebar:** a line each for Claude, Codex and Antigravity: how much of the plan is used and the time until it resets, of the window that is fullest. The others are in the tooltip. The bridge asks the agents' own programs (`claude -p /usage`, `codex app-server`, `agy usage --json`) once a minute while the window shows, and five minutes after one that said nothing; a click asks now. No chat has to be open.
+- **Widgets:** click CPU, memory or GPU for a card with a graph and the busiest processes.
 - **Chats outlive the window:** closing or reloading Herdr doesn't end a turn, and a panel that comes back shows its conversation again.
 - **Layout options:** where chats open, the widget bar and each widget, and the pane gap (4, 8 or 12).
 

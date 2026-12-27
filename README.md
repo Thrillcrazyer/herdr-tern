@@ -42,14 +42,14 @@ Instead of replacing Herdr or forcing you into a separate app, **Tern** extends 
 │ ───────────── │   / Bot Pane       │   / HTML·PDF·Diff  │    Monitor)      │
 │ Agents Roster │                    │                    │                  │
 ├───────────────┴────────────────────┴────────────────────┴──────────────────┤
-│ Machine · Branch         Usage · CPU · Memory · GPU · Disk · Clock (32 px) │
+│ Machine · Branch                 CPU · Memory · GPU · Disk · Clock (32 px) │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left Sidebar**: A **Bots** list, Herdr's **Spaces**, and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
+- **Left Sidebar**: **Agent usage** (used % and time to reset for Claude, Codex and Antigravity), a **Bots** list, Herdr's **Spaces**, and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
 - **Main Stage**: Card-styled split panes with customizable gaps (4 / 8 / 12 px), a collapsible **Kanban TODO board** above the panes, and terminal headers/menus upgraded with instant **Chatting** buttons.
 - **Right Side Panel**: Toggle between **Files + Git** (commit graph, working tree, rich diff viewer) and **Resource** (multi-machine CPU/RAM/GPU/VRAM/network monitor).
-- **Bottom Footer (32 px)**: Active folder/branch plus clickable live widgets for agent usage, CPU, memory, GPU, disk, and clock.
+- **Bottom Footer (32 px)**: Active folder/branch plus clickable live widgets for CPU, memory, GPU, disk, and clock.
 
 ---
 
@@ -98,7 +98,7 @@ Running AI coding agents inside raw terminal panes means scrolling past walls of
 - **Web, HTML & PDF Side-by-Side Panes**: Open links, local HTML reports, and sharp PDFs right beside your chat. Switch between **Reader** and rendered **Page** mode, attach pages to a chat, and watch local HTML auto-reload whenever an agent updates it.
 - **Kanban TODO Board**: A collapsible Todo / Doing / Done block above the main panes, backed by plain Markdown (`data/tern/TODO.md`). Supports `#category` color tags, due dates (`@fri`, `@+3`, calendar), subtasks, notes, drag-and-drop lanes, and **1-click Copy or Send to Agent** (chats and terminals via `hc send`).
 - **Git & Rich Diff Viewer**: Built into the right Files panel — displays HEAD status, ahead/behind counts, uncommitted files, and a lane commit graph with stage, commit, fetch, pull, push, and branch controls. Clicking any file opens a live-updating **side-by-side or unified word-level diff viewer**.
-- **Multi-Machine Resource Panel & Footer Widgets**: Added to the tab bar via `mods/tern-tabs`. Compare CPU, memory, GPU, VRAM, and network across every computer that has a Space, with 5-minute to 1-hour charts, per-core grids, disks, and busiest processes.
+- **Multi-Machine Resource Panel & Footer Widgets**: Added to the tab bar via `mods/tern-tabs`. Compare CPU, memory, GPU, VRAM, and network across every computer that has a Space, with 5-minute to 1-hour charts, per-core grids, disks, and live processes, each with its recent trend, PIDs and command line.
 - **Agent-Readable Chat Logs (`herdr-chats` skill)**: Copy `skills/herdr-chats` into `~/.claude/skills`, `~/.agents/skills`, or `~/.gemini/skills` so terminal agents can read Tern chat transcripts (read-only) via `mods/tern/read-chats.mjs`.
 
 ---
@@ -113,7 +113,7 @@ Because Tern is a native Herdr Layout, you can tailor its appearance and behavio
 | **Helper panes** | On / Off | Automatically open a pane beside an agent for helpers started with `hc run` |
 | **To-do board** | On / Off | Show or hide the Kanban board above the main panes |
 | **Git under Files** | On / Off | Show or hide the Git panel under the Files tree |
-| **Widget bar & Widgets** | On / Off *(bar + CPU, Memory, GPU, Disk, Usage, Clock)* | Toggle the 32 px footer bar or any individual widget |
+| **Widget bar & Widgets** | On / Off *(bar + CPU, Memory, GPU, Disk, Clock)* | Toggle the 32 px footer bar or any individual widget |
 | **Pane gaps** | `4` · `8` · `12` px | Adjust spacing between rounded card panes |
 | **Sidebar button / Space marks / Helpers** | Rail or Hide · Color or Letter · Show or Folded | Fine-tune sidebar folding, space markers, and helper folding |
 
