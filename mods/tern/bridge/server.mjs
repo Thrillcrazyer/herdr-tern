@@ -10,7 +10,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, openSy
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Agent, Chat, AGENTS, DATA, PACKS, available, which } from "./acp.mjs";
+import { Agent, Chat, AGENTS, DATA, PACKS, available, recentAgents, which } from "./acp.mjs";
 import { fetchFile, installOn, machineOf } from "./remote.mjs";
 import { address, openPage, shotsIn, sweep } from "./page.mjs";
 import { isPdf, openPdf, paint } from "./pdf.mjs";
@@ -90,8 +90,11 @@ function serve() {
   const get = (key) => { const c = chats.get(key); if (!c) throw Object.assign(new Error("No such chat"), { status: 404 }); return c; };
   const isDir = (path) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 
+  // At the start, and when a window or the launcher opens: a chat is likely next.
+  const warm = () => { for (const id of recentAgents(saved)) Agent.warm(id); };
+
   const ops = {
-    hello: () => ({ version: VERSION, busy: [...chats.values()].filter((c) => c.state === "working").length, agents: available(), needed: needed() }),
+    hello: () => (setTimeout(warm), { version: VERSION, busy: [...chats.values()].filter((c) => c.state === "working").length, agents: available(), needed: needed() }),
     install: ({ part }) => install(part).then(() => {}),
     // This chat's agent and what connects it, on the chat's computer; then the chat starts.
     async setup({ key }) {
