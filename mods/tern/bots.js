@@ -174,18 +174,20 @@ function moodOf(bot) {
 const blinkEvery = (id) => 3400 + [...String(id ?? "")].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1700, 0) * 577 % 1700;
 
 const EYES = "#15171b";
-/** A sheepdog, over the herd of agents: one shape in the bot's color with drooping ears and two eyes, no more. */
+/** A Border Collie, over the herd of agents: round, in the bot's color, with a white blaze, ears folded at the tip and two eyes, no more.
+ *  It is never quite still. All of it is moved natively, without a render, and at a pace of the bot's own. */
 function face(t, bot, size, mood = moodOf(bot.chats ? bot : botOf(bot.id))) {
-  const layer = (part, color) => div().absolute().top(0).left(0).child(glyph(`dog/${part}`, size, color));
-  const busy = mood === "work", hop = Math.max(1.5, size * 0.07), coat = soft(bot.color);
-  const ears = div().absolute().top(0).left(0).size(size).child(layer("ears", coat)).child(layer("ears", "#0000003d"));
-  const dog = div().absolute().top(0).left(0).size(size).child(layer("head", coat)).child(layer(mood, EYES))
-    // At work it hops a little, its ears flap and its cursor blinks: drawn natively, without a render.
-    .when(busy, (e) => e.child(layer("cursor", EYES).loop("opacity", { from: 1, to: 0.1, period: 1100 })))
-    // Otherwise its eyes shut for a moment now and then. Far below 0 most of the way, the lids show only at the top of the swing.
-    .when(["idle", "ask", "done"].includes(mood), (e) => e.child(div().absolute().top(0).left(0).size(size).child(layer("lids", coat)).child(layer("shut", EYES)).loop("opacity", { from: -90, to: 1, period: blinkEvery(bot.id) })))
-    .child(busy ? ears.loop("top", { from: size * 0.03, to: -size * 0.06, period: 450 }) : ears);
-  return div().relative().size(size).flex_none().child(busy ? dog.loop("top", { from: hop / 2, to: -hop / 2, period: 900 }) : dog);
+  const layer = (part, color) => div().absolute().top(0).left(0).child(glyph(`dog/${part}`, size, color)), group = () => div().absolute().top(0).left(0).size(size);
+  const coat = soft(bot.color), pace = blinkEvery(bot.id), up = (el, by, period) => el.loop("top", { from: size * by, to: -size * by, period: Math.round(period) });
+  const ears = group().child(layer("ears", coat)).child(layer("inner", "#0000003d")), eyes = group().child(layer(mood, EYES))
+    // At work the cursor blinks. Otherwise the eyes shut for a moment now and then: far below 0 most of the way, the lids show only at the top of the swing.
+    .when(mood === "work", (e) => e.child(layer("cursor", EYES).loop("opacity", { from: 1, to: 0.1, period: 1100 })))
+    .when(["idle", "ask", "done"].includes(mood), (e) => e.child(group().child(layer("lids", coat)).child(layer("shut", EYES)).loop("opacity", { from: -90, to: 1, period: pace })));
+  // Calm, it breathes, pricks its ears and looks left and right, its eyes going further than its muzzle, as a head that turns; at work it hops; with something new it bobs; asleep it only breathes.
+  const [breath, every, prick, beat] = { work: [0.04, 900, 0.03, 450], done: [0.03, 1100, 0.025, 550], ask: [0.02, 1500, 0.03, 700], sleep: [0.012, 3600, 0, 0], fail: [0, 0, 0, 0] }[mood] ?? [0.018, pace * 0.6, 0.022, pace * 0.37];
+  const turn = (el, by) => (mood === "idle" || mood === "done" ? el.loop("left", { from: -size * by, to: size * by, period: Math.round(pace * 0.7) }) : el);
+  const dog = group().child(prick ? up(ears, prick, beat) : ears).child(layer("head", coat)).child(turn(group().child(layer("blaze", "#fffffff0")), 0.045)).child(turn(eyes, 0.075));
+  return div().relative().size(size).flex_none().child(breath ? up(dog, breath, every) : dog);
 }
 export { face as botFace };
 
