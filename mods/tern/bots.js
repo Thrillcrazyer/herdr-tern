@@ -6,6 +6,7 @@ import { theme, settings, window as win, run, exec, hc, openOverlay, closeOverla
 import { AGENTS, MOD, agentOf, announce, api, arrived, baseName, botPage, botSpace, newKey, openChats, ownPane, place, rooms } from "./api.js";
 import { button, duration, glyph, iconButton, mark, mono, sideTheme, spinner } from "./ui.js";
 import { PALETTE } from "./palette.js";
+import { glance } from "./herd.js";
 import { WEEK, clock, cronOf, daily, heard, isDaily, isWeekdays, planOf, spoken, timeOf } from "./when.js";
 
 const CLEAR = "#00000000";
@@ -183,10 +184,10 @@ function face(t, bot, size, mood = moodOf(bot.chats ? bot : botOf(bot.id))) {
     // At work the cursor blinks. Otherwise the eyes shut for a moment now and then: far below 0 most of the way, the lids show only at the top of the swing.
     .when(mood === "work", (e) => e.child(layer("cursor", EYES).loop("opacity", { from: 1, to: 0.1, period: 1100 })))
     .when(["idle", "ask", "done"].includes(mood), (e) => e.child(group().child(layer("lids", coat)).child(layer("shut", EYES)).loop("opacity", { from: -90, to: 1, period: pace })));
-  // Calm, it breathes, pricks its ears and looks left and right, its eyes going further than its muzzle, as a head that turns; at work it hops; with something new it bobs; asleep it only breathes.
+  // Calm, it breathes, pricks its ears and looks about, its eyes going further than its muzzle, as a head that turns; at work it hops; with something new it bobs; asleep it only breathes.
   const [breath, every, prick, beat] = { work: [0.04, 900, 0.03, 450], done: [0.03, 1100, 0.025, 550], ask: [0.02, 1500, 0.03, 700], sleep: [0.012, 3600, 0, 0], fail: [0, 0, 0, 0] }[mood] ?? [0.018, pace * 0.6, 0.022, pace * 0.37];
-  const turn = (el, by) => (mood === "idle" || mood === "done" ? el.loop("left", { from: -size * by, to: size * by, period: Math.round(pace * 2) }) : el);
-  const dog = group().child(prick ? up(ears, prick, beat) : ears).child(layer("head", coat)).child(turn(group().child(layer("blaze", "#fffffff0")), 0.045)).child(turn(eyes, 0.075));
+  const turn = (el, by, high) => (["idle", "done", "ask"].includes(mood) ? glance(el, size, size * by, size * high, pace * 5) : el);
+  const dog = group().child(prick ? up(ears, prick, beat) : ears).child(layer("head", coat)).child(turn(group().child(layer("blaze", "#fffffff0")), 0.045, 0.014)).child(turn(eyes, 0.075, 0.055));
   return div().relative().size(size).flex_none().child(breath ? up(dog, breath, every) : dog);
 }
 export { face as botFace };
