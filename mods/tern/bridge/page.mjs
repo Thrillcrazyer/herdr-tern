@@ -193,6 +193,27 @@ async function plain(url) {
   return { url: r.url, html: (await r.text()).slice(0, MAX_HTML) };
 }
 
+const used = new Map(); // page -> {mark, files}: the files of this computer that it draws with
+/** How a file stands now, with the styles, scripts and pictures an HTML page draws with: another text when one of them is
+ *  another. Null when it isn't there, or isn't a file of this computer. */
+export async function stamp(url) {
+  if (!/^file:/i.test(url ?? "")) return null;
+  const of = async (path) => { const s = await stat(path).catch(() => null); return s?.isFile() ? `${s.mtimeMs}:${s.size}` : null; };
+  const path = fileURLToPath(url.split(/[?#]/)[0]), mark = await of(path);
+  if (!mark || !/\.x?html?$/i.test(path)) return mark;
+  let known = used.get(path);
+  if (known?.mark !== mark) {
+    const html = (await readFile(path, "utf8").catch(() => "")).slice(0, MAX_HTML), files = new Set();
+    for (const m of html.matchAll(/<(?:link|script|img|source|iframe|video)\b[^>]*?\s(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+      if (files.size >= 60) break;
+      try { const at = new URL(m[1] ?? m[2] ?? m[3], url); if (at.protocol === "file:") { at.search = at.hash = ""; files.add(fileURLToPath(at)); } } catch {}
+    }
+    if (used.size > 50) used.clear();
+    used.set(path, known = { mark, files: [...files] });
+  }
+  return [mark, ...await Promise.all(known.files.map(of))].join("|");
+}
+
 /** Old screenshots go after a day. */
 export async function sweep(dir) {
   for (const name of await readdir(dir).catch(() => [])) {
