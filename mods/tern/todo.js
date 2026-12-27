@@ -85,6 +85,9 @@ function diamond(w, h, thin, edge) {
   return curves.get(id);
 }
 
+/** What an agent wrote, without the marks of its Markdown. */
+const plainly = (s) => String(s ?? "").replace(/\*\*|`+/g, "").replace(/^#+ /gm, "");
+
 /** The arrow at a line's end: an open tip, as thin as the line, a little before the card. */
 function arrow(points) {
   const [x, y] = points.at(-1), to = Math.sign(x - points.at(-2)[0]), id = `>${to}${x},${y}`;
@@ -771,7 +774,7 @@ export class TodoView {
   spread(cx) {
     if (!this.going() || this.many || this.resuming || !this.seen) return;
     const w = this.waiting(); if ([...w.good, ...w.stuck].some((c) => !this.passed.has(t9.link(c).id))) return; // it is about to stop
-    const room = t9.LIMITS.once - this.board.lanes[t9.laneOf(this.board, "doing")].cards.length, own = this.able().filter((c) => this.hand.has(t9.link(c).id) && c.id !== this.open && ![this.late?.first, this.late?.next].includes(t9.link(c).id)), ids = [...new Set([...t9.thoughtUp(this.board, this.fates()), ...own])].map((c) => t9.link(c).id).filter((x) => !this.spun.has(x)).slice(0, Math.max(0, room));
+    const room = t9.LIMITS.once - this.board.lanes[t9.laneOf(this.board, "doing")].cards.filter((c) => !t9.link(c).auto).length, own = this.able().filter((c) => this.hand.has(t9.link(c).id) && c.id !== this.open && ![this.late?.first, this.late?.next].includes(t9.link(c).id)), ids = [...new Set([...t9.thoughtUp(this.board, this.fates()), ...own])].map((c) => t9.link(c).id).filter((x) => !this.spun.has(x)).slice(0, Math.max(0, room));
     if (!ids.length) return;
     for (const x of ids) this.spun.add(x);
     this.startThese(cx, () => (this.going() ? this.able().filter((c) => ids.includes(t9.link(c).id)) : []), true);
@@ -880,7 +883,7 @@ export class TodoView {
     save({ suppressed: { ...all, [space]: next } });
   }
 
-  hasFlow(card) { const l = t9.link(card); return Boolean(l.chat || l.run || l.sk); }
+  hasFlow(card) { const l = t9.link(card); return Boolean(l.chat || l.run); }
 
   /** Collects active AI sessions in the current Space and syncs them into the board. */
   async syncLive(cx, at) {
@@ -936,6 +939,7 @@ export class TodoView {
       });
     }
 
+    for (const c of t9.cardsOf(this.board)) { const l = t9.link(c), s = l.auto && l.chat && sessions.find((x) => x.sk === l.sk); if (s) this.live.set(l.id, s.state); }
     // Check against a dry-run copy first so we avoid unnecessary disk writes.
     const probe = t9.parse(t9.write(this.board));
     let dirty = false;
@@ -943,7 +947,7 @@ export class TodoView {
     const liveKeys = new Set(sessions.map((s) => s.sk));
     for (const c of probe.lanes[t9.laneOf(probe, "doing")]?.cards ?? []) {
       const l = t9.link(c);
-      if (l.auto && l.sk && l.sk.startsWith("chat:") && !liveKeys.has(l.sk)) dirty = true;
+      if (l.auto && l.sk && !liveKeys.has(l.sk)) dirty = true;
     }
     if (!dirty) return;
 
@@ -953,7 +957,7 @@ export class TodoView {
       for (const s of sessions) last = t9.syncSession(b, s, now) ?? last;
       for (const c of [...(b.lanes[t9.laneOf(b, "doing")]?.cards ?? [])]) {
         const l = t9.link(c);
-        if (l.auto && l.sk && l.sk.startsWith("chat:") && !liveKeys.has(l.sk)) {
+        if (l.auto && l.sk && !liveKeys.has(l.sk)) {
           last = t9.move(b, c.id, t9.laneOf(b, "review"), 0);
         }
       }
@@ -971,11 +975,14 @@ export class TodoView {
     cx.spawn((cx) => this.loadFlow(cx, card.id));
   }
 
+  /** Its card, also after its words or its lane changed. */
+  flowAt() { const f = this.flow; if (!f) return null; const c = f.linkId ? this.cardOf(f.linkId) : null; return t9.find(this.board, c?.id ?? f.cardId); }
+
   async loadFlow(cx, cardId) {
-    const card = t9.find(this.board, cardId)?.card ?? this.board.lanes.flatMap((l) => l.cards).find((c) => t9.link(c).id === this.flow?.linkId);
-    if (!card || !this.flow || this.flow.cardId !== cardId) return;
+    const mine = this.flow, card = mine?.cardId === cardId ? this.flowAt()?.card : null;
+    if (!card) return;
     const l = t9.link(card);
-    let turns = [], source = "screen", error = null;
+    let turns = [], source = "screen", error = null, total = 0;
     try {
       if (l.chat) {
         const res = await api("watch", { want: { [l.chat]: { rev: 0, epoch: null } }, wait: 0 });
@@ -984,31 +991,11 @@ export class TodoView {
       }
       if (!turns.length && l.run) {
         const a = this.agentAt(card);
-        const agentKind = { "claude-code": "claude", codex: "codex", antigravity: "agy" }[a?.app] ?? l.who ?? "claude";
-        const cwd = l.dir?.at ?? this.paneAt(card)?.cwd ?? active()?.folder ?? "";
-        if ((agentKind === "claude" || agentKind === "codex") && !active()?.machine) {
-          const script = `const fs=require('fs'),p=require('path'),os=require('os');
-const agent=process.argv[1],cwd=process.argv[2]||'';
-const root=agent==='codex'?p.join(os.homedir(),'.codex','sessions'):p.join(os.homedir(),'.claude','projects');
-if(!fs.existsSync(root))process.exit(0);
-const slug=cwd.replace(/[:\\\\/]/g,'-').toLowerCase();
-const files=[];
-const walk=(d,depth)=>{if(depth>4)return;for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())walk(f,depth+1);else if(e.name.endsWith('.jsonl'))files.push({f,m:fs.statSync(f).mtimeMs});}};
-walk(root,0);
-const hit=slug?files.filter(x=>x.f.toLowerCase().includes(slug.slice(-18))):files;
-const pick=(hit.length?hit:files).sort((a,b)=>b.m-a.m)[0];
-if(!pick)process.exit(0);
-const fd=fs.openSync(pick.f,'r'),size=fs.fstatSync(fd).size,len=Math.min(size,400000),buf=Buffer.alloc(len);
-fs.readSync(fd,buf,0,len,Math.max(0,size-len));fs.closeSync(fd);
-process.stdout.write(buf.toString('utf8'));`;
-          try {
-            const out = await exec("node", ["-e", script, agentKind, cwd], { timeout: 8000 });
-            if (out.code === 0 && out.stdout.trim()) {
-              const parsed = ef.fromJsonl(out.stdout, agentKind);
-              if (parsed.length) { turns = parsed; source = `${agentKind} log`; }
-            }
-          } catch {}
-        }
+        // Which log is this terminal's is known on its own computer only.
+        if (a?.address && !active()?.machine) try {
+          const out = await exec("node", [`${appHome()}/mods/tern/read-flow.mjs`, a.address], { timeout: 15_000 }), r = out.code === 0 ? JSON.parse(out.stdout) : {};
+          if (r.turns?.length) { turns = r.turns; total = r.total; source = "log"; }
+        } catch {}
         if (!turns.length && a?.address) {
           try {
             const screen = (await exec("hc", ["read", "--lines", "400", a.address], { timeout: 10_000 })).stdout;
@@ -1024,8 +1011,10 @@ process.stdout.write(buf.toString('utf8'));`;
     } catch (e) {
       error = e.message;
     }
-    if (!this.flow || this.flow.cardId !== cardId) return;
-    this.flow = { ...this.flow, loading: false, error, source, turns, selected: this.flow.selected ?? turns.at(-1)?.groups?.[0]?.kind ?? null };
+    if (this.flow?.cardId !== cardId) return;
+    this.flow = { ...this.flow, loading: false, error, source, turns: turns.slice(-30), total: total || turns.length, at: Date.now(), going: ["working", "needs"].includes(this.live.get(l.id)) };
+    // It opens at what is latest; after that the person's place stays.
+    if (mine.loading) cx.timer.after(60, () => this.flowScroll.scroll_to_item(turns.length - 1));
     cx.notify();
   }
 
@@ -1048,18 +1037,21 @@ process.stdout.write(buf.toString('utf8'));`;
         // Kept with the card, so that one that waits before its first step isn't taken for finished, also after a restart.
         if (now === "working" && !l.did) await this.relink(cx, l.id, (_b, card) => t9.setLink(card, { did: 1 }), at);
         this.live.set(l.id, now);
-        if (a && now !== "starting" && this.turns.get(l.id) !== a.since) { this.turns.set(l.id, a.since); await this.recount(cx, c, a, at); if (now !== "working") await this.harvest(cx, c, a, at); }
+        if (a && now !== "starting" && this.turns.get(l.id) !== a.since) { this.turns.set(l.id, a.since); if (!l.auto) await this.recount(cx, c, a, at); if (now !== "working" && !l.auto) await this.harvest(cx, c, a, at); }
         // What it sees is needed is there at once, so that others can begin with it beside it.
-        if (a && now === "working" && kind === "doing" && Date.now() - (this.heard.get(l.id) ?? 0) > 5000) { this.heard.set(l.id, Date.now()); await this.harvest(cx, c, a, at, true); }
+        if (a && now === "working" && kind === "doing" && !l.auto && Date.now() - (this.heard.get(l.id) ?? 0) > 5000) { this.heard.set(l.id, Date.now()); await this.harvest(cx, c, a, at, true); }
         if (now === "idle" && kind === "doing") {
           await this.relink(cx, l.id, (b, card, f) => (t9.kindOf(b.lanes[f.lane]) === "doing" ? t9.move(b, card.id, t9.laneOf(b, "review"), 0) : null), at);
           const now_ = t9.cardsOf(this.board).find((x) => t9.link(x).id === l.id);
-          if (now_ && !this.made(now_, "review") && !t9.nextCheck(this.board, now_) && !this.going()) notify({ title: t9.resultOf(now_) && !t9.link(now_).stale ? "Ready to look at" : "It stopped, and didn't say that it is done", body: plainOf(c), level: "success", action: { name: "pane.focus", args: { pane: a.pane } } });
+          if (now_ && !l.auto && !this.made(now_, "review") && !t9.nextCheck(this.board, now_) && !this.going()) notify({ title: t9.resultOf(now_) && !t9.link(now_).stale ? "Ready to look at" : "It stopped, and didn't say that it is done", body: plainOf(c), level: "success", action: { name: "pane.focus", args: { pane: a.pane } } });
         } else if (now === "working" && kind !== "doing") { this.dismiss(c); await this.relink(cx, l.id, (b, card, f) => (t9.kindOf(b.lanes[f.lane]) !== "doing" ? t9.move(b, t9.setLink(card, { rs: null, rev: null, stale: true }).id, t9.laneOf(b, "doing"), 0) : null), at); }
-        if (kind === "review" && !["working", "needs", "starting"].includes(now)) this.judge(cx, l.id, at);
+        if (kind === "review" && (!l.auto || l.rs) && !["working", "needs", "starting"].includes(now)) this.judge(cx, l.id, at);
       }
     }
     if (JSON.stringify([...this.live]) !== had) cx.notify();
+    // The flow that is shown goes along with its agent, and once more when that stops.
+    const f = this.flow, on = f && ["working", "needs"].includes(this.live.get(f.linkId));
+    if (f && !f.loading && (on || f.going) && Date.now() - f.at > 4000) await this.loadFlow(cx, f.cardId);
   }
 
   /** What its agent was asked since, also right in its terminal, is kept on the card. */
@@ -1381,6 +1373,7 @@ process.stdout.write(buf.toString('utf8'));`;
       .child(div().size(12).flex().flex_none().items_center().justify_center().rounded(3).border_1().border_color(on ? t.accent : t.dim).bg(on ? t.accent : "#00000000").when(on, (e) => e.child(glyph("check", 8, t.accent_foreground)))).child(text);
   }
   boxes(t, card, short = false) {
+    if (t9.link(card).auto) return []; // only followed: nobody is sent to it
     const { me, ai } = t9.checks(this.board, card), set = (k) => (cx) => this.edit(cx, card.id, (b, c) => c && t9.turnCheck(b, c, k)), n = t9.partsOf(this.board, card).length ? t9.checked(this.board, card) : { look: 0, ai: 0 }, but = (x) => (x ? ` (${x} not)` : "");
     return [
       this.box(t, `ai-${card.id}`, ai, short ? "AI" : `AI review${but(n.ai)}`, "Another agent looks at the work: does it fit the whole process, and is the code right? It sends it back when something is wrong", set("ai")),
@@ -1603,7 +1596,6 @@ process.stdout.write(buf.toString('utf8'));`;
     const own = t9.stackOf(c), more = t9.asked(c), last_ = more.at(-1)?.text;
     return [
       this.pulse(t, c, kind), kind !== "done" && own && this.badge(t, own),
-      kind !== "idea" && t9.link(c).auto && wide_(h_flex().id(`auto-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.accent, "1c")).text_color(t.accent).tooltip("Automatically tracked from this Space").child("Auto"), "Auto", size(6) * 2),
       kind === "todo" && t9.link(c).skip != null && wide_(h_flex().id(`skip-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.blocked, "22")).text_color(t.blocked).tooltip(`An agent said it is no longer needed: ${t9.link(c).skip}`).child("Needed?"), "Needed?", size(6) * 2),
       t9.link(c).old && wide_(h_flex().id(`old-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.blocked, "22")).text_color(t.blocked).tooltip("What it was made from has changed since: open it, and say whether it still holds").child("Check again"), "Check again", size(6) * 2),
       t9.link(c).redo && wide_(h_flex().id(`redo-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.accent, "22")).text_color(t.accent).tooltip("It was done once, and is done again with what has changed before it").child("Again"), "Again", size(6) * 2),
@@ -1615,7 +1607,7 @@ process.stdout.write(buf.toString('utf8'));`;
   }
 
   /** One of several tries that only waits to be compared. */
-  made(c, kind) { return kind === "review" && Boolean(t9.resultOf(c)) && !t9.link(c).stale && this.live.get(t9.link(c).id) !== "needs" && t9.contestOf(this.board, c)?.picked.length === 0; }
+  made(c, kind) { return t9.link(c).auto ? kind === "review" && this.live.get(t9.link(c).id) !== "needs" : kind === "review" && Boolean(t9.resultOf(c)) && !t9.link(c).stale && this.live.get(t9.link(c).id) !== "needs" && t9.contestOf(this.board, c)?.picked.length === 0; }
 
   /** Where a to-do is, in a word: its agent's word while that is at it. */
   status(t, c, kind, left) {
@@ -1656,7 +1648,7 @@ process.stdout.write(buf.toString('utf8'));`;
     const name = plainOf(c), open = this.open === c.id, now = !left && ["doing", "review"].includes(kind) ? this.live.get(t9.link(c).id) : null, needs = (kind === "review" && !this.made(c, kind)) || t9.link(c).old || ["needs", "quiet"].includes(now), fate = this.fates();
     const waits = kind === "todo" && (t9.waits(this.board, c, fate).length > 0 || Boolean(fate.open(c)) || Boolean(t9.link(c).chat)), ink = left ? t.dim : needs ? t.blocked : { doing: t.working, done: t.ansi2 }[kind] ?? (waits ? t.dim : t.accent), acts = !left && !waits && (kind === "todo" || this.sent.get(c.id) === "starting" || (kind === "doing" && ["gone", "quiet"].includes(now)));
     return h_flex().id(`card-${c.id}`).w_full().h(h).flex_none().pl(8).pr(acts ? 3 : 8).gap(6).items_center().overflow_hidden().rounded(6).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left || waits ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
-      .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : kind === "todo" || left ? t.border : tint(ink, "90")).hover((s) => s.bg(t.hover)).tooltip(name).on_click((_e, cx) => { if (this.hasFlow(c)) return this.openFlow(cx, c); this.show(cx, c); })
+      .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : kind === "todo" || left ? t.border : tint(ink, "90")).hover((s) => s.bg(t.hover)).tooltip(name).on_click((_e, cx) => { if (t9.link(c).auto && kind !== "idea") return this.openFlow(cx, c); this.show(cx, c); })
       .child(now === "working" ? spinner(ink, 9) : kind === "done" && !left ? glyph(t9.link(c).old ? "reload" : "check", 9, ink) : div().size(6).flex_none().rounded(3).bg(ink)).child(div().flex_1().min_w(0).truncate().child(name)).when(acts, (e) => e.child(this.hands(t, c, kind, 0)));
   }
 
@@ -1675,11 +1667,11 @@ process.stdout.write(buf.toString('utf8'));`;
     if (thin) return this.thin(t, c, kind, { left, faded, near, h });
     const slim = kind !== "idea" && w < NARROW;
     const m = t9.meta(c.text), open = this.open === c.id, edge = left ? null : this.made(c, kind) ? t.accent : { doing: t.working, review: t.blocked, done: t.ansi2 }[kind], idea = kind === "idea", into = idea && this.goes(c);
-    const who = idea || left ? null : this.whose(t, c, kind), minis = !["idea", "done"].includes(kind) && !left && !t9.link(c).me && w >= 215, hands = idea ? (t9.link(c).chat || t9.partsOf(this.board, c).length ? 6 : 48) : left ? 0 : kind === "todo" && !t9.link(c).me ? (slim ? 22 : 46) : kind === "review" ? 41 : kind === "todo" ? 20 : 0;
+    const who = idea || left ? null : this.whose(t, c, kind), minis = !["idea", "done"].includes(kind) && !left && !t9.link(c).me && !t9.link(c).auto && w >= 215, hands = idea ? (t9.link(c).chat || t9.partsOf(this.board, c).length ? 6 : 48) : left ? 0 : kind === "todo" && !t9.link(c).me ? (slim ? 22 : 46) : kind === "review" ? 41 : kind === "todo" ? 20 : 0;
     const all = [...(idea ? [] : [...this.status(t, c, kind, left), who]), ...this.news(t, c, kind).slice(idea || !this.pulse(t, c, kind) ? 0 : 1), into && wide_(h_flex().h(16).flex_none().px(size(6)).max_w(130).items_center().rounded(8).text_size(size(10)).bg(tint(t.accent, "1c")).text_color(t.accent).child(div().min_w(0).truncate().child(`into ${into}`)), "", Math.min(130, textWide(`into ${into}`, size(10)) + 12)), ...this.chips(t, kind === "done" ? { ...c, body: [] } : c, m)].filter(Boolean);
     const chips = this.fitting(t, all, w - size(9) - 6 - (idea ? 18 : 0) - (hands ? hands + 6 : 0) - (minis ? 50 : 0), who && (() => [who, this.whose(t, c, kind, true)]));
     return h_flex().id(`card-${c.id}`).w_full().h(t9.NODE.h).flex_none().pl(size(9)).pr(4).gap(6).items_center().overflow_hidden().rounded(7).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
-      .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : edge ? tint(edge, "90") : t.border).hover((s) => s.bg(t.hover)).tooltip(m.plain || "Untitled").on_click((_e, cx) => { if (!idea && this.hasFlow(c)) return this.openFlow(cx, c); this.show(cx, c); if (idea && this.open) this.reveal(c.id); })
+      .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : edge ? tint(edge, "90") : t.border).hover((s) => s.bg(t.hover)).tooltip(m.plain || "Untitled").on_click((_e, cx) => { if (!idea && t9.link(c).auto) return this.openFlow(cx, c); this.show(cx, c); if (idea && this.open) this.reveal(c.id); })
       .when(idea, (e) => e.child(this.sign(t, kind, 12)))
       .child(v_flex().flex_1().min_w(0).gap(slim ? 1 : 4).child(div().w_full().when(chips.length > 0, (e) => e.truncate()).when(!chips.length, (e) => e.whitespace_normal().line_height(1.35).max_h(32).overflow_hidden()).child(m.plain || "Untitled")).when(chips.length > 0, (e) => e.child(h_flex().w_full().h(slim ? 22 : 16).gap(4).items_center().child(h_flex().flex_1().min_w(0).h(16).overflow_hidden().gap(4).children(chips)).when(minis, (x) => x.child(this.minis(t, c))).when(slim, (x) => x.child(this.hands(t, c, kind, w))))))
       .when(!slim, (e) => e.child(this.hands(t, c, kind, w)));
@@ -1938,7 +1930,8 @@ process.stdout.write(buf.toString('utf8'));`;
       go && !stuck && !this.stacks.has(own) && button(t, "sheet-stack", "Stack", (cx) => this.begin(cx, id), { iconName: "stack" }).tooltip("Start a stack: set up, design, tidy, build, check"),
       kind === "doing" && gone && button(t, "sheet-again", busy ? "Starting…" : "Start again", (cx) => this.launch(cx, id), { primary: true, iconName: "reload" }),
       kind === "review" && button(t, "sheet-done", contest && !contest.picked.length ? "Take this one" : "Good: Done", (cx) => this.approve(cx, id), { primary: true, iconName: "check" }),
-      kind === "review" && t9.link(card).rs !== "on" && button(t, "sheet-review", t9.reviewOf(card) ? "Review it again" : "Have it reviewed", (cx) => this.again(cx, id), { iconName: "search" }),
+      kind === "review" && !t9.link(card).auto && t9.link(card).rs !== "on" && button(t, "sheet-review", t9.reviewOf(card) ? "Review it again" : "Have it reviewed", (cx) => this.again(cx, id), { iconName: "search" }),
+      ["doing", "review", "done"].includes(kind) && this.hasFlow(card) && button(t, "sheet-flow", "Steps", (cx) => this.openFlow(cx, card), { iconName: "branch" }).tooltip("What its agent did, step by step"),
     ].filter(Boolean);
     return v_flex().id("todo-sheet").min_h(0).bg(t.surface).when(!full, (e) => e.w(SHEET).flex_none().border_l_1().border_color(t.border)).when(full, (e) => e.flex_1().min_w(0))
       .on_key_down((e, cx) => { if (e.keystroke === "escape") { this.close(); cx.stop_propagation(); cx.notify(); } })
@@ -1950,7 +1943,7 @@ process.stdout.write(buf.toString('utf8'));`;
         .when(kind === "todo", (e) => e.child(label("Who does it")).child(h_flex().gap(4).child(pick("who-agent", "An agent", (cx) => this.edit(cx, id, (_b, c) => c && t9.setLink(c, { me: false })), !mine)).child(pick("who-me", "Me", (cx) => this.edit(cx, id, (_b, c) => c && t9.setLink(c, { me: true })), mine))))
         .when((kind === "todo" && !mine) || (kind === "doing" && gone), (e) => e.children(this.maker(t, card, pick)))
         .when(kind === "idea", (e) => e.child(label("Who plans it and does its to-dos")).children(this.maker(t, card, pick, true)))
-        .when(kind !== "done" && !mine, (e) => e.child(label(kind === "idea" ? "When a step of it is made" : "When it is made")).child(h_flex().gap(6).children(this.boxes(t, card))))
+        .when(kind !== "done" && !mine && !t9.link(card).auto, (e) => e.child(label(kind === "idea" ? "When a step of it is made" : "When it is made")).child(h_flex().gap(6).children(this.boxes(t, card))))
         .when(Boolean(t9.reviewOf(card)), (e) => e.child(label("What the review said")).child(div().whitespace_normal().text_size(11.5).text_color(t9.link(card).rs === "held" ? t.blocked : t.muted).child(t9.reviewOf(card))))
         .when(kind === "todo" && mine, (e) => e.child(well(div()).py(6).child(Textarea.new(i.result).w_full().text_size(11.5).text_color(t.foreground))).when(!wait.length && !open_ && !left, (x) => x.child(h_flex().child(button(t, "sheet-did", "I did it", (cx) => this.did(cx, id, i.result.value()), { primary: true, iconName: "check" })))))
         .when(kind === "done" && mine, (e) => e.child(h_flex().child(button(t, "sheet-undo", "Not done after all", (cx) => this.edit(cx, id, (b, c) => c && t9.move(b, c.id, t9.laneOf(b, "todo"))), { iconName: "reload" }))))
@@ -2011,58 +2004,62 @@ process.stdout.write(buf.toString('utf8'));`;
     const card = f.card, l = t9.link(card), kind = t9.kindOf(this.board.lanes[f.lane]);
     const st = this.flow, sideW = Math.min(300, Math.max(220, Math.round(this.width * 0.28)));
     const graphW = Math.max(360, this.width - sideW - 2);
-    const g = ef.layoutFlow(st.turns, { width: graphW });
-    const sel = g.nodes.find((n) => n.id === st.selected) ?? g.nodes.at(-1) ?? null;
-    const toneOf = (s) => (s === "error" ? t.blocked : s === "working" ? t.working : s === "done" ? t.ansi2 : t.muted);
-    const iconOf = (k) => ({ prompt: "think", read: "read", search: "search", edit: "edit", shell: "terminal", subagent: "branch", plan: "list", error: "close", result: "check" }[k] ?? "tool");
+    const rows = st.turns.map((x) => ef.layoutFlow([x], { width: graphW })), wide = Math.max(graphW, ...rows.map((g) => g.width)), nodes = rows.flatMap((g) => g.nodes);
+    if (this.live.get(l.id) === "needs") for (const n of nodes) if (n.kind === "result" && n.status === "working") Object.assign(n, { title: "Needs you", status: "error", kind: "needs", subtitle: "It waits for your answer", full: "It waits for your answer: Open takes you there." });
+    const sel = nodes.find((n) => n.id === st.selected) ?? nodes.findLast((n) => !n.branch) ?? null;
+    const toneOf = (s) => (s === "error" ? t.blocked : s === "working" ? t.working : t.muted);
+    const iconOf = (k) => ({ prompt: "think", read: "read", search: "search", edit: "edit", shell: "terminal", subagent: "branch", plan: "list", error: "close", result: "check", needs: "send" }[k] ?? "tool");
 
-    const canvas = div().id("exec-flow-canvas").relative().w(g.width).h(g.height).flex_none();
-    for (const line of g.lines) {
-      const ink = line.branch ? t.accent : toneOf(line.state);
-      canvas.child(window.paint_path(curve(line.points, Boolean(line.branch)), tint(ink, line.branch ? "cc" : "88")).absolute().top(0).left(0).size_full());
-      if (!line.branch && line.points.length >= 2) canvas.child(window.paint_path(arrow(line.points), tint(ink, "cc")).absolute().top(0).left(0).size_full());
-    }
-    for (const n of g.nodes) {
-      const ink = toneOf(n.status), active_ = sel?.id === n.id;
-      canvas.child(
-        v_flex().id(`ef-${n.id}`).absolute().left(n.x).top(n.y).w(n.w).h(n.h).px(10).py(6).gap(3).justify_center().rounded(n.branch ? 8 : 9).cursor_pointer()
-          .bg(active_ ? t.selected : t.raised).border_1().border_color(active_ ? t.accent : tint(ink, n.branch ? "aa" : "77")).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => { if (this.flow) { this.flow.selected = n.id; cx.notify(); } })
-          .child(h_flex().gap(5).items_center().text_size(10.5).font_semibold().text_color(n.kind === "prompt" ? t.foreground : ink)
-            .child(n.status === "working" ? spinner(ink, 9) : glyph(iconOf(n.kind), 10, ink))
-            .child(div().flex_1().min_w(0).truncate().child(n.title)))
-          .when(Boolean(n.subtitle), (e) => e.child(div().w_full().truncate().text_size(10).text_color(t.muted).child(n.subtitle)))
-      );
-    }
+    const drawn = rows.map((g, n) => {
+      const canvas = div().id(`ef-turn-${st.turns[n].index}`).relative().w(wide).h(g.height).flex_none();
+      for (const line of g.lines) {
+        const ink = toneOf(line.state);
+        canvas.child(window.paint_path(curve(line.points, Boolean(line.branch)), tint(ink, line.branch ? "99" : "66")).absolute().top(0).left(0).size_full());
+        if (!line.branch && line.points.length >= 2) canvas.child(window.paint_path(arrow(line.points), tint(ink, "99")).absolute().top(0).left(0).size_full());
+      }
+      for (const n of g.nodes) {
+        const ink = toneOf(n.status), active_ = sel?.id === n.id;
+        canvas.child(
+          v_flex().id(`ef-${n.id}`).absolute().left(n.x).top(n.y).w(n.w).h(n.h).px(10).py(6).gap(3).justify_center().rounded(n.branch ? 8 : 9).cursor_pointer()
+            .bg(active_ ? t.selected : t.raised).border_1().border_color(active_ ? t.accent : n.status === "error" || n.status === "working" ? tint(ink, "77") : t.border).hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => { if (this.flow) { this.flow.selected = n.id; cx.notify(); } })
+            .when(n.kind === "prompt", (e) => e.child(div().w_full().whitespace_normal().line_height(1.35).max_h(32).overflow_hidden().text_size(11).font_medium().text_color(t.foreground).child(n.title)))
+            .when(n.kind !== "prompt", (e) => e.child(h_flex().gap(5).items_center().text_size(10.5).font_medium().text_color(n.status === "error" ? ink : t.foreground)
+              .child(n.status === "working" ? spinner(ink, 9) : glyph(iconOf(n.kind), 10, ink))
+              .child(div().flex_1().min_w(0).truncate().child(n.title)))
+              .when(Boolean(n.subtitle), (x) => x.child(div().w_full().truncate().text_size(10).text_color(t.muted).child(plainly(n.subtitle)))))
+        );
+      }
+      return canvas;
+    });
 
     const header = h_flex().h(38).flex_none().px(12).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
-      .child(iconButton(t, "ef-back", "back", "Back to board", (cx) => { this.flow = null; this.sized = Date.now(); this.fit(); cx.notify(); }))
+      .child(iconButton(t, "ef-back", "back", "Back to the board (Esc)", (cx) => { this.close(); cx.notify(); }))
       .child(this.sign(t, kind, 12))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().child(plainOf(card)))
-      .when(Boolean(l.auto), (e) => e.child(div().px(6).py(2).rounded(6).bg(tint(t.accent, "22")).text_color(t.accent).text_size(10).child("Auto")))
-      .when(Boolean(st.source), (e) => e.child(div().px(6).py(2).rounded(6).bg(tint(t.foreground, "10")).text_color(t.dim).text_size(10).child(`Source: ${st.source}`)))
-      .child(iconButton(t, "ef-refresh", "reload", "Refresh flow", (cx) => { if (this.flow) { this.flow.loading = true; cx.notify(); cx.spawn((cx) => this.loadFlow(cx, card.id)); } }));
+      .when(["screen", "summary"].includes(st.source), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).tooltip("The log of its session isn't there, or it can't be told which one it is").id("ef-source").child(st.source === "screen" ? "Only what its screen shows" : "Only what the card knows")))
+      .when((st.total ?? 0) > st.turns.length, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`Last ${st.turns.length} of ${st.total} turns`)));
 
     const body = st.loading
       ? h_flex().flex_1().items_center().justify_center().gap(8).text_color(t.muted).child(spinner(t.accent, 14)).child("Loading execution flow…")
       : st.turns.length === 0
         ? v_flex().flex_1().items_center().justify_center().gap(6).text_color(t.dim).child("No steps recorded yet.").when(Boolean(st.error), (e) => e.child(div().text_color(t.blocked).text_size(10.5).child(st.error)))
-        : div().id("exec-flow-scroll").flex_1().min_h(0).overflow_scroll().track_scroll(this.flowScroll).child(canvas);
+        : div().id("exec-flow-scroll").flex_1().min_w(0).min_h(0).overflow_scroll().track_scroll(this.flowScroll).py(8).children(drawn);
 
     const side = v_flex().w(sideW).flex_none().min_h(0).border_l_1().border_color(t.border).bg(t.surface)
       .child(v_flex().id("ef-side-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(12).gap(10)
-        .child(h_flex().flex_wrap().gap(6)
-          .child(button(t, "ef-jump", l.chat ? "Open chat" : "Open pane", (cx) => this.goTo(cx, card), { primary: true, iconName: "external" }))
+        .child(h_flex().gap(6).items_center()
+          .child(button(t, "ef-jump", "Open", (cx) => this.goTo(cx, card), { primary: true, iconName: "external" }))
           .when(kind !== "done", (e) => e.child(button(t, "ef-done", "Done", (cx) => { this.flow = null; this.approve(cx, card.id); }, { iconName: "check" })))
-          .child(button(t, "ef-details", "Details", (cx) => { this.flow = null; this.show(cx, card); }, { iconName: "edit" })))
+          .child(div().flex_1()).child(iconButton(t, "ef-details", "edit", "The card itself: its title, notes and date", (cx) => { this.flow = null; this.show(cx, card); })))
         .when(Boolean(sel), (e) => e.child(v_flex().gap(6).pt(6).border_t_1().border_color(t.border)
-          .child(div().text_size(10).font_medium().text_color(t.dim).child(sel.title.toUpperCase()))
-          .when(Boolean(sel.full || sel.subtitle), (x) => x.child(div().whitespace_normal().text_size(11.5).text_color(t.foreground).child(sel.full || sel.subtitle)))
+          .child(div().text_size(10).font_medium().text_color(t.dim).child(sel.kind === "prompt" ? "Asked" : sel.title))
+          .when(Boolean(sel.full || (sel.subtitle && !sel.items?.length)), (x) => x.child(div().whitespace_normal().text_size(11.5).text_color(t.foreground).child(plainly(sel.full || (sel.items?.length ? "" : sel.subtitle)))))
           .children((sel.items ?? []).slice(0, 20).map((it, idx) => v_flex().id(`ef-it-${idx}`).p(7).gap(3).rounded(7).bg(t.background).border_1().border_color(t.border)
             .child(div().whitespace_normal().text_size(10.5).font_medium().text_color(it.status === "failed" || it.status === "error" ? t.blocked : t.foreground).child(it.title))
             .when(Boolean(it.output), (y) => y.child(div().whitespace_normal().text_size(10).text_color(t.muted).child(String(it.output).slice(0, 320))))))
           .children((sel.diffs ?? []).slice(0, 10).map((d, idx) => div().id(`ef-diff-${idx}`).px(7).py(4).rounded(6).bg(t.background).text_size(10).text_color(t.muted).child(`${d.path} +${d.added ?? 0} -${d.removed ?? 0}`)))))
-        .when(Boolean(t9.notes(card)), (e) => e.child(v_flex().gap(4).pt(6).border_t_1().border_color(t.border).child(div().text_size(10).font_medium().text_color(t.dim).child("NOTES")).child(div().whitespace_normal().text_size(11).text_color(t.muted).child(t9.notes(card))))));
+        .when(Boolean(t9.notes(card)), (e) => e.child(v_flex().gap(4).pt(6).border_t_1().border_color(t.border).child(div().text_size(10).font_medium().text_color(t.dim).child("Notes")).child(div().whitespace_normal().text_size(11).text_color(t.muted).child(t9.notes(card))))));
 
     return v_flex().flex_1().min_h(0).min_w(0)
       .on_key_down((e, cx) => { if (e.keystroke === "escape") { this.flow = null; this.sized = Date.now(); this.fit(); cx.stop_propagation(); cx.notify(); } })
@@ -2070,15 +2067,9 @@ process.stdout.write(buf.toString('utf8'));`;
       .child(h_flex().flex_1().min_h(0).items_stretch().child(body).child(side));
   }
 
-  trackButton(t, short) {
+  trackButton(t) {
     const on = this.tracking();
-    return h_flex().id("todo-track").h(24).px(8).gap(5).flex_none().items_center().rounded(7).cursor_pointer().text_size(11).font_medium()
-      .bg(on ? tint(t.ansi2, "22") : tint(t.foreground, "10")).text_color(on ? t.ansi2 : t.muted).hover((x) => x.opacity(0.8))
-      .tooltip(on ? "Auto-tracking active Space agents and chats into Live in Space. Click to pause." : "Auto-track is paused for this Space. Click to resume.")
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { this.setTracking(!on); cx.notify(); })
-      .child(div().size(6).rounded(3).bg(on ? t.ansi2 : t.dim))
-      .when(!short, (e) => e.child(on ? "Auto-track" : "Track off"));
+    return iconButton(t, "todo-track", "agents", on ? "The agents and chats of this Space come onto the board by themselves. Click: they don't" : "Agents and chats come onto the board only when you put them there. Click: those of this Space do by themselves", (cx) => { this.setTracking(!on); cx.notify(); }, { on });
   }
 
   autoButton(t, short) {
@@ -2102,8 +2093,7 @@ process.stdout.write(buf.toString('utf8'));`;
         .on_click((_e, cx) => { this.fold(cx, false); if (this.open !== c.id) this.show(cx, c); }).child(this.sign(t, k, 10)).child(div().min_w(0).truncate().child(plainOf(c))).children(this.news(t, c, k).slice(0, 1)))))
       .when(!folded && (wide || Boolean(this.filter.value())), (e) => e.child(h_flex().h(24).w(wide ? 130 : 90).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(11).text_color(t.foreground))))
       .when(!folded, (e) => e.child(iconButton(t, "todo-hide", "eye-off", p.hideDone ? "Show what is done" : "Hide what is done", (cx) => { save({ hideDone: !p.hideDone }); cx.notify(); }, { on: p.hideDone }))
-        .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" })))
-      .child(this.trackButton(t, tiny))
+        .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" })).child(this.trackButton(t)))
       .child(this.autoButton(t, tiny))
       .child(h_flex().id("todo-boss").h(24).px(8).gap(5).flex_none().items_center().rounded(7).cursor_pointer().text_size(11).bg(tint(t.accent, this.boss() ? "26" : "14")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip("Ask about this board, or have it changed: a chat that knows every card and agent here")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.openBoss(cx)).child(this.hiring ? spinner(t.accent, 11) : glyph("bot", 13, t.accent)).when(this.width >= 760, (x) => x.child("Manager")))
@@ -2122,7 +2112,7 @@ process.stdout.write(buf.toString('utf8'));`;
   covered() { return Boolean(this.open || this.gate || this.late) && this.width < SHEET + 420; }
 
   render() {
-    const t = theme(), p = prefs(), folded = p.folded, flowCard = this.flow ? t9.find(this.board, this.flow.cardId) : null, found = !flowCard && this.open ? t9.find(this.board, this.open) : null, door = !flowCard && !found && this.gate ? doors.gateAt(this.board, this.gate.id) : null, full = Boolean(found || door || this.late) && this.width < SHEET + 420;
+    const t = theme(), p = prefs(), folded = p.folded, flowCard = this.flowAt(), found = !flowCard && this.open ? t9.find(this.board, this.open) : null, door = !flowCard && !found && this.gate ? doors.gateAt(this.board, this.gate.id) : null, full = Boolean(found || door || this.late) && this.width < SHEET + 420;
     const root = v_flex().id("tern-todo").relative().size_full().overflow_hidden().rounded(12).bg(t.background).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground).on_size_change((s, cx) => this.resized(s, cx)).child(this.bar(t, folded));
     if (folded) return root;
     if (flowCard) return root.child(div().h(1).w_full().flex_none().bg(t.border)).child(this.execFlowView(t, flowCard));

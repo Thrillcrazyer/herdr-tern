@@ -834,7 +834,8 @@ export function nextCheck(board, card) {
   if (contest) return rs === "on" ? "cancel" : !contest.picked.length || contest.won !== id || rs === "held" || !resultOf(card) || stale || old || me ? null : "finish";
   if (rs === "on") return ai ? "hear" : "cancel";
   // Without its word that it is done, it may have stopped to ask.
-  if (rs === "held" || !resultOf(card) || stale || old) return null;
+  // One that is only followed is the person's own work: no agent is sent to it.
+  if (rs === "held" || !resultOf(card) || stale || old || link(card).auto) return null;
   return ai && rs !== "ok" ? "review" : me ? null : "finish";
 }
 /** What a finished card makes possible: to-dos after it that wait for nothing else, {agents, mine, asks}. `mine`: the person
@@ -857,7 +858,7 @@ function trusted(board, card) {
 export const thoughtUp = (board, f = fates(board)) => ready(board, null, f).filter((c) => link(c).by && trusted(board, c));
 /** What waits for the person in Review: `good` only for their look, `stuck` for something they have to settle. */
 export function waiting(board, busy = () => false) {
-  const list = board.lanes[laneOf(board, "review")].cards.filter((c) => link(c).run && !busy(c) && !nextCheck(board, c) && !(tried(board, c) && contestOf(board, c)?.picked.length === 0)), fine = (c) => Boolean(resultOf(c)) && !link(c).stale && !link(c).old && link(c).rs !== "held", end = over(board);
+  const list = board.lanes[laneOf(board, "review")].cards.filter((c) => link(c).run && !link(c).auto && !busy(c) && !nextCheck(board, c) && !(tried(board, c) && contestOf(board, c)?.picked.length === 0)), fine = (c) => Boolean(resultOf(c)) && !link(c).stale && !link(c).old && link(c).rs !== "held", end = over(board);
   // A finished one that may no longer hold, once all before it is settled again.
   const settled = (c, seen = new Set()) => before(board, c).every((x) => seen.has(x) || (seen.add(x), end(x) && settled(x, seen))), old = cardsOf(board).filter((c) => end(c) && link(c).old && settled(c));
   return { good: list.filter(fine), stuck: [...list.filter((c) => !fine(c)), ...old] };
@@ -865,7 +866,7 @@ export function waiting(board, busy = () => false) {
 /** Is there nothing left that could go on: no agent at work or looking, no step of the person, no choice to make, no questions about a to-do? */
 export function still(board, f = fates(board)) {
   const lane = (k) => board.lanes[laneOf(board, k)].cards;
-  return !asking(board, f).some((g) => g.ai || ["while", "best"].includes(g.kind)) && !lane("doing").length && !lane("review").some((c) => nextCheck(board, c)) && !lane("todo").some((c) => !f.left(c) && !waits(board, c, f).length && (link(c).me || link(c).chat || f.open(c)));
+  return !asking(board, f).some((g) => g.ai || ["while", "best"].includes(g.kind)) && !lane("doing").some((c) => !link(c).auto) && !lane("review").some((c) => nextCheck(board, c)) && !lane("todo").some((c) => !f.left(c) && !waits(board, c, f).length && (link(c).me || link(c).chat || f.open(c)));
 }
 /** A block made by hand that says nothing yet. */
 export const blank = (c) => meta(c.text).plain === "New block" && !notes(c) && !subs(c).length;
@@ -1063,7 +1064,7 @@ export const monthName = (year, month) => `${MONTHS[month]} ${year}`;
 // ---- auto-tracking: live agent sessions in the Space grouped under one Idea card
 
 export const LIVE_TITLE = "Live in Space";
-const PLACEHOLDER_TITLE = /^(new chat|untitled|claude|codex|antigravity|agy)$/i;
+const PLACEHOLDER_TITLE = /^(new chat|untitled|claude|claude code|codex|antigravity|agy)$/i;
 /** Finds the Idea card that groups auto-tracked sessions in this Space. */
 export const liveIdea = (board) => (board.lanes[laneOf(board, "idea")]?.cards ?? []).find((c) => link(c).auto && !link(c).from) ?? null;
 /** Ensures the "Live in Space" Idea card exists (marked keep=1 so it isn't auto-archived). */
@@ -1086,7 +1087,7 @@ export function ownerOf(board, { sk = null, run = null, tab = null, chat = null 
 }
 /** Cleans a session title for display on a board card. */
 export const sessionTitle = (text, fallback = "Live session") => {
-  const s = String(text ?? "").replace(/\s+/g, " ").trim().replace(/^#+\s*/, "").slice(0, 90);
+  const s = String(text ?? "").replace(/\s+/g, " ").trim().replace(/^\[ . \] Action Required\b[\s|:-]*/, "").replace(/^#+\s*/, "").slice(0, 90);
   return s && !PLACEHOLDER_TITLE.test(s) ? s : fallback;
 };
 /** Syncs one live session into the board. Returns the created/updated card, or null if skipped. */

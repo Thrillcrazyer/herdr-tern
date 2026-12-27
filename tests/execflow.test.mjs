@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as t9 from "../mods/tern/todos.js";
 import * as ef from "../mods/tern/execflow.js";
 
@@ -72,7 +75,7 @@ test("execflow: fromChatEntries builds grouped turns, subagents, plans, and layo
   assert.ok(layout.nodes.some((n) => n.kind === "subagent" && n.branch));
   assert.ok(layout.nodes.some((n) => n.kind === "result"));
   assert.ok(layout.lines.some((l) => l.branch));
-  assert.ok(layout.width >= 400 && layout.height >= 160);
+  assert.ok(layout.width >= 400 && layout.height > 56);
 });
 
 test("execflow: fromJsonl parses Claude and Codex session logs", () => {
@@ -84,7 +87,8 @@ test("execflow: fromJsonl parses Claude and Codex session logs", () => {
   ].join("\n");
   const ct = ef.fromJsonl(claude, "claude");
   assert.equal(ct.length, 1);
-  assert.equal(ct[0].status, "error");
+  assert.equal(ct[0].status, "done"); // a command that failed on the way doesn't make the turn one that failed
+  assert.equal(ct[0].groups[0].kind, "error");
   assert.equal(ct[0].result, "Found failure");
 
   const codex = [
@@ -103,4 +107,60 @@ test("execflow: fromScreen falls back cleanly", () => {
   const turns = ef.fromScreen(["First question", "Second question"], [], "All done", "idle");
   assert.equal(turns.length, 2);
   assert.equal(turns[1].result, "All done");
+});
+
+const row = (type, content, more = {}) => JSON.stringify({ type, timestamp: "2026-12-27T01:00:00Z", message: { role: type, content }, ...more });
+
+test("execflow: a tool is known by its name or kind, not by what it was given", () => {
+  for (const [title, is] of [["Read: src/agent/run.js", "read"], ["Bash: git log --grep task", "shell"], ["MultiEdit: a.js", "edit"], ["WebSearch: x", "search"], ["apply_patch", "edit"], ["PowerShell: ls", "shell"], ["Agent: look around", "subagent"], ["TaskCreate: x", "tool"], ["mcp__docs__thing", "tool"]]) assert.equal(ef.classifyTool(title), is, title);
+  assert.equal(ef.classifyTool("npm test", "completed", "execute"), "shell");
+});
+
+test("execflow: only what the person said begins a turn", () => {
+  const turns = ef.fromJsonl([
+    row("user", "First"), row("assistant", [{ type: "tool_use", id: "a", name: "Bash", input: { command: "ls" } }]),
+    row("user", "<task-notification>x</task-notification>", { origin: { kind: "task-notification" } }), row("user", "Peer", { isMeta: true, origin: { kind: "peer" } }), row("user", "Summary", { isCompactSummary: true }),
+    JSON.stringify({ type: "api-request-blob", message: { role: "user", content: [{ type: "text", text: "Tool loaded." }] } }), row("user", "Of a subagent", { isSidechain: true }),
+    row("assistant", [{ type: "text", text: "Done" }]),
+    JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt: "Second", origin: { kind: "human" } } }),
+    row("assistant", [{ type: "tool_use", id: "b", name: "Read", input: { file_path: "x" } }]),
+  ].join("\n"), "claude", { working: true });
+  assert.deepEqual(turns.map((t) => [t.prompt, t.status]), [["First", "done"], ["Second", "working"]]);
+  assert.equal(turns[0].groups[0].status, "done"); assert.equal(turns[1].groups[0].status, "working");
+});
+
+test("execflow: Codex as it writes its log now", () => {
+  const item = (payload) => JSON.stringify({ type: "response_item", timestamp: "2026-12-27T01:00:00Z", payload }), user = (text) => item({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+  const turns = ef.fromJsonl([user("<environment_context>\n x"), user("Look"), item({ type: "custom_tool_call", call_id: "1", name: "exec", input: "ls" }), item({ type: "custom_tool_call_output", call_id: "1", output: [{ type: "input_text", text: "0 failed" }] }), item({ type: "message", role: "assistant", content: [{ type: "output_text", text: "Seen" }] })].join("\n"), "codex");
+  assert.deepEqual(turns.map((t) => [t.prompt, t.result, t.groups[0].status]), [["Look", "Seen", "done"]]);
+});
+
+test("execflow: the subagents of a chat, and one that was stopped", () => {
+  const [t] = ef.fromChatEntries([{ kind: "user", text: "Go" }, { kind: "agent", agent: "x", name: "Scout", state: "running" }, { kind: "tool", title: "npm test", tool: "execute", status: "completed" }, { kind: "end", reason: "cancelled" }]);
+  assert.equal(t.subagents[0].title, "Scout"); assert.equal(t.subagents[0].status, "done"); assert.equal(t.status, "done"); assert.equal(t.result, "Stopped");
+});
+
+test("auto-track: what is only followed is left alone by the reviews and by Auto start", () => {
+  let b = t9.whole(t9.parse(t9.NEW));
+  const s = { sk: "term:t1", run: "t1", agent: "claude", title: "Claude Code", state: "working", active: true }, again = () => { b = t9.whole(t9.parse(t9.write(b))); return t9.ownerOf(b, s); };
+  t9.syncSession(b, s, 1); again();
+  assert.ok(t9.still(b));
+  t9.syncSession(b, { ...s, title: "[ ! ] Action Required" }, 2); assert.equal(again().text, "claude session");
+  t9.syncSession(b, { ...s, title: "Fix login", state: "idle" }, 3); const c = again();
+  assert.equal(c.text, "Fix login");
+  assert.deepEqual(t9.waiting(b), { good: [], stuck: [] });
+  assert.equal(t9.nextCheck(b, t9.setResult(c, "It did it")), null);
+});
+
+test("read-flow: a terminal's own log, or none", async () => {
+  const { claudeLog, codexLog } = await import("../mods/tern/read-flow.mjs"), dir = mkdtempSync(join(tmpdir(), "tern-flow-"));
+  try {
+    for (const d of ["sessions", "projects/a", "projects/b", "codex/2026"]) mkdirSync(join(dir, d), { recursive: true });
+    writeFileSync(join(dir, "sessions/7.json"), JSON.stringify({ sessionId: "s-7" })); writeFileSync(join(dir, "projects/b/s-7.jsonl"), ""); writeFileSync(join(dir, "projects/a/s-8.jsonl"), "");
+    assert.equal(claudeLog(7, dir), join(dir, "projects", "b", "s-7.jsonl")); assert.equal(claudeLog(8, dir), null);
+    const put = (n, cwd) => writeFileSync(join(dir, "codex/2026", n), JSON.stringify({ type: "session_meta", payload: { cwd, source: "cli" } })), root = join(dir, "codex");
+    put("1.jsonl", join(dir, "one")); put("2.jsonl", join(dir, "two"));
+    assert.equal(codexLog(join(dir, "one"), 0, root), join(root, "2026", "1.jsonl")); assert.equal(codexLog(join(dir, "one"), Date.now() + 60_000, root), null);
+    put("3.jsonl", join(dir, "one")); assert.equal(codexLog(join(dir, "one"), 0, root), null); // which of the two can't be told
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

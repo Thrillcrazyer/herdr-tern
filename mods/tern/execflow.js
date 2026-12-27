@@ -7,36 +7,33 @@ const clip = (s, n = 120) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
-const GROUP_META = {
-  read: { label: "Read", order: 1 },
-  search: { label: "Search", order: 2 },
-  edit: { label: "Edit", order: 3 },
-  shell: { label: "Shell", order: 4 },
-  subagent: { label: "Subagent", order: 5 },
-  plan: { label: "Plan", order: 6 },
-  error: { label: "Error", order: 7 },
-  tool: { label: "Tools", order: 8 },
-};
+const NAMES = { read: "Read", search: "Search", edit: "Edit", shell: "Shell", plan: "Plan", error: "Failed", tool: "Tools" };
 
-/** Classifies a tool call title/name into a clean group bucket. */
-export function classifyTool(title, status = "") {
+const KIND = { read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", fetch: "search", execute: "shell" }; // as the bridge names them
+const WORDS = [
+  ["edit", "edit write patch create delete remove rename replace update"],
+  ["shell", "run exec bash shell cmd command powershell pwsh terminal git npm node pytest cargo"],
+  ["search", "search grep find glob rg web fetch browse lookup"],
+  ["read", "read view open cat ls list inspect stat"],
+].map(([k, w]) => [k, new Set(w.split(" "))]);
+/** Classifies a tool call into a group: by the kind it came with, else by its name. What it was given says nothing: a file can be called agent.js. */
+export function classifyTool(title, status = "", kind = null) {
   if (status === "failed" || status === "error") return "error";
-  const s = String(title ?? "").toLowerCase();
-  if (/(?:^|[\s:./-])(subagent|invoke_subagent|task|agent|swarm|spawn_agent)(?:$|[\s_:./-])/.test(s)) return "subagent";
-  if (/(?:^|[\s:./-])(edit|write|patch|create|delete|remove|rename|replace|update|str_replace)(?:$|[\s_:./-])/.test(s)) return "edit";
-  if (/(?:^|[\s:./-])(run|exec|bash|shell|cmd|command|powershell|pwsh|terminal|git|npm|node|pytest|cargo)(?:$|[\s_:./-])/.test(s)) return "shell";
-  if (/(?:^|[\s:./-])(search|grep|find|glob|rg|web|fetch|browse|lookup)(?:$|[\s_:./-])/.test(s)) return "search";
-  if (/(?:^|[\s:./-])(read|view|open|cat|ls|list|inspect|stat)(?:$|[\s_:./-])/.test(s)) return "read";
-  return "tool";
+  const name = String(title ?? "").trim().split(/[:\s]/)[0], words = name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  if (/^(task|agent)$/i.test(name) || words.includes("subagent") || (words.includes("agent") && words.includes("spawn"))) return "subagent";
+  if (/^(Task|Todo)[A-Z]/.test(name)) return "tool"; // its own list of what to do
+  return KIND[kind] ?? WORDS.find(([, w]) => words.some((x) => w.has(x)))?.[0] ?? "tool";
 }
+/** One word for how the bridge and the logs call it. */
+const stateOf = (s) => (["failed", "error"].includes(s) ? "failed" : ["running", "pending", "in_progress"].includes(s) ? "running" : "done");
+
+/** What a call was about, short: of a path only the file. */
+const brief = (title) => { const s = String(title ?? "").replace(/^[\w-]+: /, "").trim(); return /^(?:[A-Za-z]:|~|\.{0,2})?[\\/][^\s"']*$/.test(s) || /^[\w.@-]+(?:[\\/][\w.@-]+)+$/.test(s) ? s.split(/[\\/]/).filter(Boolean).at(-1) : s; };
 
 function summarizeGroup(kind, items) {
-  const failed = items.some((i) => i.status === "failed" || i.status === "error");
-  const running = items.some((i) => i.status === "running" || i.status === "pending" || i.status === "in_progress");
+  const failed = items.some((i) => i.status === "failed"), running = items.some((i) => i.status === "running");
   const status = failed ? "error" : running ? "working" : "done";
-  const meta = GROUP_META[kind] ?? GROUP_META.tool;
-  const label = items.length === 1 ? clip(items[0].title, 42) : `${meta.label} (${items.length})`;
-  const subtitle = items.length === 1 ? (items[0].status || "") : clip(items.slice(0, 3).map((i) => i.title).join(" · "), 48);
+  const label = items.length === 1 ? NAMES[kind] : `${NAMES[kind]} ${items.length}`, subtitle = clip(items.map((i) => brief(i.title)).join(", "), 60);
   return { kind, label, subtitle, status, count: items.length, items };
 }
 
@@ -45,36 +42,37 @@ function finalizeTurn(raw, index) {
   const fullPrompt = String(raw.prompt ?? "").trim();
   const result = clip(raw.result || "", 80);
   const fullResult = String(raw.result ?? "").trim();
-  const tools = raw.tools ?? [];
-  const subagents = raw.subagents ?? [];
+  const going = raw.state === "working";
+  // What had no answer when the turn ended isn't running anymore.
+  const tools = (raw.tools ?? []).map((t) => ({ ...t, status: stateOf(t.status) === "running" && !going ? "done" : stateOf(t.status) }));
+  const subagents = (raw.subagents ?? []).map((s) => (s.status === "working" && !going ? { ...s, status: "done" } : s));
   const groups = [];
   const buckets = new Map();
   for (const t of tools) {
-    const k = t.group ?? classifyTool(t.title, t.status);
+    const k = classifyTool(t.title, t.status, t.kind);
     if (k === "subagent") {
       if (!subagents.some((s) => s.title === t.title && s.at === t.at)) {
-        subagents.push({ id: `sub-${index}-${subagents.length}`, title: clip(t.title, 46), detail: t.output ?? "", status: t.status === "failed" || t.status === "error" ? "error" : t.status === "running" || t.status === "pending" ? "working" : "done", at: t.at ?? 0 });
+        subagents.push({ id: `sub-${index}-${subagents.length}`, title: clip(t.title, 46), detail: t.output ?? "", status: t.status === "failed" ? "error" : t.status === "running" ? "working" : "done", at: t.at ?? 0 });
       }
       continue;
     }
     if (!buckets.has(k)) buckets.set(k, []);
     buckets.get(k).push(t);
   }
-  const ordered = [...buckets.entries()].sort(([a], [b]) => (GROUP_META[a]?.order ?? 9) - (GROUP_META[b]?.order ?? 9));
-  for (const [k, items] of ordered) groups.push(summarizeGroup(k, items));
+  // In the order they first came: the arrows say so.
+  for (const [k, items] of buckets) groups.push(summarizeGroup(k, items));
   if (raw.plan?.length) {
     groups.push({
       kind: "plan",
-      label: `Plan (${raw.plan.filter((p) => p.status === "completed" || p.status === "done").length}/${raw.plan.length})`,
+      label: `Plan ${raw.plan.filter((p) => p.status === "completed" || p.status === "done").length}/${raw.plan.length}`,
       subtitle: clip(raw.plan.map((p) => p.text).join(" · "), 48),
-      status: raw.plan.every((p) => p.status === "completed" || p.status === "done") ? "done" : "working",
+      status: raw.plan.every((p) => p.status === "completed" || p.status === "done") || !going ? "done" : "working",
       count: raw.plan.length,
       items: raw.plan.map((p) => ({ title: `[${p.status ?? "pending"}] ${p.text}`, status: p.status ?? "pending", output: "" })),
     });
   }
-  const hasError = groups.some((g) => g.status === "error") || Boolean(raw.error);
-  const working = groups.some((g) => g.status === "working") || subagents.some((s) => s.status === "working") || raw.state === "working";
-  const status = hasError ? "error" : working ? "working" : result || tools.length ? "done" : "waiting";
+  // A command that failed on the way is part of the work: only a turn that itself broke off is an error.
+  const working = going, status = raw.error ? "error" : working ? "working" : result || tools.length ? "done" : "waiting";
   return {
     index,
     at: raw.at ?? 0,
@@ -82,7 +80,7 @@ function finalizeTurn(raw, index) {
     fullPrompt,
     groups,
     subagents,
-    result: result || (working ? "Working…" : ""),
+    result: result || (working ? "Not finished yet" : ""),
     fullResult,
     error: raw.error ?? null,
     status,
@@ -104,25 +102,33 @@ export function fromChatEntries(entries = [], head = null) {
       else if (e.kind === "tool") {
         cur.tools.push({
           title: e.title ?? "tool",
+          kind: e.tool ?? null,
           status: e.status ?? "done",
           output: e.output ?? "",
           diffs: e.diffs ?? [],
           at: e.at ?? 0,
         });
       } else if (e.kind === "plan" && Array.isArray(e.items)) cur.plan = e.items;
+      else if (e.kind === "agent") cur.subagents.push({ id: `sub-${turns.length}-${e.agent}`, title: clip(e.name || "Agent", 46), detail: e.last ?? "", status: e.state === "failed" ? "error" : e.state === "running" ? "working" : "done", at: e.at ?? 0 });
+      else if (e.kind === "end" && e.reason === "cancelled") cur.result ||= "Stopped";
       else if (e.kind === "end" && e.reason && e.reason !== "end_turn") cur.error = `Ended: ${e.reason}`;
+      else if (e.kind === "note" && e.tone === "error") cur.error = e.text ?? "";
       else if (e.kind === "note" && !cur.result) cur.result = e.text ?? "";
     }
   }
   if (cur) {
-    if (head?.state === "working") cur.state = "working";
+    if (["working", "needs"].includes(head?.state)) cur.state = "working";
     push();
   }
   return turns;
 }
 
-/** Converts Claude Code or Codex JSONL session logs into turn records. */
-export function fromJsonl(text, agent = "claude") {
+// What stands in a log as the person's, and isn't: what the program, a hook or another agent put there.
+const INSERTED = /^\s*(?:<[a-z_-]+[ >]|# AGENTS\.md|\[Request interrupted)/i;
+const partsText = (x) => (typeof x === "string" ? x : Array.isArray(x) ? x.map((c) => c?.text ?? "").filter(Boolean).join("\n") : "");
+
+/** Converts Claude Code or Codex JSONL session logs into turn records. `working`: its agent is at the last turn. */
+export function fromJsonl(text, agent = "claude", { working = false } = {}) {
   if (!text) return [];
   const turns = [];
   let cur = null;
@@ -131,6 +137,8 @@ export function fromJsonl(text, agent = "claude") {
     if (cur) turns.push(finalizeTurn(cur, turns.length));
     cur = { prompt, at: at || 0, tools: [], subagents: [], plan: [], result: "", error: null };
   };
+  // Codex tells it twice, in some versions.
+  const ask = (text, at) => { const said = text.trim(); if (said && !INSERTED.test(said) && !(cur?.prompt === said && !cur.tools.length && !cur.result)) start(said, at); };
   for (const line of String(text).split(/\r?\n/)) {
     if (!line.trim()) continue;
     let row;
@@ -138,30 +146,35 @@ export function fromJsonl(text, agent = "claude") {
     const at = Date.parse(row.timestamp ?? "") || 0;
     if (agent === "codex" || row.type === "response_item" || row.type === "event_msg") {
       const p = row.payload ?? row;
-      if (p.type === "user_message" && p.message) start(p.message, at);
+      if (p.type === "user_message" && p.message) ask(p.message, at);
+      else if (p.type === "message" && p.role === "user") ask(partsText(p.content), at);
+      else if (p.type === "message" && p.role === "assistant" && partsText(p.content)) { if (!cur) start("Session start", at); cur.result = partsText(p.content); }
       else if (p.type === "agent_message" && p.message) { if (!cur) start("Session start", at); cur.result = p.message; }
       else if (p.type === "function_call" || p.type === "custom_tool_call") {
         if (!cur) start("Session start", at);
-        const title = p.name ? `${p.name}${p.arguments ? `: ${clip(typeof p.arguments === "string" ? p.arguments : JSON.stringify(p.arguments), 60)}` : ""}` : "tool";
-        const t = { title, status: "done", output: "", diffs: [], at };
+        const title = p.name ? `${p.name}${(p.arguments ?? p.input) ? `: ${clip(typeof (p.arguments ?? p.input) === "string" ? p.arguments ?? p.input : JSON.stringify(p.arguments ?? p.input), 60)}` : ""}` : "tool";
+        const t = { title, status: "running", output: "", diffs: [], at };
         cur.tools.push(t);
         if (p.call_id) toolById.set(p.call_id, t);
       } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
         const t = toolById.get(p.call_id);
         if (t) {
-          const out = typeof p.output === "string" ? p.output : JSON.stringify(p.output ?? "");
+          const out = partsText(p.output) || JSON.stringify(p.output ?? "");
           t.output = out.slice(0, 2000);
-          if (/exit code [1-9]|"error"|failed/i.test(out.slice(0, 300))) t.status = "failed";
+          t.status = /(?:exit(?:ed with)? code:?|"exit_code":) ?[1-9]|^Script failed/i.test(out.slice(0, 300)) ? "failed" : "done";
         }
       }
       continue;
     }
     // Claude Code JSONL shape
+    if (row.isSidechain) continue;
+    if (row.type === "attachment") { const a = row.attachment; if (a?.type === "queued_command" && a.origin?.kind === "human") ask(partsText(a.prompt), at); continue; }
+    const theirs = !row.isMeta && !row.isCompactSummary && (!row.origin?.kind || row.origin.kind === "human");
     const msg = row.message;
-    if (!msg) continue;
+    if (!msg || !["user", "assistant"].includes(row.type)) continue;
     const content = msg.content;
-    if (row.type === "user" || msg.role === "user") {
-      if (typeof content === "string" && content.trim()) start(content, at);
+    if (row.type === "user") {
+      if (typeof content === "string") { if (theirs) ask(content, at); }
       else if (Array.isArray(content)) {
         const texts = [];
         for (const block of content) {
@@ -171,13 +184,13 @@ export function fromJsonl(text, agent = "claude") {
             const rawOut = typeof block.content === "string" ? block.content : Array.isArray(block.content) ? block.content.map((c) => c.text ?? "").join("\n") : "";
             if (t) {
               t.output = rawOut.slice(0, 2000);
-              if (block.is_error) t.status = "failed";
+              t.status = block.is_error ? "failed" : "done";
             }
           }
         }
-        if (texts.length) start(texts.join("\n"), at);
+        if (texts.length && theirs) ask(texts.join("\n"), at);
       }
-    } else if (row.type === "assistant" || msg.role === "assistant") {
+    } else {
       if (!cur) start("Session start", at);
       if (typeof content === "string" && content.trim()) cur.result = content;
       else if (Array.isArray(content)) {
@@ -186,9 +199,9 @@ export function fromJsonl(text, agent = "claude") {
           else if (block?.type === "tool_use") {
             const name = block.name ?? "tool";
             const input = block.input ?? {};
-            const hint = input.file_path ?? input.path ?? input.command ?? input.pattern ?? input.prompt ?? input.description ?? "";
-            const title = hint ? `${name}: ${clip(hint, 60)}` : name;
-            const t = { title, status: "done", output: "", diffs: [], at };
+            const hint = input.file_path ?? input.path ?? input.description ?? input.command ?? input.pattern ?? input.query ?? input.prompt ?? "";
+            const title = hint ? `${name}: ${clip(hint, 200)}` : name;
+            const t = { title, status: "running", output: "", diffs: [], at };
             cur.tools.push(t);
             if (block.id) toolById.set(block.id, t);
           }
@@ -196,7 +209,7 @@ export function fromJsonl(text, agent = "claude") {
       }
     }
   }
-  if (cur) turns.push(finalizeTurn(cur, turns.length));
+  if (cur) turns.push(finalizeTurn({ ...cur, state: working ? "working" : null }, turns.length));
   return turns;
 }
 
@@ -220,10 +233,9 @@ export function fromScreen(prompts = [], asked = [], result = "", live = "idle")
 /** Lays out turn records into positioned nodes and connecting lines. */
 export function layoutFlow(turns = [], { width = 760 } = {}) {
   const nodes = [], lines = [];
-  const padX = 18, padY = 18, gapX = 28, rowGap = 22, subGap = 10;
-  const promptW = 190, groupW = 148, resultW = 172, nodeH = 56, subH = 40;
+  const padX = 12, padY = 8, gapX = 18, rowGap = 12, subGap = 10;
+  const promptW = 160, groupW = 100, resultW = 140, nodeH = 48, subH = 36;
   let y = padY, maxX = Math.max(width, 400);
-  const prevEnd = [];
 
   for (const t of turns) {
     const rowY = y;
@@ -231,8 +243,8 @@ export function layoutFlow(turns = [], { width = 760 } = {}) {
     const pNode = {
       id: `t${t.index}-prompt`,
       kind: "prompt",
-      title: `Turn ${t.index + 1}`,
-      subtitle: t.prompt,
+      title: t.prompt,
+      subtitle: "",
       full: t.fullPrompt || t.prompt,
       status: t.status === "working" ? "working" : "done",
       items: [],
@@ -243,10 +255,6 @@ export function layoutFlow(turns = [], { width = 760 } = {}) {
       branch: false,
     };
     nodes.push(pNode);
-    if (prevEnd.length) {
-      const a = prevEnd.at(-1);
-      lines.push({ from: a.id, to: pNode.id, state: a.status === "error" ? "error" : "done", points: [[a.x + a.w, a.y + a.h / 2], [a.x + a.w + 10, a.y + a.h / 2], [a.x + a.w + 10, rowY - rowGap / 2], [pNode.x + 20, rowY - rowGap / 2], [pNode.x + 20, pNode.y]] });
-    }
     x += promptW + gapX;
     let prev = pNode;
     const groupNodes = [];
@@ -278,20 +286,19 @@ export function layoutFlow(turns = [], { width = 760 } = {}) {
       id: `t${t.index}-result`,
       kind: t.error ? "error" : "result",
       title: t.error ? "Error" : t.status === "working" ? "Working" : "Result",
-      subtitle: t.error || t.result || (t.groups.length ? `${t.groups.reduce((a, g) => a + g.count, 0)} tool calls` : "Completed"),
+      subtitle: t.error || t.result || "It said nothing at the end",
       full: t.fullResult || t.error || t.result || "",
       status: t.status,
       items: [],
       diffs: [],
       at: t.at,
-      x, y: rowY, w: resultW, h: nodeH,
+      x, y: rowY, w: Math.max(resultW, Math.min(320, width - padX - x)), h: nodeH,
       turnIndex: t.index,
       branch: false,
     };
     nodes.push(rNode);
     lines.push({ from: prev.id, to: rNode.id, state: rNode.status, points: [[prev.x + prev.w, prev.y + prev.h / 2], [rNode.x, rNode.y + rNode.h / 2]] });
     maxX = Math.max(maxX, x + resultW + padX);
-    prevEnd.push(rNode);
 
     let nextY = rowY + nodeH;
     // Branch subagents out as parallel child nodes underneath this turn's prompt/tools
@@ -326,5 +333,5 @@ export function layoutFlow(turns = [], { width = 760 } = {}) {
     y = nextY + rowGap;
   }
 
-  return { nodes, lines, width: maxX, height: Math.max(160, y + padY) };
+  return { nodes, lines, width: maxX, height: y - rowGap + padY };
 }
