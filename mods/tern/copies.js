@@ -67,8 +67,12 @@ export async function bring(git, copy, title) {
 
 /** Takes a copy away whose work was brought over. One a program still stands in stays. */
 export async function away(git, { at, root, branch, base }) {
-  const head = await git(["-C", at, "rev-parse", "HEAD"]), dirty = await git(["-C", at, "status", "--porcelain"]);
-  if (head.code !== 0 || head.stdout.trim() !== base || dirty.code !== 0 || dirty.stdout.trim()) return false; // something in it wasn't
+  const head = await git(["-C", at, "rev-parse", "HEAD"]), open = await git(["-C", at, "ls-files", "--unmerged"]);
+  if (head.code !== 0 || head.stdout.trim() !== base || open.code !== 0 || open.stdout.trim()) return false; // something in it wasn't
+  // Files that differ only in how git writes their line ends count as changed until they are added again.
+  await git([...ME, "-C", at, "add", "-A"]);
+  const dirty = await git(["-C", at, "status", "--porcelain"]);
+  if (dirty.code !== 0 || dirty.stdout.trim()) return false;
   if ((await git(["-C", root, "worktree", "remove", at])).code !== 0) return false;
   await git(["-C", root, "branch", "-D", branch]);
   return true;

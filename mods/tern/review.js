@@ -6,13 +6,14 @@ import { before, cardsOf, fates, ideaOf, kindOf, link, meta, notes, partsOf, res
 export const ROUNDS = 2;
 
 export function examine(board, card) {
-  const idea = ideaOf(board, card), fate = fates(board), { copy } = link(card), kinds = new Map(board.lanes.flatMap((l) => l.cards.map((c) => [c, kindOf(l)]))), parts = idea ? partsOf(board, idea).filter((c) => !fate.left(c)) : [card, ...before(board, card)], had = reviewOf(card);
+  const idea = ideaOf(board, card), fate = fates(board), { copy } = link(card), kinds = new Map(board.lanes.flatMap((l) => l.cards.map((c) => [c, kindOf(l)]))), parts = idea ? partsOf(board, idea).filter((c) => !fate.left(c)) : [card, ...before(board, card)], had = reviewOf(card), given = cardsOf(board).filter((c) => link(c).part && link(c).by === link(card).id);
   const step = (c) => `- ${meta(c.text).plain}${link(c).id ? ` (@${link(c).id})` : ""} [${c === card ? "the one to review" : { todo: "to do", doing: "under way", review: "in review", done: "done" }[kinds.get(c)] ?? "?"}]${link(c).me ? " (the person does it)" : ""}${link(c).after.length ? `, after ${link(c).after.map((x) => cardsOf(board).find((y) => link(y).id === x)).filter(Boolean).map((y) => meta(y.text).plain).join(", ")}` : ""}${c !== card && resultOf(c) ? `\n  What came of it: ${resultOf(c).slice(0, 500)}` : ""}`;
   return [
     `You review the work of another agent. You didn't write it: find out whether it is right, for itself and for the whole it is a part of. Change nothing: no edits, no commits, no fixes. What you need to write down for a check goes into the system's folder for temporary files.`,
     `# The task it had\n\n${said(card)}`,
     `# What it says it did\n\n${resultOf(card) || "Nothing."}`,
     idea && `# The whole\n\n${meta(idea.text).plain}${notes(idea) ? `\n${notes(idea)}` : ""}`,
+    given.length && `# Given away\n\nThese parts of the task other agents do or did, each reviewed for itself. That they are missing here is no problem; that they fit together is part of your review:\n${given.map((c) => `- ${meta(c.text).plain}${notes(c) ? `: ${notes(c).replace(/\s+/g, " ").slice(0, 300)}` : ""}`).join("\n")}`,
     parts.length > 1 && `# The process\n\n${parts.map(step).join("\n")}`,
     `# Where the work is\n\n${copy ? `In this folder, a copy of the code of its own. All it changed: \`git diff ${copy.base}\`, and new files in \`git status\`.` : "In this folder. `git status` and `git diff` show what isn't committed, `git log` what is; changes of other steps can be among them, so go by the task and by what the agent says it did."} It may not be code at all: then look at what was made, by the same measure.`,
     had && `# The review before\n\n${had}\n\nSee whether that was put right, then look at the whole again.`,

@@ -11,7 +11,7 @@ const okay = (r) => assert.equal(typeof r, "object", r);
 
 test("AND: what is behind it waits for all before it", () => {
   let b = made("A", "B", "C", "D"); const g = d.make(b, at(b, "Idea"), "and"), k = `gate ${g.id}`;
-  okay(d.join(b, key(b, "A"), k)); okay(d.join(b, key(b, "B"), k)); okay(d.join(b, k, key(b, "C"))); okay(d.join(b, k, key(b, "D"))); t.setLink(at(b, "Idea"), { go: true }); b = reload(b);
+  okay(d.join(b, key(b, "A"), k)); okay(d.join(b, key(b, "B"), k)); okay(d.join(b, k, key(b, "C"))); okay(d.join(b, k, key(b, "D"))); b = reload(b);
   assert.equal(names(t.ready(b)), "A,B"); assert.equal(names(t.waits(b, at(b, "C"))), "A,B"); go(b, "A", "done"); assert.equal(names(t.opened(b, t.link(at(b, "A")).id).agents), "");
   t.setResult(at(b, "A"), "made A"); go(b, "B", "done"); assert.equal(names(t.opened(b, t.link(at(b, "B")).id).agents), "C,D");
   const s = t.order(b, at(b, "C")); assert.match(s, /What its agent said: made A/); assert.ok(!/Decided/.test(s) && !/All of it/.test(s)); assert.ok(!/All of it/.test(t.report(b, { space: "x" }, () => null)));
@@ -38,4 +38,19 @@ test("a line let go on free ground makes a block there; an AND that goes leaves 
   const x = d.grown(b, k, false); x.text = "X"; const y = d.grown(b, k, true); y.text = "Y"; b = reload(b); assert.equal(names(t.before(b, at(b, "B"))), "X"); assert.equal(names(t.before(b, at(b, "Y"))), "X");
   t.ungate(b, g.id); assert.equal(names(t.before(b, at(b, "B"))), "X"); const h = d.make(b, at(b, "Idea"), "or"); d.grown(b, `gate ${h.id}`, true).text = "Z"; assert.equal(t.labelOf(b, d.gateAt(b, h.id).g, 0), "Z");
   for (const n of t.flow(reload(b)).nodes) assert.ok(n.w && n.h && n.x >= 0);
+});
+test("an XOR or OR put into a flow that is there", () => {
+  for (const kind of ["xor", "or"]) {
+    const line = () => { const b = made("A", "B"); okay(t.connect(b, at(b, "A"), at(b, "B"))); return reload(b); };
+    let b = line(), { g } = d.fork(b, kind, at(b, "Idea")); assert.deepEqual(d.gateAt(b, g.id).g.after, [t.link(at(b, "B")).id]); assert.equal(d.gateAt(b, g.id).idea, at(b, "Idea")); // after the last
+    b = reload(b); let f = t.flow(b); assert.equal(f.groups.length, 1); assert.equal(f.nodes.filter((n) => n.type === "option").length, 2); assert.equal(f.nodes.filter((n) => n.type === "task").length, 4); assert.equal(names(t.ready(b)), "A");
+    b = line(); g = d.fork(b, kind, at(b, "A")).g; assert.deepEqual(d.gateAt(b, g.id).g.after, [t.link(at(b, "A")).id]); // after the open one
+    // Between blocks without an idea.
+    b = t.parse(t.NEW); t.block(b).text = "One"; t.block(b).text = "Two"; b = reload(b); g = d.fork(b, kind, at(b, "One")).g; b = reload(b); f = t.flow(b);
+    assert.equal(b.lanes[t.laneOf(b, "idea")].cards.length, 0); assert.equal(f.groups.length, 1); assert.equal(f.groups[0].idea, null); assert.equal(f.nodes.filter((n) => n.type === "gate").length, 1); assert.equal(f.nodes.filter((n) => n.type === "ref").length, 0);
+    okay(d.join(b, `gate ${g.id}`, key(b, "Two"))); assert.equal(t.link(at(b, "Two")).from, null); b = reload(b); assert.equal(d.gateAt(b, g.id).g.options.length, 3);
+    // The block it is kept on goes: it stays.
+    t.remove(b, d.gateAt(b, g.id).idea.id); b = reload(b); assert.ok(d.gateAt(b, g.id)); assert.equal(t.flow(b).groups.length, 1);
+    okay(t.choose(b, g.id, 0) ?? {}); assert.ok(t.flow(reload(b)).nodes.length);
+  }
 });

@@ -41,3 +41,8 @@ test("both changed the same place: its agent settles it, and nothing is lost", a
   put(c.at, "more.txt", "m\n"); assert.equal(await away(git, { ...c, base: x.base }), false); rmSync(join(c.at, "more.txt"));
   assert.equal(await away(git, { ...c, base: x.base }), true); assert.ok(!existsSync(c.at)); assert.equal((await git(["-C", root, "branch", "--list", "todo/*"])).stdout, "");
 });
+test("a finished copy goes, also where git writes other line ends than the folder has", async (t) => {
+  const { dir, root, put } = await place(t); await git(["-C", root, "config", "core.autocrlf", "true"]); put(root, "a.txt", "1\n2\n");
+  const c = await make(git, await repo(git, root), join(dir, "c"), "todo/c"); put(c.at, "one.txt", "1\n"); const x = await bring(git, c, "C"), done = { ...c, base: x.base };
+  put(c.at, "late.txt", "l\n"); assert.equal(await away(git, done), false); rmSync(join(c.at, "late.txt")); assert.equal(await away(git, done), true); assert.ok(!existsSync(c.at));
+});

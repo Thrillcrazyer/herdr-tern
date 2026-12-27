@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as t from "../mods/tern/todos.js";
+import { between, changed } from "../mods/tern/glide.js";
 
 const today = "2026-12-26"; // a Saturday
 
@@ -134,6 +135,21 @@ const sound = (f) => {
   }
 };
 const node = (f, x) => f.nodes.find((n) => n.type === "task" && t.meta(n.card.text).plain === x), states = (f) => f.lines.map((l) => l.state).sort().join(" ");
+test("the flow in little room: narrower, then thin and in more lines, always with the same arrows", () => {
+  const k = (id, after = []) => ({ id, title: id.toUpperCase(), after, tags: [], subtasks: [], notes: "" }), big = t.parse(t.NEW); t.applyPlan(big, t.add(big, 0, "Big"), { summary: "", tasks: [k("a"), k("b", ["a"]), k("c", ["a"]), k("d", ["b"]), k("e", ["d"]), k("f", ["e", "c"]), k("g", ["f"]), k("h", ["a"]), k("i", ["g", "h"])] });
+  const joins = (f) => f.lines.map((l) => [l.a, l.b].map((n) => (n.card ? t.meta(n.card.text).plain : n.type)).join(">")).sort().join();
+  for (const b of [planned(), big]) {
+    t.cardsOf(b).forEach((c, i) => { c.id = `c${i}`; });
+    const wide = t.flow(b), seen = new Set(); let was = wide;
+    for (let room = 2600; room > 200; room -= 37) {
+      const f = t.flow(b, undefined, room), thin = f.nodes[0].thin; seen.add(thin); sound(f); assert.equal(joins(f), joins(wide));
+      if (room >= 330) assert.ok(f.width <= room, `${f.width} in ${room}`); for (const n of f.nodes) if (n.type === "task") assert.ok(thin ? n.h === t.THIN.h && n.w >= t.THIN.least : n.h === t.NODE.h && n.w >= t.THIN.from);
+      for (const at of [0, 0.4, 1]) assert.ok(between(was, f, at).lines.every((l) => l.points.flat().every(Number.isFinite)));
+      { const end = between(was, f, 1).nodes; assert.ok(f.nodes.every((n, i) => ["x", "y", "w", "h"].every((q) => Math.abs(end[i][q] - n[q]) < 1e-6))); } was = f;
+    }
+    assert.equal(seen.size, 2); assert.ok(changed(wide, was)); assert.ok(!changed(was, was)); assert.equal(t.flow(b, undefined, 5000).width, wide.width);
+  }
+});
 test("the flow: steps to the right, side by side under each other, from the start to the end", () => {
   const b = planned(); let f = t.flow(b); sound(f);
   assert.ok(node(f, "A").x < node(f, "B").x && node(f, "B").x < node(f, "D").x); assert.equal(node(f, "B").x, node(f, "C").x); assert.equal(node(f, "A").y, node(f, "B").y); assert.ok(node(f, "C").y > node(f, "B").y);
@@ -270,7 +286,7 @@ test("an addition goes into a card in Todo, or after one that was started meanwh
 const titles = (x) => x.map((c) => t.meta(c.text).plain).join();
 test("a step of the person: no agent gets it, and those after it hear what came of it", () => {
   const b = planned(), at = (x) => named(b, x), open = (x) => { const o = t.opened(b, t.link(at(x)).id); return [titles(o.agents), titles(o.mine), titles(o.asks)]; };
-  t.setLink(b.lanes[0].cards[0], { go: true }); t.setLink(at("B"), { me: true }); t.setLink(at("A"), { run: "t1", at: 5, dir: "C:/my work" }); go(b, "A", "done"); t.setResult(at("A"), "made it");
+  t.setLink(at("B"), { me: true }); t.setLink(at("A"), { run: "t1", at: 5, dir: "C:/my work" }); go(b, "A", "done"); t.setResult(at("A"), "made it");
   assert.equal(t.link(named(reload(b), "B")).me, true); assert.equal(titles(t.ready(b)), "C"); assert.deepEqual(open("A"), ["C", "B", ""]);
   go(b, "C", "done"); go(b, "B", "done"); t.setResult(at("B"), "They said yes"); assert.deepEqual(open("B"), ["D", "", ""]);
   assert.match(t.order(b, at("D")), /- B\n  What the person who did it said: They said yes/); assert.match(t.order(b, at("D")), /- A\n  What its agent said: made it/);
@@ -278,16 +294,31 @@ test("a step of the person: no agent gets it, and those after it hear what came 
   t.setLink(at("D"), { after: [t.link(at("B")).id] }); assert.equal(titles([t.heirOf(b, at("D"))]), "A"); // the same agent goes on after the person
   assert.equal(t.tell(b, at("D"), "made it"), null); assert.match(t.order(b, at("D")), /- A \(@\w+\): done: made it/);
 });
-test("what starts by itself: nothing until it is turned on, then only what the finished step opened, not what an agent thought up", () => {
-  const b = planned(), at = (x) => named(b, x), idea = b.lanes[0].cards[0], open = (x) => { const o = t.opened(b, t.link(at(x)).id); return [titles(o.agents), titles(o.mine), titles(o.asks)]; };
-  t.block(b, { idea }).text = "Free"; assert.deepEqual(open("A"), ["", "", ""]); go(b, "A", "done"); assert.deepEqual(open("A"), ["", "", ""]); t.setLink(idea, { go: true }); assert.deepEqual(open("A"), ["B,C", "", ""]);
-  t.grow(b, at("A"), t.foundIn("[[todo next: Extra]] [[todo beside me: Ask for a key | needed]]")); assert.equal(t.link(at("Ask for a key")).me, true); assert.deepEqual(open("A"), ["B,C", "", "Extra"]);
-  assert.equal(t.link(reload(b).lanes[0].cards[0]).go, true); t.setLink(idea, { go: false }); assert.deepEqual(open("A"), ["", "", ""]);
-  t.setLink(at("A"), { who: "codex" }); assert.equal(t.link(named(reload(b), "A")).who, "codex");
+test("what a finished step opens: not what an agent thought up; and what keeps Auto start going", () => {
+  let b = planned(); const at = (x) => named(b, x), idea = b.lanes[0].cards[0], open = (x) => { const o = t.opened(b, t.link(at(x)).id); return [titles(o.agents), titles(o.mine), titles(o.asks)]; };
+  t.block(b, { idea }).text = "Free"; assert.deepEqual(open("A"), ["", "", ""]); go(b, "A", "done"); assert.deepEqual(open("A"), ["B,C", "", ""]);
+  t.grow(b, at("A"), t.foundIn("[[todo next: Extra]] [[todo beside me: Ask for a key | needed]]")); assert.equal(t.link(at("Ask for a key")).me, true); assert.deepEqual(open("A"), ["B,C", "", ""]); assert.equal(titles(t.thoughtUp(b)), "Extra");
+  t.setLink(at("A"), { who: "codex", ran: "agy:Gemini Helium (High)", pick: "claude:opus[1m]" }); const l = t.link(named(reload(b), "A")); assert.deepEqual([l.who, l.ran, l.pick], ["codex", "agy:Gemini Helium (High)", "claude:opus[1m]"]);
+  b = reload(b); assert.equal(t.still(b), false); go(b, "Ask for a key", "done"); assert.equal(t.still(b), true); go(b, "B", "doing"); assert.equal(t.still(b), false); go(b, "B", "review"); t.setLink(at("B"), { run: "t1", ai: "0" });
+  assert.deepEqual([titles(t.waiting(b).good), titles(t.waiting(b).stuck), t.still(b)], ["", "B", true]); t.setResult(at("B"), "made"); assert.equal(titles(t.waiting(b).good), "B"); assert.equal(titles(t.waiting(b, () => true).good), "");
+  t.setLink(at("B"), { look: "0" }); assert.deepEqual([titles(t.waiting(b).good), t.still(b)], ["", false]); const n = t.block(b, {}); assert.ok(t.blank(n)); n.text = "X"; assert.ok(!t.blank(n));
 });
 test("a pane in a copy of the code stands for the folder it was copied from", () => {
   const b = planned(); t.setLink(named(b, "A"), { copy: { at: "C:/trees/x/todo-1", root: "D:/my code" } });
   assert.equal(t.outOfCopy(b, "c:\\trees\\x\\todo-1\\sub"), "D:/my code/sub"); assert.equal(t.outOfCopy(b, "C:/trees/x/todo-1/"), "D:/my code"); assert.equal(t.outOfCopy(b, "C:/trees/x/todo-12"), "C:/trees/x/todo-12"); assert.equal(t.outOfCopy(b, null), null);
+});
+test("notes with headings and open code stay in their card", () => {
+  const b = planned(), a = named(b, "A"), n = t.cardsOf(b).length; t.setNotes(a, "## Goal\n- one\n\n## Files\n# Title\n```js\n## x\n- [y");
+  const r = reload(b); assert.equal(r.lanes.length, b.lanes.length); assert.equal(t.cardsOf(r).length, n); assert.equal(t.notes(named(r, "A")), "## Goal\n- one\n\n## Files\n# Title\n```js\n## x\n- [y\n```");
+  assert.deepEqual(t.parse("## Todo\n\n- [ ] A\n ## Done\n").lanes.map((l) => l.title), ["Todo", "Done"]);
+});
+test("what a to-do came to is written on it, and it can't start while it is asked about", () => {
+  const b = planned(), at = (x) => named(b, x), id = (x) => t.link(at(x)).id, a = at("A"); a.text = "A #web due:2026-01-02"; a.body = a.body.filter((l) => l.includes("<!--")); t.setNotes(a, "old"); t.addSub(a, "done"); t.addSub(a, "open"); t.checkSub(a, t.subs(a)[0].at);
+  assert.equal(titles(t.ready(b)), "A"); t.setLink(a, { chat: "k", at: 5 }); assert.equal(titles(t.ready(b)), ""); assert.equal(t.still(b), false); assert.deepEqual(t.about(b, a).subtasks, ["open"]); assert.equal(t.about(b, at("D")).prior.length, 3);
+  const made = t.settle(b, a, { title: "A2 #x", subtasks: ["done", "new"], notes: "decided", more: [{ title: "Key", where: "before", notes: "k" }, { title: "Docs", where: "after", notes: "" }, { title: "Side", where: "beside", notes: "" }] }), r = reload(b), c = named(r, "A2");
+  assert.equal(titles(made), "Key,Docs,Side"); assert.equal(c.text, "A2 #web due:2026-01-02"); assert.equal(t.notes(c), "decided"); assert.deepEqual(t.subs(c).map((s) => [s.text, s.done]), [["done", true], ["new", false]]); assert.equal(t.link(c).chat, null);
+  assert.equal(titles(t.before(r, c)), "Key"); assert.equal(titles(t.before(r, named(r, "Docs"))), "A2"); assert.equal(titles(t.ready(r)), "Key,Side"); sound(t.flow(r));
+  const late = planned(); go(late, "A", "doing"); assert.equal(t.settle(late, named(late, "A"), { title: "x", subtasks: [], notes: "n", more: [] }), null);
 });
 test("a block made by hand stands in the process, after a card, or alone", () => {
   const b = planned(), idea = b.lanes[0].cards[0], one = t.block(b, { idea }), id = (c) => t.link(c).id; one.text = "One"; assert.deepEqual([t.link(one).from, t.link(one).after, t.link(one).n], [id(idea), [], 5]);

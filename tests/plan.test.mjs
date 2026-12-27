@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { interview, planIn, readable } from "../mods/tern/bridge/plan.mjs";
+import { cardIn, grill, interview, planIn, readable } from "../mods/tern/bridge/plan.mjs";
 
 const block = (x) => `Here you go.\n\n\`\`\`tern-plan\n${typeof x === "string" ? x : JSON.stringify(x)}\n\`\`\`\n`;
 
@@ -58,4 +58,13 @@ test("a plan can hold steps of the person", () => {
   const b = block({ tasks: [{ id: "a", title: "Ask", who: "me" }, { id: "b", title: "Build", after: ["a"], who: "you" }] });
   assert.deepEqual(planIn(b).tasks.map((x) => x.me), [true, undefined]); assert.match(readable(b), /1\. Ask \(yours\)\n2\. Build \(after 1\)/);
   assert.match(interview({ idea: "x", board: [{ id: "k", title: "Ask", stage: "Todo", me: true }] }), /Ask \(I do this one myself\)/);
+});
+test("questions about one step: what it says, and what it came to", () => {
+  const ask = grill({ task: "로그인 만들기", notes: "메모", subtasks: ["하나"], idea: { title: "앱", notes: "" }, prior: [{ title: "설정", result: "db.js" }], others: [{ title: "배포", stage: "Todo" }], there: { machine: "pc", folder: "D:/x" } });
+  for (const x of ["로그인 만들기\n\n- 하나\n\n메모", "step of: 앱", "- 설정: db.js", "- [Todo] 배포", "hc exec --on pc"]) assert.ok(ask.includes(x), x);
+  assert.equal(cardIn(ask), null); assert.equal(readable(grill({ task: "x" })), "**Make this step clear**\n\nx"); assert.equal(planIn(ask), null);
+  const said = (x) => `OK\n\n\`\`\`tern-card\n${JSON.stringify(x)}\n\`\`\``, is = { title: "Login", subtasks: ["a", ""], notes: "Use X", more: [{ title: "Key", where: "before" }, { title: "Docs", where: "?" }, {}] };
+  assert.deepEqual(cardIn(said(is)), { title: "Login", subtasks: ["a"], notes: "Use X", more: [{ title: "Key", where: "before", notes: "" }, { title: "Docs", where: "after", notes: "" }] });
+  for (const x of ["", null, said({ title: "only" }), "```tern-card\n{broken\n```"]) assert.equal(cardIn(x), null);
+  assert.equal(readable(said(is)), "OK\n\n**Written on the step: Login**\n\n- a\n\nUse X\n\n**Also to do**\n\n- Key\n- Docs"); assert.equal(readable(said(is).slice(0, 30)), "OK\n\n_The step…_");
 });

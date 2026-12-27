@@ -20,7 +20,7 @@ import { install, needed } from "./setup.mjs";
 import { recall, record } from "./history.mjs";
 import { math } from "./math.mjs";
 import { find, pasted, picture, showIn } from "./files.mjs";
-import { planIn } from "./plan.mjs";
+import { cardIn, planIn } from "./plan.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // A bridge from other source than this one is replaced: an updated mod gets its own.
@@ -108,7 +108,8 @@ function serve() {
       const c = chats.get(key);
       if (!c) { const old = Object.hasOwn(saved, key) ? saved[key] : null; return { state: "gone", ...(old ? { agent: old.agent, cwd: old.cwd, machine: old.machine ?? null } : {}) }; } // it can be taken up again
       c.seen = Date.now();
-      return { state: c.state, agent: c.agent, cwd: c.cwd, machine: c.machine ?? null, asks: c.permissions.length > 0, error: c.error ?? null, plan: c.state === "working" ? null : c.entries.filter((e) => e.kind === "assistant").slice(-6).map((e) => planIn(e.text)).findLast(Boolean) ?? null };
+      const last = c.state === "working" ? [] : c.entries.filter((e) => e.kind === "assistant").slice(-6), of = (read) => last.map((e) => read(e.text)).findLast(Boolean) ?? null;
+      return { state: c.state, agent: c.agent, cwd: c.cwd, machine: c.machine ?? null, asks: c.permissions.length > 0, error: c.error ?? null, plan: of(planIn), card: of(cardIn) };
     },
     open({ key, agent, cwd, machine = null, session = null, title = null }) {
       if (typeof key !== "string" || !key || key.length > 100) throw new Error("A chat needs a key");

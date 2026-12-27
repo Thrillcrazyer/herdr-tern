@@ -54,15 +54,61 @@ ${into || own.length ? "" : "`into`: `@id` of an idea whose process this belongs
 When a to-do was reviewed and is good, the ones that come after it start by themselves. Each is given to a fresh agent that sees only its own card and the summary, so write down what it needs. One that comes after others is also told what those said they did, and may go on in the session of the one before; set \`"fresh": true\` on it when it was split off because it is too much for one session. \`after\` holds the ids of the to-dos that must be done first; leave out what isn't really needed, so that the rest can go side by side. Two that change the same files are one to-do, or go one after the other if I have to look in between. No more to-dos than the reasons above ask for.`;
 }
 
+const GRILL = "Question me about this one step";
+/** The first message of the chat that makes one to-do clear before its agent starts. `notes`, `subtasks`: what stands on it; `idea`: what
+ *  it is a step of, {title, notes}; `prior`: [{title, result}] it comes after; `others`: [{title, stage}] of its process. `there` as above. */
+export function grill({ task, notes = "", subtasks = [], idea = null, prior = [], others = [], there = null }) {
+  return `${GRILL} until nothing that matters is open, the way a "grill me" session does. Another agent does the step afterwards and sees only what is written on it, so what we settle here has to end up there.
+
+# The step
+
+${task}${subtasks.length ? `\n\n${subtasks.map((x) => `- ${x}`).join("\n")}` : ""}${notes ? `\n\n${notes}` : ""}
+
+# Around it
+${idea ? `\nIt is one step of: ${idea.title}${idea.notes ? `\n${idea.notes}` : ""}\n` : ""}${prior.length ? `\nIt comes after:\n${prior.map((x) => `- ${x.title}${x.result ? `: ${x.result}` : ""}`).join("\n")}\n` : ""}${others.length ? `\nOther steps, which are not part of it:\n${others.map((x) => `- [${x.stage}] ${x.title}`).join("\n")}\n` : ""}
+# How
+
+- Talk in the language the step is written in. Don't change any file in this chat and don't do the step: it is for questions only.
+- Look first: read what this is about in the folder${there ? ` (it is ${there.folder ?? "the home folder"} on the machine \`${there.machine}\`; read it with \`hc exec --on ${there.machine} -- <command>\`)` : ""}. Use your tools for reading files rather than shell commands, which need my approval. Never ask me for a fact you can find yourself.
+- Ask with your question tool that shows choices (AskUserQuestion, request_user_input, ask_question), not in prose. Give each question 2 to 4 choices, the one you recommend first.
+- Each decision opens the ones that hang on it. Ask in rounds; a question that depends on an open one waits for the next round. Push on weak points: what exactly is wanted, edge cases, failure, what could be left out, how to tell that it is done. Stop when nothing that matters is open; a small step may need one round.
+- Keep to this step. What turns out to be work of its own, and can't be done by the same agent in the same session, becomes another to-do, only if I agree. Usually there is none.
+- Then tell me in a few lines what the step is now, and ask me with the question tool whether to write it down, or what to change. Change it until I say yes.
+
+# After my yes
+
+Only then, end your message with this block, exactly once. The board reads it and writes it on the step:
+
+\`\`\`tern-card
+{"title": "Short, something to do: the old title unless it doesn't fit anymore",
+ "subtasks": ["The parts of the step, in order", ...],
+ "notes": "The whole of what its agent has to know: what was decided and why, files, what is left out, how to check it. It takes the place of the notes above, so take over what still holds",
+ "more": [{"title": "Another to-do, if I agreed", "where": "before | after | beside", "notes": "What its agent has to know"}]}
+\`\`\`
+
+Leave \`more\` empty when there is none. \`before\`: this step has to wait for it.`;
+}
+
 const line = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const list = (x) => (Array.isArray(x) ? x : []);
+
+/** The last block of a kind in an agent's message, read, or null. */
+function blockIn(text, kind) {
+  const blocks = [...String(text ?? "").matchAll(new RegExp(`^ {0,3}(\`{3,}|~{3,})[ \\t]*${kind}[ \\t]*\\r?\\n([\\s\\S]*?)^ {0,3}\\1[ \\t]*$`, "gm"))];
+  try { return JSON.parse(blocks.at(-1)?.[2] ?? "null"); } catch { return null; }
+}
+
+/** What a step came to when it was talked through: {title, subtasks, notes, more: [{title, where, notes}]}, or null. */
+export function cardIn(text) {
+  const raw = blockIn(text, "tern-card"), title = line(raw?.title, 240), subtasks = list(raw?.subtasks).map((a) => line(a, 240)).filter(Boolean).slice(0, 20), notes = String(raw?.notes ?? "").trim().slice(0, 8000);
+  if (!notes && !subtasks.length) return null;
+  return { title, subtasks, notes, more: list(raw.more).slice(0, 8).map((x) => ({ title: line(x?.title, 240), where: ["before", "beside"].includes(x?.where) ? x.where : "after", notes: String(x?.notes ?? "").trim().slice(0, 4000) })).filter((x) => x.title) };
+}
 
 /** The plan in an agent's message: {summary, tasks: [{id, title, after, tags, subtasks, notes, fresh?, me?}], changes: [{card, after, note}],
  *  related: [{a, b, why}], choices: [{kind, question, after, options: [{label, tasks}]}], into}, or null. A card of the board is `@id`. */
 export function planIn(text) {
-  const blocks = [...String(text ?? "").matchAll(/^ {0,3}(`{3,}|~{3,})[ \t]*tern-plan[ \t]*\r?\n([\s\S]*?)^ {0,3}\1[ \t]*$/gm)];
-  let raw;
-  try { raw = JSON.parse(blocks.at(-1)?.[2] ?? "null"); } catch { return null; }
+  const raw = blockIn(text, "tern-plan");
   const tasks = list(raw?.tasks).slice(0, 30).map((x, i) => ({ id: line(x?.id, 40) || `#${i}`, title: line(x?.title, 240), after: list(x?.after).map((a) => line(a, 40)), tags: list(x?.tags).map((a) => line(a, 40)).slice(0, 3), subtasks: list(x?.subtasks).map((a) => line(a, 240)).filter(Boolean).slice(0, 12), notes: String(x?.notes ?? "").trim().slice(0, 4000), ...(x?.fresh === true ? { fresh: true } : {}), ...(x?.who === "me" ? { me: true } : {}) })).filter((x) => x.title);
   const changes = list(raw?.changes).slice(0, 30).map((x) => ({ card: line(x?.card, 40), after: list(x?.after).map((a) => line(a, 40)), note: String(x?.note ?? "").trim().slice(0, 4000) })).filter((x) => x.card.startsWith("@"));
   // All of it can go into cards that are there.
@@ -86,6 +132,11 @@ export function readable(text) {
   text = plain(text);
   // What the board asks for the person is long: they see their idea.
   if (text?.startsWith(ASK)) return `**Plan this idea**\n\n${/\n# The idea\n\n([\s\S]*?)\n\n?(?:## The process it belongs to|## What else is on the board|# How)/.exec(text)?.[1].trim() ?? ""}`;
+  if (text?.startsWith(GRILL)) return `**Make this step clear**\n\n${/\n# The step\n\n([\s\S]*?)\n\n# Around it\n/.exec(text)?.[1].trim() ?? ""}`;
+  if (text?.includes("tern-card")) text = text.replace(/^ {0,3}(`{3,}|~{3,})[ \t]*tern-card[ \t]*\r?\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|$(?![\s\S]))/gm, (block) => {
+    const c = cardIn(block);
+    return c ? [`**Written on the step${c.title ? `: ${c.title}` : ""}**`, c.subtasks.map((x) => `- ${x}`).join("\n"), c.notes, c.more.length && `**Also to do**\n\n${c.more.map((x) => `- ${x.title}`).join("\n")}`].filter(Boolean).join("\n\n") : "_The step…_";
+  });
   if (!text?.includes("tern-plan")) return text;
   return text.replace(/^ {0,3}(`{3,}|~{3,})[ \t]*tern-plan[ \t]*\r?\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|$(?![\s\S]))/gm, (block) => {
     const plan = planIn(block);
