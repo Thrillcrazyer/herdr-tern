@@ -17,6 +17,7 @@ import { askCard, askInput, syncAsk } from "./ask.js";
 import { addFiles, chooseFiles, lookUp, mention, mentions, pastePicture } from "./files.js";
 import { findPanel, openFind, startNaming } from "./find.js";
 import { activityMoves, activityRows, closeActivity } from "./activity.js";
+import { openMenu } from "./chatmenu.js";
 import { Recall, bindKeys, context, edges } from "./history.js";
 
 const SHOWN = 50; // entries drawn at first; "earlier" shows more
@@ -414,6 +415,7 @@ export class ChatView {
         cx.stop_propagation();
       })
       .on_drop((e, cx) => addFiles(this, cx, e.paths))
+      .on_mouse_down("right", (_e, cx) => openMenu(this, cx))
       .child(this.top(t, h))
       .child(v_flex().id("transcript").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).py(PAD).gap(GAP)
         .on_scroll_wheel((_e, cx) => { if (this.window.due()) cx.notify(); })

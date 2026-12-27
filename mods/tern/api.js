@@ -165,7 +165,7 @@ export function roomOf(p) {
 }
 
 /** Beside a pane or below it, whichever leaves both a better shape. */
-const beside = (pane) => { const r = roomOf(panes().find((p) => p.pane === pane) ?? { pane }); return r && r.w <= r.h * 1.15 ? "down" : "right"; };
+export const beside = (pane) => { const r = roomOf(panes().find((p) => p.pane === pane) ?? { pane }); return r && r.w <= r.h * 1.15 ? "down" : "right"; };
 
 /** A new terminal beside the focused pane, in the same folder. A space on another computer starts it there. */
 export function openTerminal(where = placeNow()) {
@@ -193,7 +193,7 @@ function roomiest(tab, but = null) {
 const jobs = [];
 let making = null; // {key, at, before}
 
-/** `where`: one of PLACES, or {bot: id} for the bots' own Space (below). */
+/** `where`: one of PLACES, {pane, direction} to split that pane, or {bot: id} for the bots' own Space (below). */
 export function place(where, props, name) {
   // A double click asks twice for a bot's page.
   if (where?.bot && props.view === "bot" && (jobs.some((j) => j.where?.bot === where.bot && j.props.view === "bot") || (making?.page === where.bot && Date.now() - making.at < 3000))) return;
@@ -209,6 +209,7 @@ export function more() {
   if (job.where?.bot) return inBots(job);
   making = { key: job.props.key, at: Date.now(), before: new Set(panes().map((p) => p.pane)) };
   const { where, props, name } = job, tab = focused()?.tab;
+  if (where?.pane) return run("pane.split", { pane: where.pane, direction: where.direction, mod: MOD, props });
   if (where === "right" || where === "down") return run("pane.split", { direction: where, mod: MOD, props });
   let spot = where === "grid" && tab ? roomiest(tab) : null;
   if (!spot && where === "grid" && tab) {
