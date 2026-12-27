@@ -15,3 +15,11 @@ export function resets(at, now = Date.now()) {
 
 /** Which window it is, in a word: `5h`, `Week`, `30d`. */
 export const brief = (label) => { const m = /(\d+) (hour|day)/.exec(label); return m ? m[1] + m[2][0] : /week/i.test(label) ? "Week" : label; };
+/** The same with what it is for: `Week Fable`, `Gemini 5h`. */
+export function named(label) {
+  const [a, b] = label.split(", ");
+  return !b ? brief(a) : /^(week|\d+ )/i.test(a) ? `${brief(a)} ${b}` : `${a.replace(/ models$/i, "").replace(" and ", "/")} ${brief(b)}`;
+}
+
+/** The windows worth a line: one that is untouched and has no end says nothing. */
+export const worth = (windows) => { const l = (windows ?? []).filter((w) => w.used > 0 || w.resetsAt); return l.length ? l : (windows ?? []).slice(0, 1); };

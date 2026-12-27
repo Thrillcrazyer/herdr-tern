@@ -7,6 +7,7 @@ import { DATA, which } from "./acp.mjs";
 
 const EVERY = 60_000;      // between two looks at one agent, while somebody asks
 const FAILED = 5 * 60_000; // after one that said nothing: a program that doesn't know the question isn't asked every minute
+const ACCOUNT = 10 * 60_000; // whose plan it is seldom changes
 const LONG = 40_000;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -34,6 +35,10 @@ export const readCodex = (answer) => [answer?.rateLimits?.primary, answer?.rateL
 
 export const readAgy = (out) => (JSON.parse(out).command?.data?.groups ?? []).flatMap((g) => (g.buckets ?? []).filter((b) => Number.isFinite(b.remaining_fraction))
   .map((b) => ({ label: `${g.name}, ${b.window === "weekly" ? "week" : b.window === "5h" ? "5 hours" : b.window}`, used: 100 * (1 - b.remaining_fraction), resetsAt: Date.parse(b.reset_time) || null })));
+
+/** Whose plan it is, from `claude auth status` and Codex's `account/read`. Antigravity has no command that says. */
+export const whoClaude = (out) => { try { const v = JSON.parse(out); return v.loggedIn ? v.email ?? null : null; } catch { return null; } };
+export const whoCodex = (answer) => answer?.account?.email ?? (answer?.account?.type === "apiKey" ? "API key" : null);
 
 /** Runs a program to its end. `talk(line, say)` answers what it writes, for one that is spoken to; it ends when that returns true. */
 function ask(name, args, talk = null) {
@@ -63,25 +68,31 @@ function ask(name, args, talk = null) {
 }
 
 const HOW = {
-  claude: async () => { const out = await ask("claude", ["-p", "/usage", "--no-session-persistence"]); return out && readClaude(out); },
-  codex: async () => {
-    let got = null;
+  claude: async (k) => {
+    const old = Date.now() - k.named > ACCOUNT;
+    const [out, who] = await Promise.all([ask("claude", ["-p", "/usage", "--no-session-persistence"]), old ? ask("claude", ["auth", "status"]).catch(() => null) : null]);
+    if (old) { k.account = whoClaude(who); k.named = Date.now(); }
+    return out && readClaude(out);
+  },
+  codex: async (k) => {
+    let got = null, named = false;
     const there = await ask("codex", ["app-server"], (m, say) => {
-      if (m.id === 1) { say({ method: "initialized" }); say({ id: 2, method: "account/rateLimits/read" }); }
+      if (m.id === 1) { say({ method: "initialized" }); say({ id: 2, method: "account/rateLimits/read" }); say({ id: 3, method: "account/read", params: {} }); }
       if (m.id === 2) got = readCodex(m.result);
-      return m.id === 2;
+      if (m.id === 3) { named = true; k.account = whoCodex(m.result); }
+      return got !== null && named;
     });
     return there == null ? null : got ?? [];
   },
   agy: async () => { const out = await ask("agy", ["usage", "--json"]); return out && readAgy(out); },
 };
 
-const known = Object.fromEntries(Object.keys(HOW).map((id) => [id, { id, windows: null, at: 0, tried: 0, failed: false, missing: false, busy: false }]));
+const known = Object.fromEntries(Object.keys(HOW).map((id) => [id, { id, windows: null, account: null, named: 0, at: 0, tried: 0, failed: false, missing: false, busy: false }]));
 
 async function look(k) {
   k.busy = true;
   try {
-    const windows = await HOW[k.id]();
+    const windows = await HOW[k.id](k);
     k.missing = windows === null;
     k.failed = !windows?.length;
     if (windows?.length) { k.windows = windows; k.at = Date.now(); }
@@ -93,5 +104,5 @@ async function look(k) {
 /** What is known now, at once; what has grown old is asked again meanwhile. `fresh`: the person wants it now. */
 export function limits({ fresh = false } = {}) {
   for (const k of Object.values(known)) if (!k.busy && Date.now() - k.tried > (fresh ? 3000 : k.failed ? FAILED : EVERY)) look(k);
-  return { agents: Object.values(known).filter((k) => !k.missing).map(({ id, windows, at, failed, busy }) => ({ id, windows, at, failed, busy })) };
+  return { agents: Object.values(known).filter((k) => !k.missing).map(({ id, windows, account, at, failed, busy }) => ({ id, windows, account, at, failed, busy })) };
 }
