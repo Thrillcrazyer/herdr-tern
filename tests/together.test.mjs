@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,7 +28,10 @@ test("the command goes to the folder and hands the task over unchanged", { timeo
   fs.writeFileSync(say, "console.log('@@'+JSON.stringify([process.cwd(),process.argv[2]]))");
   const [cmd, ...args] = command(dir, ["node", say, task]);
   if (cmd === "pwsh") { try { execFileSync("where", ["pwsh"], { stdio: "ignore" }); } catch { return x.skip("no pwsh"); } args[0] = "-NoProfile"; }
-  const out = execFileSync(cmd, args, { input: "", stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, SHELL: cmd === "sh" ? "/bin/sh" : process.env.SHELL ?? "" } }).toString().split("@@")[1].split("\n")[0], got = JSON.parse(out);
+  // The shell left open afterwards has no terminal here, and on a Mac ends with 1 for that: what counts is what was handed over.
+  const r = spawnSync(cmd, args, { input: "", stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, SHELL: cmd === "sh" ? "/bin/sh" : process.env.SHELL ?? "" }, encoding: "utf8" });
+  assert.ok(r.stdout?.includes("@@"), `${r.error ?? r.status}: ${r.stdout}`);
+  const got = JSON.parse(r.stdout.split("@@")[1].split("\n")[0]);
   assert.equal(fs.realpathSync(got[0]), fs.realpathSync(dir)); assert.equal(got[1], task);
   fs.rmSync(dir, { recursive: true, force: true });
 });
