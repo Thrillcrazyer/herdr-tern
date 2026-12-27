@@ -27,6 +27,60 @@
 
 ---
 
+## 🎬 使用场景
+
+看看 Tern 在日常场景中的样子。*窗口是真实截图；商店项目、Agent 的回答和程序列表均为示例。*
+
+### 两个 Agent 正在工作，你还想再问一句
+
+左侧的 Agent 把审查分给了三个助手，每个都可以单独停止。右侧的 Agent 还在忙，你接下来的消息会在队列中等待。用 `/btw` 提问，不会打扰正在进行的工作。
+
+<img src="docs/images/agents.png" alt="两个 Agent 正在工作，你还想再问一句" width="100%" />
+
+### Agent 在等你答复
+
+审批和提问以卡片形式出现在输入框正上方，点一下即可回答，无需打字。侧边栏中它也会升到 **Needs you**，在任何 Space 都能看到。
+
+<img src="docs/images/approve.png" alt="Agent 在等你答复" width="100%" />
+
+### 把想法变成完成的工作
+
+写下想法，点击 **Plan**，聊天会问几个问题，再把答案拆成步骤。每个步骤有自己的 Agent，选择、并行和审查都在流程之中。**Auto start** 会自动推进，到需要你决定的地方停下。
+
+<img src="docs/images/board.png" alt="把想法变成完成的工作" width="100%" />
+
+### 看看 Agent 改了什么
+
+点击改动的文件即可逐词对比，宽度足够时左右并排。旁边就能暂存和提交。文件树与提交图在右侧面板。
+
+<img src="docs/images/diff.png" alt="看看 Agent 改了什么" width="100%" />
+
+### 报告还在写，就能边写边看
+
+HTML 和 PDF 会在新窗格中按原样打开。Agent 重新写入文件后，窗格会自动显示新内容。
+
+<img src="docs/images/pages.png" alt="报告还在写，就能边写边看" width="100%" />
+
+### 像在 GitHub 上一样阅读 Markdown
+
+支持表格、任务列表、提示框、代码和数学公式。点击铅笔按钮或按 `Ctrl+Shift+V` 切换到文本。
+
+<img src="docs/images/markdown.png" alt="像在 GitHub 上一样阅读 Markdown" width="78%" />
+
+### 把每天早上的工作交出去
+
+Bot 有自己的职责、记忆和日程。这个 Bot 在工作日 9 点审查未合并的 PR，并记住团队看重什么。
+
+<img src="docs/images/bots.png" alt="把每天早上的工作交出去" width="100%" />
+
+### 电脑还撑得住吗
+
+显示每台拥有 Space 的电脑的 CPU、内存、GPU、网络和磁盘，以及占用最多的程序。
+
+<img src="docs/images/resource.png" alt="电脑还撑得住吗" width="56%" />
+
+---
+
 ## 🗺️ 布局结构一览
 
 无需替换 Herdr 或打开额外应用，**Tern** 在 Herdr 默认 `main` 布局的基础上，将原生聊天面板、机器人、TODO 看板、Git/Diff、HTML/PDF 阅读器与实时监控直接编排进 Herdr 的原生布局区块中：
@@ -35,7 +89,7 @@
 ┌───────────────┬─────────────────────────────────────────┬──────────────────┐
 │ Search / Run  │  Tabs                  Files │ Resource │                  │
 ├───────────────┼─────────────────────────────────────────┤   Files Tree     │
-│ Claude│Codex│A│  ▼ TODO 看板 (Todo │ Doing │ Done)      │ ──────────────── │
+│ Claude│Codex│A│  ▼ TODO 看板 (想法 │ 步骤流程)          │ ──────────────── │
 │ Bots          ├────────────────────┬────────────────────┤   Git & Graph    │
 │ ───────────── │                    │                    │   (或多机资源    │
 │ Spaces        │   原生 ACP 聊天     │   终端 / 聊天       │    监控面板)     │
@@ -47,7 +101,7 @@
 ```
 
 - **左侧边栏**：**Bots** 列表、Herdr **Spaces**，以及整合了终端 Agent、助手、原生聊天和已打开网页/PDF 的统一 **Agents 列表**。
-- **主工作区**：支持调整间距（4 / 8 / 12 px）的圆角卡片分屏窗格、位于窗格上方的可折叠**看板 TODO**，以及在标题栏按钮与右键菜单中内置 **Chatting** 快捷入口的终端窗格。
+- **主工作区**：支持调整间距（4 / 8 / 12 px）的圆角卡片分屏窗格、位于窗格上方、每个 Space 各有一个的可折叠 **TODO 看板**，以及在标题栏按钮与右键菜单中内置 **Chatting** 快捷入口的终端窗格。
 - **右侧面板**：在 **Files + Git**（提交图、工作区变更、增强 Diff 视图）与 **Resource**（多机 CPU/内存/GPU/VRAM/网络监控）之间一键切换。
 - **底部状态栏（32 px）**：展示当前目录/分支，以及可点击展开详细曲线与进程列表的CPU、内存、GPU、磁盘与时钟小组件。
 
@@ -65,7 +119,7 @@
 | **零等待工作流（队列 + `/btw`）** | Agent 运行时可继续发送消息进入队列 —— Claude Code 与 Codex 会在当前工具完成后立即中途接入（Steering）。使用 `/btw` 随时提支线问题，既不中断主任务，也不污染主对话。 |
 | **跨 Space 的自主机器人（Bots）** | 为 Bot 配置人设（`SOUL.md`）、长期记忆（`MEMORY.md`）和 Cron 定时任务，可跨本地与远程多个 Space 派发并行会话或独立的 git worktree 终端 Worker。 |
 | **无缝远程机器聊天** | 在 SSH 连接的远程 Linux / macOS Space 中直接发起原生聊天，直访远程文件、命令与 `@` 文件补全，并内置一键远程安装缺失组件的能力。 |
-| **区块联动的一站式驾驶舱** | TODO 卡片一键发送给 Agent，Agent 修改本地 HTML 后旁侧视图自动刷新，词级 Diff 与多机资源监控尽收眼底。 |
+| **区块联动的一站式驾驶舱** | 一键让 Agent 开始 TODO 步骤，Agent 修改本地 HTML 后旁侧视图自动刷新，词级 Diff 与多机资源监控尽收眼底。 |
 | **关闭窗口不中断会话** | 关闭或重载 Herdr 不会终止正在执行的轮次，重新打开即可恢复完整对话；搭配附带的 `herdr-chats` 技能，终端 Agent 也能读取聊天面板记录。 |
 
 ---
@@ -96,7 +150,7 @@
 
 ### 🛠️ 集成工作区模块
 - **Web、HTML 与 PDF 并排窗格**：在聊天旁边直接打开网页、本地 HTML 和高清 PDF。支持 **Reader（阅读模式）** 与 **Page（渲染页面）** 切换及一键附加到聊天；当 Agent 修改本地 HTML 文件后，视图会自动刷新。
-- **看板 TODO 区块**：位于主工作区上方的可折叠 `Todo / Doing / Done` 看板，以纯 Markdown（`data/tern/TODO.md`）存储。支持 `#分类` 彩色标签、截止日期（`@fri`、`@+3` 或日历选择）、子任务、备注、拖拽流转，以及**一键复制或直接发送给当前聊天 / 终端（`hc send`）中的 Agent**。
+- **TODO 看板**：每个 Space 一个，位于主工作区上方，可折叠。**Plan** 通过聊天梳理想法并拆成步骤，以流程展示先后顺序、并行、选择与审查。可逐步点击启动 Agent，也可交给 **Auto start**。支持 `#分类` 彩色标签和截止日期（`@fri`、`@+3`），以纯 Markdown（`data/tern/todo-<space>.md`）保存。
 - **Git 与增强 Diff 视图**：集成在右侧 Files 面板下方，展示 HEAD 状态、领先/落后提交数、未提交文件列表与多分支轨道提交图，支持 stage、commit、fetch、pull、push 与分支操作。点击任意文件即可打开实时同步的**左右分栏 / 上下合并词级 Diff 视图**。
 - **多机资源监控面板与底部小组件**：通过 `mods/tern-tabs` 集成至顶部标签栏。跨机器对比所有关联 Space 电脑的 CPU、内存、GPU、VRAM 与网络，支持 5 分钟至 1 小时历史曲线、单核网格、磁盘与高占用进程列表。
 - **让终端 Agent 读取聊天记录（`herdr-chats` 技能）**：将 `skills/herdr-chats` 复制到 `~/.claude/skills`、`~/.agents/skills` 或 `~/.gemini/skills`，终端中的 Agent 即可通过 `mods/tern/read-chats.mjs` 只读查看 Tern 聊天面板内容。
@@ -111,7 +165,7 @@
 |---|---|---|
 | **Agent chats open** | `One screen` · `New tab` · `Right` · `Below` | 新聊天面板的打开方式 |
 | **Helper panes** | 开 / 关 | 自动为 Agent 通过 `hc run` 启动的助手分配旁侧窗格 |
-| **To-do board** | 开 / 关 | 显示或隐藏主工作区上方的看板 TODO |
+| **To-do board** | 开 / 关 | 显示或隐藏主工作区上方的 TODO 看板 |
 | **Git under Files** | 开 / 关 | 显示或隐藏文件树下方的 Git 面板 |
 | **Widget bar 与各小组件** | 开 / 关 *（状态栏 + CPU / 内存 / GPU / 磁盘 / 时钟）* | 独立控制底部 32 px 状态栏及各监控项 |
 | **Pane gaps** | `4` · `8` · `12` px | 调整卡片式分屏窗格之间的间距 |

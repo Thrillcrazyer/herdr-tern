@@ -27,6 +27,60 @@
 
 ---
 
+## 🎬 In Action
+
+What Tern does in the moments you meet every day. *The window is real; the shop, the agents' answers and the list of programs are examples.*
+
+### Two agents at work, and one more question
+
+The left agent split a review among three helpers, and you can stop each one. The right agent is still busy, so your next messages wait in a queue. `/btw` answers a side question without disturbing the work.
+
+<img src="docs/images/agents.png" alt="Two agents at work, and one more question" width="100%" />
+
+### An agent needs you
+
+Approvals and questions come up as cards right above the message box: click an answer, no typing. In the sidebar the agent moves up to **Needs you**, so you see it from any Space.
+
+<img src="docs/images/approve.png" alt="An agent needs you" width="100%" />
+
+### From an idea to finished work
+
+Write an idea and press **Plan**. A chat asks a few questions and turns the answer into steps. Each step gets its own agent; choices, parallel work and reviews are part of the flow. **Auto start** goes on by itself and stops where you have to decide.
+
+<img src="docs/images/board.png" alt="From an idea to finished work" width="100%" />
+
+### What did the agent change?
+
+Click a changed file to see it word by word, side by side when there is room. Stage and commit next to it. Files and the commit graph stay in the right panel.
+
+<img src="docs/images/diff.png" alt="What did the agent change?" width="100%" />
+
+### Read the report while it is written
+
+HTML and PDF files open in a new pane, just as they look. When an agent writes the file again, the pane shows the new version by itself.
+
+<img src="docs/images/pages.png" alt="Read the report while it is written" width="100%" />
+
+### Read Markdown as on GitHub
+
+Tables, task lists, alerts, code and math. The pencil, or `Ctrl+Shift+V`, switches to the text.
+
+<img src="docs/images/markdown.png" alt="Read Markdown as on GitHub" width="78%" />
+
+### Work that comes back every morning
+
+A bot has a purpose, a memory and a schedule. This one reviews the open pull requests on weekdays at 9 and remembers what your team cares about.
+
+<img src="docs/images/bots.png" alt="Work that comes back every morning" width="100%" />
+
+### Is the computer keeping up?
+
+CPU, memory, GPU, network and disks of every computer that has a Space, with the programs that use the most.
+
+<img src="docs/images/resource.png" alt="Is the computer keeping up?" width="56%" />
+
+---
+
 ## 🗺️ Layout Architecture
 
 Instead of replacing Herdr or forcing you into a separate app, **Tern** extends Herdr's shipped `main` layout by slotting native chat panels, bots, a TODO board, Git/Diff, HTML/PDF viewing, and live telemetry straight into Herdr's native layout blocks:
@@ -35,7 +89,7 @@ Instead of replacing Herdr or forcing you into a separate app, **Tern** extends 
 ┌───────────────┬─────────────────────────────────────────┬──────────────────┐
 │ Search / Run  │  Tabs                  Files │Search│Res│                  │
 ├───────────────┼─────────────────────────────────────────┤   Files Tree     │
-│ Claude│Codex│A│  ▼ TODO Board (Todo │ Doing │ Done)     │ ──────────────── │
+│ Claude│Codex│A│  ▼ TODO Board (Ideas │ Flow of steps)    │ ──────────────── │
 │ Bots          ├────────────────────┬────────────────────┤   Git & Graph    │
 │ ───────────── │                    │                    │   (or Multi-PC   │
 │ Spaces        │   Native ACP Chat  │   Terminal / Chat  │    Resource      │
@@ -47,7 +101,7 @@ Instead of replacing Herdr or forcing you into a separate app, **Tern** extends 
 ```
 
 - **Left Sidebar**: **Agent usage** (used % and reset time for Claude, Codex and Antigravity), a **Bots** list, your **Spaces** by machine (agents, commits to push or pull), and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
-- **Main Stage**: Card-styled split panes with customizable gaps (4 / 8 / 12 px), a collapsible **Kanban TODO board** above the panes, and terminal headers/menus upgraded with instant **Chatting** buttons.
+- **Main Stage**: Card-styled split panes with customizable gaps (4 / 8 / 12 px), a collapsible **TODO board** for each Space above the panes, and terminal headers/menus upgraded with instant **Chatting** buttons.
 - **Right Side Panel**: Toggle between **Files + Git** (file tree with a built-in editor and a GitHub-style Markdown preview, commit graph, working tree, rich diff viewer), **Search** (words in every file, on any machine with git) and **Resource** (multi-machine CPU/RAM/GPU/VRAM/network monitor).
 - **Bottom Footer (32 px)**: Active folder/branch plus clickable live widgets for CPU, memory, GPU, disk, and clock, and **Back / Forward** through the tabs you looked at.
 
@@ -65,7 +119,7 @@ Running AI coding agents inside raw terminal panes means scrolling past walls of
 | **Zero-Wait Workflow (Queue + `/btw`)** | Queue messages while an agent works — Claude Code and Codex steer mid-turn as soon as the active tool finishes. Ask `/btw` side questions without stopping or polluting the main thread. |
 | **Autonomous Bots Across Spaces** | Give bots a persona (`SOUL.md`), long-term `MEMORY.md`, and cron schedules to dispatch parallel sessions or git-worktree workers across local and remote Spaces. |
 | **Seamless Remote Machine Chats** | Open chats inside remote Linux/macOS Spaces over SSH — remote files, remote commands, `@` completions, and one-click remote agent/Node/ACP installation included. |
-| **All-in-One Dev Cockpit** | Every layout block works together: send TODO cards to agents in one click, auto-reload local HTML when an agent edits it, inspect word-level diffs, and monitor every machine's resources. |
+| **All-in-One Dev Cockpit** | Every layout block works together: start an agent on a TODO step in one click, auto-reload local HTML when an agent edits it, inspect word-level diffs, and monitor every machine's resources. |
 | **Resilient Sessions** | Closing or reloading Herdr never interrupts a running turn. Reopening restores your full conversation, and terminal agents can read chat histories via the included `herdr-chats` skill. |
 
 ---
@@ -96,7 +150,7 @@ Running AI coding agents inside raw terminal panes means scrolling past walls of
 
 ### 🛠️ Integrated Workspace Blocks
 - **Web, HTML & PDF Side-by-Side Panes**: Open links, local HTML reports, and sharp PDFs right beside your chat. Switch between **Reader** and rendered **Page** mode, attach pages to a chat, and watch local HTML auto-reload whenever an agent updates it.
-- **Kanban TODO Board**: A collapsible Todo / Doing / Done block above the main panes, backed by plain Markdown (`data/tern/TODO.md`). Supports `#category` color tags, due dates (`@fri`, `@+3`, calendar), subtasks, notes, drag-and-drop lanes, and **1-click Copy or Send to Agent** (chats and terminals via `hc send`).
+- **TODO Board**: One collapsible board for each Space, above the main panes. **Plan** shapes an idea in a chat and turns it into steps that show as a flow: what comes after what, what runs side by side, choices and reviews. Start each step's agent with a click, or let **Auto start** go through them. Supports `#category` color tags, due dates (`@fri`, `@+3`), and is kept as plain Markdown (`data/tern/todo-<space>.md`).
 - **Git & Rich Diff Viewer**: Built into the right Files panel — displays HEAD status, ahead/behind counts, uncommitted files, and a lane commit graph with stage, commit, fetch, pull, push, and branch controls. Clicking any file opens a live-updating **side-by-side or unified word-level diff viewer**.
 - **Multi-Machine Resource Panel & Footer Widgets**: Added to the tab bar via `mods/tern-tabs`. Compare CPU, memory, GPU, VRAM, and network across every computer that has a Space, with 5-minute to 1-hour charts, per-core grids, disks, and live processes, each with its recent trend, PIDs and command line.
 - **Agent-Readable Chat Logs (`herdr-chats` skill)**: Copy `skills/herdr-chats` into `~/.claude/skills`, `~/.agents/skills`, or `~/.gemini/skills` so terminal agents can read Tern chat transcripts (read-only) via `mods/tern/read-chats.mjs`.
@@ -111,7 +165,7 @@ Because Tern is a native Herdr Layout, you can tailor its appearance and behavio
 |---|---|---|
 | **Agent chats open** | `One screen` · `New tab` · `Right` · `Below` | Where new Claude, Codex, and AGY chats open |
 | **Helper panes** | On / Off | Automatically open a pane beside an agent for helpers started with `hc run` |
-| **To-do board** | On / Off | Show or hide the Kanban board above the main panes |
+| **To-do board** | On / Off | Show or hide the TODO board above the main panes |
 | **Git under Files** | On / Off | Show or hide the Git panel under the Files tree |
 | **Widget bar & Widgets** | On / Off *(bar + CPU, Memory, GPU, Disk, Clock)* | Toggle the 32 px footer bar or any individual widget |
 | **Pane gaps** | `4` · `8` · `12` px | Adjust spacing between rounded card panes |
