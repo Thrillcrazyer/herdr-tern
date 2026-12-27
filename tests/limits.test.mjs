@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { moment, readAgy, readClaude, readCodex } from "../mods/tern/bridge/limits.mjs";
-import { left, nearest } from "../mods/tern/limits.js";
+import { brief, nearest, resets } from "../mods/tern/limits.js";
 
 const now = new Date(2026, 11, 27, 16, 0).getTime(), at = (...a) => new Date(...a).getTime();
 
@@ -31,5 +31,6 @@ test("the fullest window counts, and one that started over is empty", () => {
   assert.equal(nearest([a, b], now).used, 14);
   assert.deepEqual(nearest([a], now), { used: 0, resetsAt: null });
   assert.equal(nearest([], now), null);
-  assert.deepEqual([left(30_000), left(65 * 60_000), left(76 * 3_600_000)], ["1m", "1h 05m", "3d 4h"]);
+  assert.deepEqual([resets(at(2026, 11, 27, 20), now), resets(at(2026, 11, 28, 0, 5), now), resets(at(2027, 0, 3, 9), now)], ["Today 20:00", "Dec 28 00:05", "Jan 3 09:00"]);
+  assert.deepEqual(["5 hours", "Week", "Week, Fable", "Gemini Models, week", "Gemini Models, 5 hours", "30 days"].map(brief), ["5h", "Week", "Week", "Week", "5h", "30d"]);
 });
