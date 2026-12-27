@@ -16,7 +16,7 @@ const clean = (v) => { const p = 10 ** Math.floor(Math.log10(Math.max(v, 1))); r
 const label = (name) => name || "This computer";
 const since = (s) => (s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}m`);
 // Two series at most in one graph; checked for color blindness on Herdr's light and dark themes.
-const hues = () => (!darkGround() ? ["#257de0", "#f47230"] : ["#338ced", "#e76624"]);
+const hues = () => (!darkGround() ? ["#1d7479", "#f47230"] : ["#85ced1", "#e76624"]);
 
 function shows(node = layout(), on = true) {
   if (!node || typeof node !== "object") return false;

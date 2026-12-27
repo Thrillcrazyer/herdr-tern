@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { button, compact, duration, glyph, iconButton, mono, spinner, tint } from "./ui.js";
 
-const COLORS = ["ansi4", "ansi2", "ansi3", "ansi6", "ansi5", "ansi1"];
+const COLORS = ["accent", "ansi2", "ansi3", "ansi5", "ansi1", "ansi4"];
 const MEMBER = { working: "Working", waiting: "Waiting", failed: "Error", killed: "Ended" };
 const GOAL = { active: "Active", paused: "Paused", blocked: "Blocked", usage_limited: "Hit the usage limit", budget_limited: "Out of budget", complete: "Achieved", ended: "Turn ended" };
 const STREAM = { queued: "Queued", active: "Active", blocked: "Blocked", review: "Review", done: "Done", failed: "Failed" };

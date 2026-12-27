@@ -12,8 +12,8 @@ import { ready } from "./diffdata.js";
 import * as g from "./gitdata.js";
 import { colorsFor } from "./todos.js";
 
-const DARK = ["#5b8dff", "#b98cff", "#3ecf8e", "#ff7a4d", "#35c7e6", "#f5b13d", "#ff6b9e", "#8fcf4f", "#9d86ff", "#d99a62"];
-const LIGHT = ["#3d6fff", "#a86af4", "#2fae74", "#e8552d", "#16a3c4", "#d98a0b", "#e0457b", "#5b8c2a", "#7c5cff", "#b0703a"];
+const DARK = ["#85ced1", "#b98cff", "#3ecf8e", "#ff7a4d", "#7fa6ff", "#f5b13d", "#ff6b9e", "#8fcf4f", "#9d86ff", "#d99a62"];
+const LIGHT = ["#1d7479", "#a86af4", "#2fae74", "#e8552d", "#3d6fff", "#d98a0b", "#e0457b", "#5b8c2a", "#7c5cff", "#b0703a"];
 const ROW = 26, STEP = 17, PAD = 14, BEND = 6, MOST = 9, PAGE = 300;
 const lane = (n) => (!darkGround() ? LIGHT : DARK)[n % 10];
 const EVERY = 3000, FAR = 9000; // between looks at the repository: here, and on another computer
