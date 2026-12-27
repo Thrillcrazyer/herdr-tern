@@ -5,16 +5,22 @@ import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, TextView } 
 import { theme, settings, window as win, run, exec, hc, openOverlay, closeOverlay, focused, panes, spaces, terminals, notify, shared, setShared, checking, home, appHome, readTextFile, pickFolder, knownAgents } from "herdr";
 import { AGENTS, MOD, agentOf, announce, api, arrived, baseName, botPage, botSpace, newKey, openChats, ownPane, place, rooms } from "./api.js";
 import { button, duration, glyph, iconButton, mark, mono, sideTheme, spinner } from "./ui.js";
+import { PALETTE } from "./palette.js";
 import { WEEK, clock, cronOf, daily, heard, isDaily, isWeekdays, planOf, spoken, timeOf } from "./when.js";
 
 const CLEAR = "#00000000";
-const COLORS = ["#61afef", "#98c379", "#e5c07b", "#e06c75", "#c678dd", "#56b6c2"];
+const [AQUA, ORANGE, JASMINE, GRAPE, DOVE, SUN, CORAL] = PALETTE.map((c) => c.dark);
+const COLORS = [AQUA, JASMINE, SUN, CORAL, GRAPE, DOVE, ORANGE];
+// Bots made with the colors there were before have the nearest of these.
+const SOFT = { "#61afef": AQUA, "#98c379": JASMINE, "#e5c07b": SUN, "#e06c75": CORAL, "#c678dd": GRAPE, "#56b6c2": AQUA,
+  "#a9cdf0": AQUA, "#b9d9a6": JASMINE, "#f0d79c": SUN, "#f0b0b5": CORAL, "#d6b3e6": GRAPE, "#a3d8dd": AQUA };
+const soft = (color) => SOFT[color?.toLowerCase()] ?? color;
 const TEMPLATES = [
-  { name: "Briefing", color: "#98c379", purpose: "Look at what changed in the working folder since yesterday and sum up briefly what to pick up today. Don't change files.",
+  { name: "Briefing", color: COLORS[1], purpose: "Look at what changed in the working folder since yesterday and sum up briefly what to pick up today. Don't change files.",
     routine: { name: "Morning briefing", cron: "0 9 * * 1-5", prompt: "Look at the files and commits that changed since yesterday, and give me today's work in five lines or fewer." } },
-  { name: "Reviewer", color: "#61afef", purpose: "Read uncommitted changes and recent commits, and report only real bugs. Give the file, the line and an input that goes wrong. Don't change code.",
+  { name: "Reviewer", color: COLORS[0], purpose: "Read uncommitted changes and recent commits, and report only real bugs. Give the file, the line and an input that goes wrong. Don't change code.",
     routine: { name: "Evening review", cron: "0 18 * * 1-5", prompt: "Review today's commits and uncommitted changes. Report only real bugs." } },
-  { name: "Paper scout", color: "#c678dd", purpose: "Find new papers on the research topic I set, and sum up the main point and how it relates. Only link sources you have opened yourself.",
+  { name: "Paper scout", color: COLORS[4], purpose: "Find new papers on the research topic I set, and sum up the main point and how it relates. Only link sources you have opened yourself.",
     routine: { name: "New papers", cron: "0 9 * * *", prompt: "Find related papers that are new since the last run and sum up at most five. Add a link to each and how it relates to our topic." } },
 ];
 const IDEAS = TEMPLATES.map((m) => m.routine);
@@ -94,7 +100,9 @@ export const openHome = (bot) => openBotChat(bot, bot.chats.find((c) => c.home))
 export const editBot = (id = null, more = false) => openOverlay({ mod: MOD, kind: "dialog", width: 520, height: more ? 640 : 480, props: { view: "bot-edit", id, more } });
 
 /** Terminals in Herdr that work for a bot: started here, or by the bot itself with the same label. */
-export const workersOf = (id) => terminals().filter((x) => x.state === "live" && x.labels?.["tern.bot"] === id);
+let held = null; // all bots' terminals while the sidebar is drawn: asking takes half a millisecond, and each bot asks six times
+const allWorkers = () => terminals().filter((x) => x.state === "live" && x.labels?.["tern.bot"]);
+export const workersOf = (id) => (held ?? allWorkers()).filter((x) => x.labels["tern.bot"] === id);
 /** What a worker is called: its own name, else its tab's. */
 function workerName(x) {
   const tab = panes().find((p) => p.terminal === x.address)?.tab, at = tab && spaces().flatMap((s) => s.tabs).find((y) => y.id === tab);
@@ -148,7 +156,7 @@ async function startWorker(bot, task, space, cx) {
 // ---- small parts
 
 const needsYou = (bot) => bot.chats.reduce((n, c) => n + (c.asks.length ? 1 : 0) + (c.state === "failed" ? 1 : 0), 0) + bot.automations.filter((a) => a.proposed).length + workersOf(bot.id).filter((x) => x.status === "blocked").length;
-const busyOf = (bot) => bot.chats.filter((c) => c.state === "working").length + workersOf(bot.id).filter((x) => x.status === "working").length;
+const busyOf = (bot) => bot.chats.filter((c) => c.state === "working" || (c.helpers && c.state === "ready")).length + workersOf(bot.id).filter((x) => x.status === "working").length;
 const routines = (bot) => bot.automations.filter((a) => !a.proposed);
 const nextOf = (bot) => routines(bot).filter((a) => a.enabled && a.nextAt).sort((a, b) => a.nextAt - b.nextAt)[0] ?? null;
 
@@ -162,10 +170,19 @@ function moodOf(bot) {
   return routines(bot).length && !nextOf(bot) ? "sleep" : "idle";
 }
 
+/** Each bot blinks at a pace of its own, so that a list of them doesn't blink as one. */
+const blinkEvery = (id) => 3400 + [...String(id ?? "")].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1700, 0) * 577 % 1700;
+
 /** Herdy, after the ram in Herdr's logo: wool in the bot's color, and over it horns, face and eyes. */
 function face(t, bot, size, mood = moodOf(bot.chats ? bot : botOf(bot.id))) {
   const layer = (part, color) => div().absolute().top(0).left(0).child(glyph(`herdy/${part}`, size, color));
-  return div().relative().size(size).flex_none().child(layer("wool", bot.color)).child(layer("face", "#2b2f36")).child(layer(mood, "#f4f1e9"));
+  const busy = mood === "work", hop = Math.max(1.5, size * 0.07);
+  const ram = div().absolute().top(0).left(0).size(size).child(layer("wool", soft(bot.color))).child(layer("face", "#2b2f36")).child(layer(mood, "#f0eee9"))
+    // At work it hops a little and its cursor blinks: drawn natively, without a render.
+    .when(busy, (e) => e.child(layer("cursor", "#f0eee9").loop("opacity", { from: 1, to: 0.1, period: 1100 })).loop("top", { from: hop / 2, to: -hop / 2, period: 900 }))
+    // Otherwise its eyes shut for a moment now and then. Far below 0 most of the way, the lids show only at the top of the swing.
+    .when(["idle", "ask", "done"].includes(mood), (e) => e.child(div().absolute().top(0).left(0).size(size).child(layer("lids", "#2b2f36")).child(layer("shut", "#f0eee9")).loop("opacity", { from: -90, to: 1, period: blinkEvery(bot.id) })));
+  return div().relative().size(size).flex_none().child(ram);
 }
 export { face as botFace };
 
@@ -286,7 +303,17 @@ export class BotList {
     cx.timer.every(1000, (cx) => follow(cx));
   }
 
+  reads() {
+    const folds = shared("tern.bots.open") ?? {}, work = this.work = allWorkers(), open = bots().some((b) => folds[b.id] === true);
+    return JSON.stringify([seen, failed, folds, Math.floor(Date.now() / 60_000), work.map((x) => [x.address, x.status, workerName(x)]), open && [focused()?.pane, openChats().map((c) => [c.key, c.pane]), spaces().map((s) => [s.id, s.name])]]);
+  }
+
   render() {
+    held = this.work ?? null;
+    try { return this.draw(); } finally { held = null; }
+  }
+
+  draw() {
     const t = sideTheme(), narrow = this.width < 130;
     const root = v_flex().id("tern-bots").size_full().px(8).py(6).gap(4).text_size(12.5).text_color(t.foreground)
       .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); });
@@ -554,7 +581,7 @@ export class BotEdit {
     const bot = botOf(this.id);
     this.bot = bot;
     this.more = p.more === true;
-    Object.assign(this, { emoji: bot?.emoji ?? "🤖", color: bot?.color ?? COLORS[bots().length % COLORS.length], agent: bot?.agent ?? "claude", cwd: bot && !bot.own ? bot.cwd : null, keepMode: bot?.keepMode === true, routine: null });
+    Object.assign(this, { emoji: bot?.emoji ?? "🤖", color: soft(bot?.color) ?? COLORS[bots().length % COLORS.length], agent: bot?.agent ?? "claude", cwd: bot && !bot.own ? bot.cwd : null, keepMode: bot?.keepMode === true, routine: null });
     this.roles = new Map((bot?.spaces ?? []).map((s) => [s.id, { space: s, on: true, input: this.role(s.role) }]));
     this.when = new When("first", daily());
     this.name = InputState.new({ placeholder: "Name", value: bot?.name ?? "" });
