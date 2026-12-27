@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
 import { theme, settings, window as win, run, exec, hc, openOverlay, closeOverlay, focused, panes, spaces, terminals, notify, shared, setShared, checking, home, appHome, readTextFile, pickFolder, knownAgents } from "herdr";
 import { AGENTS, MOD, agentOf, announce, api, arrived, baseName, newKey, openChats, ownPane, place, placeNow } from "./api.js";
-import { button, duration, glyph, iconButton, mark, mono, spinner, tint } from "./ui.js";
+import { button, duration, glyph, iconButton, mark, mono, sideTheme, spinner, tint } from "./ui.js";
 
 const CLEAR = "#00000000";
 const FACES = ["🤖", "🦉", "🦊", "🐙", "🐝", "🐳", "🦫", "🌱", "🔭", "🧪", "📚", "🛠️"];
@@ -171,7 +171,7 @@ const spaceName = (bot, id) => { const s = bot.spaces.find((x) => x.id === id); 
 /** The name over the list, with how many there are and whether one needs you. */
 function botsHead(t) {
   const need = bots().reduce((n, b) => n + needsYou(b), 0);
-  return h_flex().h(24).flex_none().px(8).gap(6).items_center().text_size(11.5).font_medium().text_color(t.dim).child("Bots")
+  return h_flex().h(24).flex_none().px(8).gap(6).items_center().text_size(11.5).font_medium().text_color(t.muted).child("Bots")
     .when(bots().length > 0, (e) => e.child(String(bots().length))).when(need > 0, (e) => e.child(div().size(6).rounded(3).bg(t.blocked)));
 }
 
@@ -210,7 +210,7 @@ export class BotList {
   }
 
   render() {
-    const t = theme(), narrow = this.width < 130;
+    const t = sideTheme(), narrow = this.width < 130;
     const root = v_flex().id("tern-bots").size_full().px(8).py(6).gap(4).text_size(12.5).text_color(t.foreground)
       .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); });
     if (narrow) return root.items_center().overflow_y_scrollbar().children(bots().map((b) => div().id(`bot-${b.id}`).flex_none().cursor_pointer().tooltip(b.name).on_click(() => openHome(b)).on_mouse_down("right", () => openBot(b.id)).child(face(t, b, 22))));

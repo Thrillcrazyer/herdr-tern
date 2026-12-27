@@ -1,9 +1,9 @@
 // The Resource panel at the right: every computer beside the others, and the graphs of the one that is chosen.
 import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, layout, spaces, settings, window as win, checking } from "herdr";
+import { layout, spaces, settings, window as win, checking } from "herdr";
 import { MOD } from "./api.js";
-import { glyph, mono, spinner, tint } from "./ui.js";
+import { darkGround, mono, sideTheme, spinner, tint } from "./ui.js";
 import { gb } from "./widgets.js";
 import { book, gather, names, programs, watching } from "./meters.js";
 
@@ -16,7 +16,7 @@ const clean = (v) => { const p = 10 ** Math.floor(Math.log10(Math.max(v, 1))); r
 const label = (name) => name || "This computer";
 const since = (s) => (s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}m`);
 // Two series at most in one graph; checked for color blindness on Herdr's light and dark themes.
-const hues = () => (settings()?.dark === false ? ["#257de0", "#f47230"] : ["#338ced", "#e76624"]);
+const hues = () => (!darkGround() ? ["#257de0", "#f47230"] : ["#338ced", "#e76624"]);
 
 function shows(node = layout(), on = true) {
   if (!node || typeof node !== "object") return false;
@@ -103,6 +103,7 @@ export class MachinesView {
     const x = at ? Math.max(0, Math.min(w - 1, (at.at - from) / (to - from) * w)) : null;
     return v_flex().flex_none().p(10).gap(7).rounded(10).bg(t.surface).border_1().border_color(t.border)
       .child(h_flex().gap(8).items_center().text_size(12).child(div().id(`t-${id}`).flex_1().min_w(0).truncate().font_medium().tooltip(tip ?? title).child(title))
+        .when(Boolean(at), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(new Date(at.at).toLocaleTimeString())))
         .children(series.map(([name, get], i) => h_flex().gap(5).items_center().flex_none().when(series.length > 1, (e) => e.child(div().w(8).h(3).rounded(2).bg(hue[i])).child(div().text_size(11).text_color(t.dim).child(name)))
           .child(div().font_medium().child(p ? fmt(get(p)) : "–")))))
       .child(div().id(`g-${id}`).relative().w(w).h(h).overflow_hidden()
@@ -110,8 +111,8 @@ export class MachinesView {
         .on_hover((on, cx) => { if (!on) { this.hover = null; cx.notify(); } })
         .children([0, 0.5, 1].map((k) => div().absolute().left(0).right(0).top(Math.min(h - 1, h * k)).h(1).bg(tint(t.foreground, "14"))))
         .child(this.lines(shown, series.map(([, get], i) => [get, hue[i]]), from, to, w, h, top))
+        .when(max == null, (e) => e.child(div().absolute().left(0).top(2).text_size(10).text_color(t.dim).child(fmt(top))))
         .when(x != null, (e) => e.child(div().absolute().left(x).top(0).w(1).h(h).bg(t.muted))))
-      .child(h_flex().w(w).text_size(10).text_color(t.dim).child(div().flex_1().child(`${this.span} min ago`)).child(at ? new Date(at.at).toLocaleTimeString() : max == null ? `top ${fmt(top)}` : "").child(div().flex_1().text_right().child("now")))
       .when(Boolean(note), (e) => e.child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(note)));
   }
 
@@ -138,12 +139,12 @@ export class MachinesView {
     const facts = [n.count && `${n.count} cores`, n.load && `load ${n.load.map((x) => x.toFixed(1)).join(" · ")}`, n.up && `up ${since(n.up)}`].filter(Boolean).join("  ·  ");
     const out = [this.graph(t, "cpu", "CPU", b.points, [["CPU", (p) => p.cpu]], { note: facts, tip: n.model })];
     if (n.cores.length > 1) {
-      const mean = Math.round(n.cores.reduce((a, c) => a + c, 0) / n.cores.length), most = Math.max(...n.cores), size = n.cores.length > 64 ? 11 : 15;
-      out.push(this.card(t, "Use by core", div().flex_none().text_size(11).text_color(t.dim).child(`average ${mean}% · highest ${most}%`)).child(h_flex().flex_wrap().gap(2).children(n.cores.map((v, i) => div().id(`c-${i}`).size(size).rounded(3).bg(tint(hues()[0], Math.round(22 + 2.33 * v).toString(16).padStart(2, "0"))).tooltip(`Core ${i}: ${v}%`)))));
+      const room = Math.max(120, this.width - 44) + 2, rows = Math.ceil(n.cores.length * 13 / room), across = Math.ceil(n.cores.length / rows), wide = Math.min(40, Math.floor(room / across) - 2); // whole rows, none left with a single core
+      out.push(this.card(t, "Use by core", div().flex_none().text_size(11).text_color(t.dim).child(`highest ${Math.max(...n.cores)}%`)).child(h_flex().w(across * (wide + 2)).flex_wrap().gap(2).children(n.cores.map((v, i) => div().id(`c-${i}`).w(wide).h(15).rounded(3).bg(tint(hues()[0], Math.round(22 + 2.33 * v).toString(16).padStart(2, "0"))).tooltip(`Core ${i}: ${v}%`)))));
     }
     if (n.mem) out.push(this.graph(t, "mem", "Memory", b.points, [["Memory", (p) => p.mem]], { note: `${gb(n.mem.used)} / ${gb(n.mem.total)}${n.swap ? `  ·  swap ${gb(n.swap.used)} / ${gb(n.swap.total)}` : ""}` }));
     n.gpu.forEach((g, i) => out.push(this.graph(t, `gpu-${i}`, n.gpu.length > 1 ? `GPU ${i}` : "GPU", b.points, [["Use", (p) => p.each?.[i]?.[0]], ["VRAM", (p) => p.each?.[i]?.[1]]], { tip: g.name,
-      note: [g.name.replace(/^NVIDIA (GeForce )?/, ""), `${gb(g.used)} / ${gb(g.total)}`, g.temp && `${g.temp}°C`, g.watt && `${Math.round(g.watt)}${g.limit ? ` / ${Math.round(g.limit)}` : ""} W`].filter(Boolean).join("  ·  ") })));
+      note: [g.name.replace(/^NVIDIA (GeForce )?/, ""), `${gb(g.used)} / ${gb(g.total)}`, g.temp && `${g.temp}°C`, g.watt && `${Math.round(g.watt)} W`].filter(Boolean).join(" · ") })));
     if (b.points.some((p) => p.down != null)) out.push(this.graph(t, "net", "Network", b.points, [["Down", (p) => p.down], ["Up", (p) => p.up]], { max: null, fmt: speed }));
     if (b.points.some((p) => p.read != null)) out.push(this.graph(t, "io", "Disk", b.points, [["Read", (p) => p.read], ["Write", (p) => p.write]], { max: null, fmt: speed }));
     if (n.disks.length) out.push(this.card(t, "Disk space").children(n.disks.map((d, i) => this.bar(t, `d-${i}`, d.at, d.total - d.free, d.total, `${d.at} · ${gb(d.free)} free`))));
@@ -159,15 +160,15 @@ export class MachinesView {
   }
 
   render() {
-    const t = theme(), all = names(), name = this.name(), from = Date.now() - this.span * 60_000, k = this.kind;
+    const t = sideTheme(), all = names(), name = this.name(), from = Date.now() - this.span * 60_000, k = this.kind;
     const top = isRate(k) ? clean(Math.max(1000, ...all.flatMap((n) => (book.get(n)?.points ?? []).filter((p) => p.at >= from).map((p) => p[k] ?? 0)))) : 100;
     return v_flex().id("tern-resources").size_full().text_size(12.5).text_color(t.foreground)
       .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); })
-      .child(h_flex().h(36).flex_none().pl(14).pr(10).gap(8).items_center().child(div().flex_1().font_semibold().child("Resource")).child(this.seg(t, "span", SPANS, this.span, (v) => { this.span = v; })))
+      .child(h_flex().h(36).flex_none().pl(14).pr(10).gap(8).items_center().child(div().flex_none().font_semibold().child("Resource")).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(book.get(name)?.error && book.get(name)?.now ? t.blocked : t.muted).child(book.get(name)?.error && book.get(name)?.now ? `${label(name)} · connection lost` : label(name))).child(this.seg(t, "span", SPANS, this.span, (v) => { this.span = v; })))
       .child(v_flex().id("res-body").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
-        .child(h_flex().flex_none().child(this.seg(t, "kind", KINDS, k, (v) => { this.kind = v; })))
-        .child(v_flex().flex_none().gap(1).children(all.map((n) => this.row(t, n, top))))
-        .child(h_flex().flex_none().pt(4).gap(7).items_center().text_size(13).font_semibold().child(glyph("server", 13, t.dim)).child(label(name)).when(Boolean(book.get(name)?.error && book.get(name)?.now), (e) => e.child(div().text_size(11).text_color(t.blocked).child("Connection lost"))))
+        // Side by side only when there is more than one: a single computer has it all in its cards.
+        .when(all.length > 1, (e) => e.child(h_flex().flex_none().child(this.seg(t, "kind", KINDS, k, (v) => { this.kind = v; })))
+          .child(v_flex().flex_none().gap(1).pb(4).children(all.map((n) => this.row(t, n, top)))))
         .children(this.detail(t, name)));
   }
 }
