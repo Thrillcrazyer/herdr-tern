@@ -15,8 +15,9 @@ const ENDS = {
 };
 const NAMES = {
   text: "readme license licence notice copying authors changelog contributing codeowners",
-  config: "makefile dockerfile containerfile justfile procfile cmakelists.txt requirements.txt .npmrc .nvmrc .dockerignore .prettierrc .eslintrc",
+  config: "makefile dockerfile containerfile justfile procfile cmakelists.txt .npmrc .nvmrc .dockerignore .prettierrc .eslintrc",
   lock: "gemfile.lock cargo.lock package-lock.json pnpm-lock.yaml npm-shrinkwrap.json",
+  uv: "uv.lock uv.toml", python: "pyproject.toml .python-version requirements.txt pipfile setup.cfg py.typed",
   ruby: "gemfile rakefile", rust: "cargo.toml",
   git: ".gitignore .gitattributes .gitmodules .gitkeep .mailmap",
 };

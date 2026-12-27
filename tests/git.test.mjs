@@ -14,7 +14,7 @@ test("git: what isn't pushed yet", () => {
 });
 
 test("git: a file's icon and its code's colors", () => {
-  const of = { "src/Dockerfile": "config", "a/b.d.ts": "ts", "m.PY": "python", "n.ipynb": "python", "a.jsx": "js", "x.rb": "ruby", "Gemfile": "ruby", "Gemfile.lock": "lock", "k.h": "c", "k.cpp": "cpp", "main.rs": "rust", "Cargo.toml": "rust", "q.sql": "code", "constructor": "file", "README.ko.md": "markdown", "LICENSE": "text", ".gitignore": "git", ".env.local": "lock", "a.b/run.SH": "shell", "package-lock.json": "lock", "C:\\x\\t.csv": "table", "x.unknown": "file", "": "file" };
+  const of = { "src/Dockerfile": "config", "a/b.d.ts": "ts", "m.PY": "python", "n.ipynb": "python", "uv.lock": "uv", "pyproject.toml": "python", ".python-version": "python", "a.jsx": "js", "x.rb": "ruby", "Gemfile": "ruby", "Gemfile.lock": "lock", "k.h": "c", "k.cpp": "cpp", "main.rs": "rust", "Cargo.toml": "rust", "q.sql": "code", "constructor": "file", "README.ko.md": "markdown", "LICENSE": "text", ".gitignore": "git", ".env.local": "lock", "a.b/run.SH": "shell", "package-lock.json": "lock", "C:\\x\\t.csv": "table", "x.unknown": "file", "": "file" };
   for (const [path, kind] of Object.entries(of)) assert.equal(fileKind(path), kind, path);
   for (const kind of ["file", "folder", ...Object.values(of)]) assert.ok(existsSync(new URL(`../mods/tern/icons/files/${kind}.svg`, import.meta.url)), kind);
   assert.deepEqual([language("a/x.PY"), language("Dockerfile"), language("README.md")], ["hash", "data", null]);
