@@ -36,7 +36,7 @@ function kinds(t, a) {
     const decide = a.swarm.view?.attention.some((x) => x.kind === "decision");
     out.push({ id: "swarm", icon: "swarm", name: "Swarm", note: bad ? `${bad} failed` : decide ? "Needs a decision" : !alive.length ? "Finished" : busy ? `${busy} / ${alive.length} working` : `${alive.length} waiting`, busy: busy > 0, tone: bad ? t.blocked : decide ? t.ansi3 : null });
   }
-  if (a.goal) out.push({ id: "goal", icon: "goal", name: "Goal", note: GOAL[a.goal.status] ?? a.goal.status, tone: /blocked|limited/.test(a.goal.status) ? t.blocked : a.goal.status === "complete" ? t.ansi2 : null });
+  if (a.goal) out.push({ id: "goal", icon: "goal", name: "Goal", note: GOAL[a.goal.status] ?? a.goal.status, tone: /blocked|limited/.test(a.goal.status) ? t.blocked : a.goal.status === "complete" ? t.done : null });
   if (a.schedules.length) out.push({ id: "schedule", icon: "clock", name: `Scheduled ${a.schedules.length}`, note: a.schedules[0].next ? day(a.schedules[0].next) : a.schedules[0].when });
   // Installed mods alone are no news: a chip only for one that says or shows something.
   if (a.mods.status.length || a.mods.panes.length) out.push({ id: "mods", icon: "mod", name: "Mod", note: a.mods.status.map((s) => s.text.replace(/\s+/g, " ")).join(" · ") || a.mods.panes.map((p) => p.title).join(" · ") });
@@ -114,7 +114,7 @@ function swarm(view, t, s, room) {
       return h_flex().w_full().px(12).py(9).gap(9).items_start().rounded(10).bg(tint(c, "14")).text_size(12.5)
         .child(badge(t, NOTE[x.kind], c)).child(v_flex().flex_1().min_w(0).gap(2).child(div().whitespace_normal().child(x.title)).when(Boolean(x.why), (e) => e.child(div().whitespace_normal().text_color(t.muted).child(x.why)))); }))
     .child(v_flex().w_full().gap(8).children(pairs.map((p) => h_flex().w_full().gap(8).items_stretch().children(p.map((m) => member(t, s, m))).when(two && p.length === 1, (e) => e.child(div().flex_1())))))
-    .when(Boolean(v?.streams.length), (e) => e.child(v_flex().w_full().gap(7).child(label(t, "Workstreams")).children(v.streams.map((w) => { const c = { active: t.working, blocked: t.blocked, failed: t.blocked, review: t.ansi3, done: t.ansi2 }[w.state] ?? t.dim;
+    .when(Boolean(v?.streams.length), (e) => e.child(v_flex().w_full().gap(7).child(label(t, "Workstreams")).children(v.streams.map((w) => { const c = { active: t.working, blocked: t.blocked, failed: t.blocked, review: t.ansi3, done: t.done }[w.state] ?? t.dim;
       return h_flex().w_full().gap(9).items_center().text_size(12.5).child(badge(t, STREAM[w.state], c)).child(div().flex_1().min_w(0).truncate().text_color(w.state === "done" ? t.muted : t.foreground).child(w.title)).child(label(t, w.owners.join(", "))); }))))
     .when(gone > 0, (e) => e.child(label(t, `Members that left (${gone}): ${s.members.filter((m) => m.state === "killed").map((m) => m.name).join(", ")}`)));
 }

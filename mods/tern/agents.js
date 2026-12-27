@@ -65,7 +65,7 @@ function row(view, t, e) {
   return v_flex().w_full()
     .child(h_flex().id(id).min_h(44).px(12).py(6).gap(10).items_center().cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { view.open.set(id, !open); syncAgents(view, cx); cx.notify(); })
-      .child(busy ? spinner(t.working, 13) : glyph(bad ? "close" : e.state === "done" ? "check" : "minus", 13, bad ? t.blocked : e.state === "done" ? t.ansi2 : t.dim))
+      .child(busy ? spinner(t.working, 13) : glyph(bad ? "close" : e.state === "done" ? "check" : "minus", 13, bad ? t.blocked : e.state === "done" ? t.done : t.dim))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().gap(7).items_center().min_w(0)
           .child(div().min_w(0).truncate().text_size(12.5).font_medium().child(e.name))
@@ -97,7 +97,7 @@ function step(view, t, x, id, md) {
   if (x.kind === "tool") return div().w_full().flex_none().child(view.toolRow(t, { ...x, id: `${id}-${x.id}` }));
   if (x.kind === "thought") return h_flex().w_full().flex_none().gap(7).items_center().text_color(t.dim).child(glyph("think", 12, t.dim)).child(div().flex_1().min_w(0).truncate().child(x.text.replace(/\s+/g, " ")));
   if (x.kind === "plan") return v_flex().w_full().flex_none().children(x.items.map((i) => h_flex().gap(7).items_center().text_color(i.status === "completed" ? t.dim : t.muted)
-    .child(i.status === "completed" ? glyph("check", 11, t.ansi2) : glyph(i.status === "in_progress" ? "right" : "minus", 11, t.dim)).child(div().flex_1().min_w(0).truncate().child(i.text))));
+    .child(i.status === "completed" ? glyph("check", 11, t.done) : glyph(i.status === "in_progress" ? "right" : "minus", 11, t.dim)).child(div().flex_1().min_w(0).truncate().child(i.text))));
   return md(`m${x.id}`, x.text ?? "", t.foreground);
 }
 
