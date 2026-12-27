@@ -27,7 +27,7 @@ export function proposal(view, t, e) {
     const w = inWords(a, names), out = off.has(i), result = was?.said?.[i], ink = a.do === "delete" ? t.blocked : t.accent;
     return h_flex().id(`do-${e.id}-${i}`).w_full().px(10).py(7).gap(9).items_start().rounded(9).border_1().border_color(t.border).bg(t.surface).opacity(out || was?.state === "no" ? 0.45 : 1)
       .when(open, (x) => x.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(out ? "Click: do it too" : "Click: leave it out").on_click((_e, cx) => { if (out) off.delete(i); else off.add(i); cx.notify(); }))
-      .child(div().pt(3).child(result ? glyph(result.ok ? "check" : "close", 12, result.ok ? t.ansi2 : t.blocked) : glyph(ICON[a.do], 12, ink)))
+      .child(div().pt(3).child(result ? glyph(result.ok ? "check" : "close", 12, result.ok ? t.done : t.blocked) : glyph(ICON[a.do], 12, ink)))
       .child(v_flex().flex_1().min_w(0).gap(2).child(h_flex().w_full().gap(7).items_start().child(div().flex_none().text_color(ink).font_medium().child(w.verb)).child(div().flex_1().min_w(0).whitespace_normal().child(w.what)))
         .when(Boolean(w.more), (x) => x.child(div().whitespace_normal().text_size(11.5).text_color(t.muted).child(w.more.length > 400 ? `${w.more.slice(0, 400)}…` : w.more)))
         .when(Boolean(result && !result.ok), (x) => x.child(div().whitespace_normal().text_size(11.5).text_color(t.blocked).child(result.text))))

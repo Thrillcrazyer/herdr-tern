@@ -247,7 +247,7 @@ export class ChatView {
 
   copyButton(t, id, text, tip) {
     return div().id(id).p(3).rounded(5).cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { cx.stop_propagation(); this.copy(cx, id, text); }).child(glyph(this.copied === id ? "check" : "copy", 12, this.copied === id ? t.ansi2 : t.dim));
+      .on_click((_e, cx) => { cx.stop_propagation(); this.copy(cx, id, text); }).child(glyph(this.copied === id ? "check" : "copy", 12, this.copied === id ? t.done : t.dim));
   }
 
   // ---- composing
@@ -612,7 +612,7 @@ export class ChatView {
     return this.column(v_flex().w_full().p(12).gap(6).rounded(12).bg(t.surface).border_1().border_color(t.border).text_size(12.5)
       .child(div().text_size(12).text_color(t.dim).child(`Plan ${done}/${e.items.length}`))
       .children(e.items.map((i) => h_flex().gap(8).items_start()
-        .child(div().h(19).flex().flex_none().items_center().child(i.status === "completed" ? glyph("check", 12, t.ansi2) : i.status === "in_progress" ? spinner(t.accent) : div().size(12).rounded(6).border_1().border_color(t.dim)))
+        .child(div().h(19).flex().flex_none().items_center().child(i.status === "completed" ? glyph("check", 12, t.done) : i.status === "in_progress" ? spinner(t.accent) : div().size(12).rounded(6).border_1().border_color(t.dim)))
         .child(div().flex_1().min_w(0).whitespace_normal().text_color(i.status === "in_progress" ? t.foreground : i.status === "completed" ? t.dim : t.muted).child(i.text)))));
   }
 

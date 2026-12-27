@@ -21,7 +21,7 @@
 <br />
 
 > [!NOTE]
-> **Tern for Herdr** is a drop-in **Herdr Layout** (`layouts/tern.json`) powered by three companion mods (`tern`, `tern-tabs`, `tern-pane`), themed in Herdr's own **Atom One Dark** and **Paper**, with a soft aqua for lines, borders and blocks and a vivid orange against it (`themes/`). It adds a complete chat-first multi-agent workspace on top of Herdr without altering your existing layouts — switch back anytime with `Ctrl+Shift+L`.
+> **Tern for Herdr** is a drop-in **Herdr Layout** (`layouts/tern.json`) powered by three companion mods (`tern`, `tern-tabs`, `tern-pane`), themed in Herdr's own **Atom One Dark** and **Paper**, with a soft aqua for lines, borders and blocks, a vivid orange for what is at work and a jasmine green for what is done (`themes/`). It adds a complete chat-first multi-agent workspace on top of Herdr without altering your existing layouts — switch back anytime with `Ctrl+Shift+L`.
 >
 > The idea is inspired by [Tern](https://github.com/stencil-hq/tern); the code is written from scratch. This project is independent and not affiliated with Tern, Herdr, or the makers of the AI agents.
 

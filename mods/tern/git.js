@@ -12,8 +12,8 @@ import { ready } from "./diffdata.js";
 import * as g from "./gitdata.js";
 import { colorsFor } from "./todos.js";
 
-const DARK = ["#85ced1", "#ff5f00", "#3ecf8e", "#b98cff", "#7fa6ff", "#f5b13d", "#ff6b9e", "#8fcf4f", "#9d86ff", "#d99a62"];
-const LIGHT = ["#1d7479", "#d94f00", "#2fae74", "#a86af4", "#3d6fff", "#d98a0b", "#e0457b", "#5b8c2a", "#7c5cff", "#b0703a"];
+const DARK = ["#85ced1", "#ff5f00", "#7ec845", "#b98cff", "#7fa6ff", "#f5b13d", "#ff6b9e", "#3ecf8e", "#9d86ff", "#d99a62"];
+const LIGHT = ["#1d7479", "#d94f00", "#3f7f17", "#a86af4", "#3d6fff", "#d98a0b", "#e0457b", "#2fae74", "#7c5cff", "#b0703a"];
 const ROW = 26, STEP = 17, PAD = 14, BEND = 6, MOST = 9, PAGE = 300;
 const lane = (n) => (!darkGround() ? LIGHT : DARK)[n % 10];
 const EVERY = 3000, FAR = 9000; // between looks at the repository: here, and on another computer
@@ -390,7 +390,7 @@ export class GitView {
   /** What isn't committed: how many of each kind, and the files, unless the inspector has them. */
   pending(t, wide, tight) {
     const s = this.status, n = this.dirty();
-    if (!n) return h_flex().h(24).flex_none().px(6).gap(7).items_center().text_size(12).text_color(t.dim).child(glyph("check", 12, t.ansi2)).child("Nothing uncommitted");
+    if (!n) return h_flex().h(24).flex_none().px(6).gap(7).items_center().text_size(12).text_color(t.dim).child(glyph("check", 12, t.done)).child("Nothing uncommitted");
     const listed = !tight && this.selected !== g.WORK, open = listed && !look().folded, kinds = g.tally(s);
     const all = [...s.unstaged.filter((f) => f.mark === "!").map((file) => ({ file, side: "unstaged" })), ...s.staged.map((file) => ({ file, side: "staged" })), ...s.unstaged.filter((f) => f.mark !== "!").map((file) => ({ file, side: "unstaged" }))];
     const head = h_flex().id("git-pending").h(26).flex_none().pl(6).pr(2).gap(7).items_center().rounded(7).cursor_pointer().hover((x) => x.bg(t.hover)).tooltip(listed ? (open ? "Fold the list" : "Show the files") : "Uncommitted files")

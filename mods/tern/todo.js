@@ -38,7 +38,7 @@ const active = () => spaces().find((s) => s.active) ?? null;
 const OLD = () => t9.spaceFile(appHome(), null); // the one board there was before each Space had its own
 // The categories' colors, on a dark theme and on a light one: none that says something else on the board (the accent, a blue-green, is a button,
 // orange at work, green done, red needs you).
-const HUES = [["#a78bfa", "#6d28d9"], ["#6ea8fe", "#1d4ed8"], ["#f472b6", "#be185d"], ["#facc15", "#a16207"], ["#a3e635", "#4d7c0f"], ["#e879f9", "#a21caf"]];
+const HUES = [["#a78bfa", "#6d28d9"], ["#6ea8fe", "#1d4ed8"], ["#f472b6", "#be185d"], ["#facc15", "#a16207"], ["#d9b99b", "#7c5a3a"], ["#e879f9", "#a21caf"]];
 const bright = (c) => { const n = parseInt(/^#([0-9a-f]{6})/i.exec(c ?? "")?.[1] ?? "0", 16); return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 128; };
 const hue = (t, tag) => { const at = prefs().colors?.[tag.toLowerCase()]; return at == null ? t.muted : HUES[at % HUES.length][bright(t.background) ? 1 : 0]; };
 const plainOf = (c) => t9.meta(c.text).plain || "Untitled";
@@ -467,7 +467,7 @@ export class TodoView {
   badge(t, id) {
     const r = this.stacks.get(id)?.r;
     if (!r) return null;
-    const s = stack.told(r), ink = { working: t.working, needs: t.blocked, done: t.ansi2, paused: t.muted }[s.tone];
+    const s = stack.told(r), ink = { working: t.working, needs: t.blocked, done: t.done, paused: t.muted }[s.tone];
     return h_flex().id(`stack-${id}`).h(16).max_w_full().min_w(0).px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).cursor_pointer().bg(tint(ink, "26")).text_color(ink).hover((x) => x.opacity(0.8))
       .tooltip({ working: "At work: click to look", needs: "It needs you: click to go there", done: "Finished: click for its last agent", paused: "Not running: click to go on" }[s.tone])
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); this.visit(id); })
@@ -1466,7 +1466,7 @@ export class TodoView {
     const l = t9.link(c), now = this.live.get(l.id);
     const asks = Boolean(l.chat) && ["idea", "todo"].includes(kind);
     if (!(asks || l.run && ["doing", "review"].includes(kind))) return null;
-    const [text, ink, tip] = { working: [asks ? "Thinking" : "Working", t.working, "Click to look"], needs: ["Needs you", t.blocked, "It waits for your answer: click to go there"], idle: ["Finished", t.ansi2, "Click to see what its agent said"], quiet: ["Needs you", t.blocked, "No agent is at work in its pane: it may ask something first, or it didn't start"], gone: ["Stopped", t.muted, "Its agent is gone: start it again"] }[now] ?? ["Starting", t.muted, "Click to look"], e = asks ? null : this.log?.last.get(l.id), long = e ? Date.now() - e.time : 0;
+    const [text, ink, tip] = { working: [asks ? "Thinking" : "Working", t.working, "Click to look"], needs: ["Needs you", t.blocked, "It waits for your answer: click to go there"], idle: ["Finished", t.done, "Click to see what its agent said"], quiet: ["Needs you", t.blocked, "No agent is at work in its pane: it may ask something first, or it didn't start"], gone: ["Stopped", t.muted, "Its agent is gone: start it again"] }[now] ?? ["Starting", t.muted, "Click to look"], e = asks ? null : this.log?.last.get(l.id), long = e ? Date.now() - e.time : 0;
     const said = long >= 60_000 ? `${text} ${past.lasted(long)}` : text;
     return wide_(h_flex().id(`pulse-${c.id}`).h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).cursor_pointer().bg(tint(ink, "26")).text_color(ink).hover((x) => x.opacity(0.8)).tooltip(tip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); this.goTo(cx, c); })
@@ -1476,7 +1476,7 @@ export class TodoView {
   /** How long a process took, or has been going. */
   took(id) { const p = this.log && past.process(this.log.events, id, Date.now()); return p ? past.lasted(p.to - p.from) : null; }
 
-  phaseInk(t, phase) { return { planning: t.accent, waits: tint(t.foreground, "2e"), todo: tint(t.foreground, "60"), doing: t.working, needs: t.blocked, stopped: t.dim, review: tint(t.blocked, "80"), checking: t.accent, done: t.ansi2 }[phase] ?? t.dim; }
+  phaseInk(t, phase) { return { planning: t.accent, waits: tint(t.foreground, "2e"), todo: tint(t.foreground, "60"), doing: t.working, needs: t.blocked, stopped: t.dim, review: tint(t.blocked, "80"), checking: t.accent, done: t.done }[phase] ?? t.dim; }
   clock(ms) { const d = new Date(ms), day = t9.dayOf(d), time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; return day === today() ? time : `${t9.dueLabel(day, today()).text} ${time}`; }
 
   /** A card's way so far: each phase, since when and how long. */
@@ -1495,7 +1495,7 @@ export class TodoView {
     const NAME = 92, w = Math.max(60, width - NAME - 8), all = Math.max(1, p.to - p.from), x = (ms) => Math.min(w, Math.max(0, ((ms - p.from) / all) * w)), now = Date.now();
     const bar = (s, n) => { const end = s.to ?? now, left = Math.min(x(s.from), w - 3); return div().id(`span-${n}`).absolute().top(2).left(left).h(10).w(Math.max(2, x(end) - left)).rounded(2).bg(this.phaseInk(t, s.phase)).tooltip(`${past.PHASES[s.phase]}: ${past.lasted(end - s.from)}, from ${this.clock(s.from)}`); };
     const row = (id, name, spans, act = null) => h_flex().id(`line-${id}`).h(18).gap(8).items_center().when(Boolean(act), (e) => e.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_e, cx) => act(cx)))
-      .child(div().w(NAME).flex_none().truncate().text_size(10.5).text_color(t.muted).child(name)).child(div().relative().w(w).h(14).flex_none().rounded(2).bg(tint(t.foreground, "0a")).children(spans.map((s, n) => (s.phase === "done" ? div().id(`end-${n}`).absolute().top(2).left(Math.min(x(s.from), w - 10)).size(10).tooltip(`Done, ${this.clock(s.from)}`).child(glyph("check", 10, t.ansi2)) : bar(s, n)))));
+      .child(div().w(NAME).flex_none().truncate().text_size(10.5).text_color(t.muted).child(name)).child(div().relative().w(w).h(14).flex_none().rounded(2).bg(tint(t.foreground, "0a")).children(spans.map((s, n) => (s.phase === "done" ? div().id(`end-${n}`).absolute().top(2).left(Math.min(x(s.from), w - 10)).size(10).tooltip(`Done, ${this.clock(s.from)}`).child(glyph("check", 10, t.done)) : bar(s, n)))));
     const key = (phase, text) => h_flex().gap(4).items_center().child(div().size(7).rounded(2).bg(this.phaseInk(t, phase))).child(text);
     return v_flex().w_full().gap(3)
       .child(div().text_size(10.5).text_color(t.muted).whitespace_normal().child([`${p.open ? "Going for" : "Took"} ${past.lasted(p.to - p.from)}`, `agents ${past.lasted(p.agents)}`, `waited for you ${past.lasted(p.you)}`, p.fixes && `${p.fixes} fix${p.fixes === 1 ? "" : "es"}`].filter(Boolean).join(" · ")))
@@ -1523,9 +1523,9 @@ export class TodoView {
     }
     if (open) return el.child(div().id(`open-${c.id}`).size(20).flex().flex_none().items_center().justify_center().tooltip(`First choose: ${open.question}`).child(glyph("branch", 12, t.accent)));
     if (kind === "todo" && wait.length) return el.child(div().id(`wait-${c.id}`).size(20).flex().flex_none().items_center().justify_center().tooltip(`After: ${wait.map(plainOf).join(", ")}`).child(glyph("clock", 12, t.dim)));
-    if (kind === "todo" && t9.link(c).me) return el.child(small("did", "check", "I did it: what comes after it can start", (cx) => this.did(cx, c.id), t.ansi2));
+    if (kind === "todo" && t9.link(c).me) return el.child(small("did", "check", "I did it: what comes after it can start", (cx) => this.did(cx, c.id), t.done));
     if (kind === "doing" && ["gone", "quiet"].includes(this.live.get(t9.link(c).id))) return el.child(small("again", "reload", `Start it again with ${who}`, (cx) => this.launch(cx, c.id), t.accent));
-    if (kind === "review") return el.child(small("fix", "edit", "Ask for a fix", (cx) => { if (this.open !== c.id) this.show(cx, c); this.fields?.fix.focus(); })).child(small("approve", "check", "Good: Done", (cx) => this.approve(cx, c.id), t.ansi2));
+    if (kind === "review") return el.child(small("fix", "edit", "Ask for a fix", (cx) => { if (this.open !== c.id) this.show(cx, c); this.fields?.fix.focus(); })).child(small("approve", "check", "Good: Done", (cx) => this.approve(cx, c.id), t.done));
     return el;
   }
 
@@ -1577,7 +1577,7 @@ export class TodoView {
       !take && t9.stackOf(card) && this.badge(t, t9.stackOf(card)),
       ...m.tags.map((x) => tagged(x, base(`tag-${card.id}-${x}`).bg(tint(hue(t, x), "2e")).text_color(hue(t, x)).font_medium().tooltip(`#${x}`).child(div().min_w(0).truncate().child(`#${x}`)).when(Boolean(take), (e) => e.child(off(`untag-${x}`, (cx) => this.edit(cx, card.id, (_b, c) => c && this.text4(c, { tags: t9.meta(c.text).tags.filter((y) => y !== x) }))))))),
       l && wide_(base(`due-${card.id}`).bg(near === "late" || near === "today" ? tint(ink, "26") : tint(t.foreground, "14")).text_color(ink).tooltip(`Due ${m.due}`).child(glyph("calendar", 10, ink)).child(l.text).when(Boolean(take), (e) => e.child(off("undue", (cx) => this.due(cx, card.id, null)))), l.text, size(6) * 2 + 13),
-      !take && s.length > 0 && wide_(base(`subs-${card.id}`).bg(n === s.length ? tint(t.ansi2, "26") : tint(t.foreground, "14")).text_color(n === s.length ? t.ansi2 : t.muted).tooltip(`${n} of ${s.length} subtasks done`).child(glyph("check", 10, n === s.length ? t.ansi2 : t.dim)).child(`${n}/${s.length}`), `${n}/${s.length}`, size(6) * 2 + 13),
+      !take && s.length > 0 && wide_(base(`subs-${card.id}`).bg(n === s.length ? tint(t.done, "26") : tint(t.foreground, "14")).text_color(n === s.length ? t.done : t.muted).tooltip(`${n} of ${s.length} subtasks done`).child(glyph("check", 10, n === s.length ? t.done : t.dim)).child(`${n}/${s.length}`), `${n}/${s.length}`, size(6) * 2 + 13),
       !take && t9.notes(card) && wide_(base(`notes-${card.id}`).px(2).tooltip("Has notes").child(glyph("list", 11, t.dim)), "", 15),
     ].filter(Boolean);
   }
@@ -1590,7 +1590,7 @@ export class TodoView {
 
   /** Where a card is, at its left: only its subtasks are ticked by hand. */
   sign(t, kind, size) {
-    const [name, ink] = { idea: ["think", t.accent], todo: ["list", t.muted], doing: ["play", t.working], review: ["reload", t.blocked], done: ["check", t.ansi2] }[kind] ?? ["list", t.dim];
+    const [name, ink] = { idea: ["think", t.accent], todo: ["list", t.muted], doing: ["play", t.working], review: ["reload", t.blocked], done: ["check", t.done] }[kind] ?? ["list", t.dim];
     return glyph(name, size, ink);
   }
 
@@ -1608,7 +1608,7 @@ export class TodoView {
       kind === "todo" && t9.link(c).by && wide_(h_flex().id(`by-${c.id}`).h(16).px(size(6)).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.accent, "22")).text_color(t.accent).tooltip(`Came up in: ${this.namely(t9.link(c).by)}`).child("New"), "New", size(6) * 2),
       kind !== "done" && t9.link(c).copy && wide_(div().id(`copy-${c.id}`).flex().h(16).flex_none().items_center().tooltip(`In a copy of the code of its own: ${t9.link(c).copy.at}`).child(glyph("split", 10, t.dim)), "", 10),
       more.length > 0 && wide_(h_flex().id(`asked-${c.id}`).h(16).px(size(6)).gap(3).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(t.foreground, "14")).text_color(t.muted).tooltip(`Asked ${more.length + 1} times${last_ ? `, last: ${last_.slice(0, 200)}` : ""}`).child(glyph("reload", 9, t.muted)).child(String(more.length + 1)), more.length + 1, size(6) * 2 + 12),
-      parts.length > 0 && wide_(h_flex().h(16).px(size(6)).gap(3).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(n === parts.length ? t.ansi2 : t.accent, "26")).text_color(n === parts.length ? t.ansi2 : t.accent).child(glyph("check", 9, n === parts.length ? t.ansi2 : t.accent)).child(`${n}/${parts.length}`), `${n}/${parts.length}`, size(6) * 2 + 12),
+      parts.length > 0 && wide_(h_flex().h(16).px(size(6)).gap(3).items_center().flex_none().rounded(8).text_size(size(10)).bg(tint(n === parts.length ? t.done : t.accent, "26")).text_color(n === parts.length ? t.done : t.accent).child(glyph("check", 9, n === parts.length ? t.done : t.accent)).child(`${n}/${parts.length}`), `${n}/${parts.length}`, size(6) * 2 + 12),
     ].filter(Boolean);
   }
 
@@ -1617,12 +1617,12 @@ export class TodoView {
 
   /** Where a to-do is, in a word: its agent's word while that is at it. */
   status(t, c, kind, left) {
-    const own = !left && this.pulse(t, c, kind), ink = left ? t.dim : { todo: t.muted, doing: t.working, review: t.blocked, done: t.ansi2 }[kind] ?? t.muted;
+    const own = !left && this.pulse(t, c, kind), ink = left ? t.dim : { todo: t.muted, doing: t.working, review: t.blocked, done: t.done }[kind] ?? t.muted;
     const says = left ? (t9.link(c).lost ? "Not taken" : "Left out") : STAGES[kind] ?? "", word = wide_(h_flex().h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).bg(tint(ink, "22")).text_color(ink).child(kind === "done" ? glyph("check", 9, ink) : div().size(6).flex_none().rounded(3).bg(ink)).child(says), says, size(6) * 2 + 13);
     if (!left && this.made(c, kind)) return [wide_(h_flex().id(`made-${c.id}`).h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).bg(tint(t.accent, "22")).text_color(t.accent).tooltip("It is made, and is compared with the others when all are").child(glyph("check", 9, t.accent)).child("Made"), "Made", size(6) * 2 + 13)];
     if (!left && kind === "todo" && t9.link(c).me) { const now = !t9.waits(this.board, c, this.fates()).length, hot = now ? t.blocked : t.muted; return [wide_(h_flex().h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).bg(tint(hot, "22")).text_color(hot).child(div().size(6).flex_none().rounded(3).bg(hot)).child(now ? "Your turn" : "Yours"), now ? "Your turn" : "Yours", size(6) * 2 + 10)]; }
     if (kind === "review" && !left) {
-      const l = t9.link(c), now = this.live.get(`review:${l.id}`), [text, hot] = l.rs === "on" ? (now === "needs" ? ["Review asks", t.blocked] : ["AI review", t.accent]) : l.rs === "ok" ? ["Your check", t.ansi2] : l.rs === "held" ? ["Look at it", t.blocked] : [null];
+      const l = t9.link(c), now = this.live.get(`review:${l.id}`), [text, hot] = l.rs === "on" ? (now === "needs" ? ["Review asks", t.blocked] : ["AI review", t.accent]) : l.rs === "ok" ? ["Your check", t.done] : l.rs === "held" ? ["Look at it", t.blocked] : [null];
       if (text) return [wide_(h_flex().id(`rs-${c.id}`).h(16).flex_none().px(size(6)).gap(4).items_center().rounded(8).text_size(size(10)).cursor_pointer().bg(tint(hot, "22")).text_color(hot).tooltip(t9.reviewOf(c) || "Click to look").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); const pane = l.rev && panes().find((p) => p.terminal === l.rev)?.pane; if (pane) run("pane.focus", { pane }); else if (this.open !== c.id) this.show(cx, c); }).child(l.rs === "on" && now !== "needs" ? spinner(hot, 9) : div().size(6).flex_none().rounded(3).bg(hot)).child(text), text, size(6) * 2 + 13)];
     }
@@ -1652,7 +1652,7 @@ export class TodoView {
   /** A to-do where there is little room: its state as a dot and its name, and a button only for what can be done now. */
   thin(t, c, kind, { left, faded, near, h }) {
     const name = plainOf(c), open = this.open === c.id, now = !left && ["doing", "review"].includes(kind) ? this.live.get(t9.link(c).id) : null, needs = (kind === "review" && !this.made(c, kind)) || t9.link(c).old || ["needs", "quiet"].includes(now), fate = this.fates();
-    const waits = kind === "todo" && (t9.waits(this.board, c, fate).length > 0 || Boolean(fate.open(c)) || Boolean(t9.link(c).chat)), ink = left ? t.dim : needs ? t.blocked : { doing: t.working, done: t.ansi2 }[kind] ?? (waits ? t.dim : t.accent), acts = !left && !waits && (kind === "todo" || this.sent.get(c.id) === "starting" || (kind === "doing" && ["gone", "quiet"].includes(now)));
+    const waits = kind === "todo" && (t9.waits(this.board, c, fate).length > 0 || Boolean(fate.open(c)) || Boolean(t9.link(c).chat)), ink = left ? t.dim : needs ? t.blocked : { doing: t.working, done: t.done }[kind] ?? (waits ? t.dim : t.accent), acts = !left && !waits && (kind === "todo" || this.sent.get(c.id) === "starting" || (kind === "doing" && ["gone", "quiet"].includes(now)));
     return h_flex().id(`card-${c.id}`).w_full().h(h).flex_none().pl(8).pr(acts ? 3 : 8).gap(6).items_center().overflow_hidden().rounded(6).cursor_pointer().text_size(size(11.5)).text_color(kind === "done" || left || waits ? t.muted : t.foreground).opacity(left ? 0.5 : faded ? 0.3 : 1)
       .bg(open ? t.selected : t.raised).border_1().border_color(open || near ? t.accent : kind === "todo" || left ? t.border : tint(ink, "90")).hover((s) => s.bg(t.hover)).tooltip(name).on_click((_e, cx) => { if (t9.link(c).auto && kind !== "idea") return this.openFlow(cx, c); this.show(cx, c); })
       .child(now === "working" ? spinner(ink, 9) : kind === "done" && !left ? glyph(t9.link(c).old ? "reload" : "check", 9, ink) : div().size(6).flex_none().rounded(3).bg(ink)).child(div().flex_1().min_w(0).truncate().child(name)).when(acts, (e) => e.child(this.hands(t, c, kind, 0)));
@@ -1672,7 +1672,7 @@ export class TodoView {
   card(t, c, kind, { left = false, faded = false, near = false, w = t9.NODE.w, h = t9.NODE.h, thin = false } = {}) {
     if (thin) return this.thin(t, c, kind, { left, faded, near, h });
     const slim = kind !== "idea" && w < NARROW;
-    const m = t9.meta(c.text), open = this.open === c.id, edge = left ? null : this.made(c, kind) ? t.accent : { doing: t.working, review: t.blocked, done: t.ansi2 }[kind], idea = kind === "idea", into = idea && this.goes(c);
+    const m = t9.meta(c.text), open = this.open === c.id, edge = left ? null : this.made(c, kind) ? t.accent : { doing: t.working, review: t.blocked, done: t.done }[kind], idea = kind === "idea", into = idea && this.goes(c);
     const who = idea || left ? null : this.whose(t, c, kind), minis = !["idea", "done"].includes(kind) && !left && !t9.link(c).me && !t9.link(c).auto && w >= 215, hands = idea ? (t9.link(c).chat || t9.partsOf(this.board, c).length ? 6 : 48) : left ? 0 : kind === "todo" && !t9.link(c).me ? (slim ? 22 : 46) : kind === "review" ? 41 : kind === "todo" ? 20 : 0;
     const all = [...(idea ? [] : [...this.status(t, c, kind, left), who]), ...this.news(t, c, kind).slice(idea || !this.pulse(t, c, kind) ? 0 : 1), into && wide_(h_flex().h(16).flex_none().px(size(6)).max_w(130).items_center().rounded(8).text_size(size(10)).bg(tint(t.accent, "1c")).text_color(t.accent).child(div().min_w(0).truncate().child(`into ${into}`)), "", Math.min(130, textWide(`into ${into}`, size(10)) + 12)), ...this.chips(t, kind === "done" ? { ...c, body: [] } : c, m)].filter(Boolean);
     const chips = this.fitting(t, all, w - size(9) - 6 - (idea ? 18 : 0) - (hands ? hands + 6 : 0) - (minis ? 50 : 0), who && (() => [who, this.whose(t, c, kind, true)]));
@@ -1740,7 +1740,7 @@ export class TodoView {
     if (this.drawn?.board !== this.board || this.drawn.key !== key) this.drawn = { board: this.board, key, f: t9.flow(this.board, (g) => !(hide && g.over) && (!q || (g.idea && hit(g.idea)) || g.parts.some(hit)), room) };
     if (was && was !== this.drawn && changed(seen, this.drawn.f)) this.moving = { from: seen, since: Date.now() };
     const f = this.placed = this.glide(this.drawn.f), me = this.open ? t9.find(this.board, this.open)?.card : null, near = me ? t9.related(this.board, me) : [];
-    const ink = { out: tint(t.foreground, "2c"), waiting: tint(t.foreground, "70"), done: tint(t.ansi2, "b8"), active: tint(t.working, "c8") }, rank = ["out", "waiting", "done", "active"];
+    const ink = { out: tint(t.foreground, "2c"), waiting: tint(t.foreground, "70"), done: tint(t.done, "b8"), active: tint(t.working, "c8") }, rank = ["out", "waiting", "done", "active"];
     this.shown = f.groups.map((g) => g.idea?.id ?? null);
     const count = (k) => this.board.lanes[t9.laneOf(this.board, k)].cards.length;
     const tight = room < 400, bare = room < 300; // the words go first, then the shapes
@@ -1766,7 +1766,7 @@ export class TodoView {
     for (const l of sorted) draw(curve(l.points, l.state === "out"), this.cutting && this.cutting === this.ends(l)?.join(">") ? t.blocked : ink[l.state]);
     for (const l of f.lines) if (l.back) {
       const g = l.a.gate, [x, y] = l.points[1], on = g.picked.includes(0) && g.round > 0, yes = g.options[0] || "Yes", w = Math.max(34, 14 + yes.length * 7);
-      all.child(h_flex().id(`yes-${g.id}`).absolute().left(x - 22 - w).top(y - 8).h(16).w(w).items_center().justify_center().rounded(8).cursor_pointer().text_size(10.5).bg(t.surface).text_color(on ? t.ansi2 : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(`${g.question} ${yes}: once more`).on_click((_e, cx) => this.choose(cx, g, 0)).child(yes));
+      all.child(h_flex().id(`yes-${g.id}`).absolute().left(x - 22 - w).top(y - 8).h(16).w(w).items_center().justify_center().rounded(8).cursor_pointer().text_size(10.5).bg(t.surface).text_color(on ? t.done : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(`${g.question} ${yes}: once more`).on_click((_e, cx) => this.choose(cx, g, 0)).child(yes));
     }
     // The tips over all lines, so that none is crossed out.
     const tips = new Map(sorted.filter((l) => l.b.type !== "option").map((l) => [`${l.points.at(-1)}`, l])); // an answer stands on its line; one tip where several lines end
@@ -1886,12 +1886,12 @@ export class TodoView {
   drawNode(t, n, { hit, near }) {
     if (n.type === "task") return this.card(t, n.card, n.kind, { left: n.left, faded: !hit(n.card) || Boolean(this.only && (this.only !== n.kind || n.left)), near: near.includes(n.card), w: n.w, h: n.h, thin: n.thin });
     if (n.type === "start") return h_flex().size_full().items_center().justify_center().rounded(n.h / 2).border_1().border_color(t.muted).bg(t.background).text_size(10).text_color(t.muted).child("Start");
-    if (n.type === "end") return h_flex().size_full().gap(4).items_center().justify_center().rounded(n.h / 2).text_size(10).border_1().border_color(n.done ? t.ansi2 : t.border).text_color(n.done ? t.ansi2 : t.dim).when(n.done, (e) => e.child(glyph("check", 9, t.ansi2))).child(`End ${n.count}`);
+    if (n.type === "end") return h_flex().size_full().gap(4).items_center().justify_center().rounded(n.h / 2).text_size(10).border_1().border_color(n.done ? t.done : t.border).text_color(n.done ? t.done : t.dim).when(n.done, (e) => e.child(glyph("check", 9, t.done))).child(`End ${n.count}`);
     if (n.type === "ref") return h_flex().id(`ref-${n.card.id}-${n.x}-${n.y}`).size_full().px(8).gap(5).items_center().rounded(8).cursor_pointer().border_1().border_color(t.border).text_size(10.5).text_color(t.muted).hover((s) => s.bg(t.hover)).tooltip(`From another process: ${plainOf(n.card)}`).on_click((_e, cx) => this.show(cx, n.card)).child(this.sign(t, n.kind, 10)).child(div().min_w(0).truncate().child(plainOf(n.card)));
     const g = n.gate, one = g.kind !== "or", open = !g.picked.length && !n.left, lit = this.gate?.id === g.id;
     if (n.type === "gate" && !n.door) return h_flex().id(`gate-${g.id}`).size_full().items_center().justify_center().rounded(n.h / 2).cursor_pointer().opacity(n.left ? 0.5 : 1).bg(lit ? t.selected : t.background).border_1().border_color(lit ? t.accent : t.muted).text_color(t.muted).text_size(n.thin ? 8.5 : 9.5).font_semibold().hover((s) => s.bg(t.hover)).tooltip("What comes after it begins when all that leads to it is done").on_click((_e, cx) => this.enter(cx, g.id)).child("AND");
     if (n.type === "gate") {
-      const on = g.rs === "on", asks = this.live.get(`gate:${g.id}`) === "needs", held = g.rs === "held" || asks, turn = open && this.asks(g.id), ink = n.left ? t.dim : held ? t.blocked : on ? t.working : t9.settled(g) ? t.ansi2 : t.accent, hot = lit || held || on || turn;
+      const on = g.rs === "on", asks = this.live.get(`gate:${g.id}`) === "needs", held = g.rs === "held" || asks, turn = open && this.asks(g.id), ink = n.left ? t.dim : held ? t.blocked : on ? t.working : t9.settled(g) ? t.done : t.accent, hot = lit || held || on || turn;
       const mute = t9.mute(g), word = held ? "You decide" : on ? "Deciding" : g.picked.length ? (g.kind === "best" ? `Try ${g.after.indexOf(g.won) + 1}` : g.kind === "while" && g.picked.includes(0) ? `Round ${(g.round ?? 0) + 1}` : "Decided") : mute ? "By what?" : turn ? (g.ai ? "Decide" : "You decide") : g.ai ? agentOf(this.decider(g, doors.gateAt(this.board, g.id).idea).agent).short : "Me";
       const top = { best: `BEST OF ${g.after.length}`, while: `WHILE${g.round ? ` ${g.round}/${g.max ?? t9.ROUNDS}` : ""}`, or: "OR", and: "CHECK", xor: "IF" }[g.kind], plays = turn && g.ai && !on && !mute && !asks;
       const shape = h_flex().id(`gate-${g.id}`).relative().size_full().items_center().justify_center().cursor_pointer().opacity(n.left ? 0.5 : 1).hover((s) => s.opacity(0.85)).tooltip(`${g.question}${g.why ? `\n${g.why}` : ""}\nClick: who decides it, by what, and its answers`).on_click((_e, cx) => this.enter(cx, g.id))
@@ -1904,8 +1904,8 @@ export class TodoView {
     }
     // An answer stands on the line that leaves the question.
     const on = g.picked.includes(n.n), off = g.picked.length > 0 && !on && one && !(g.kind === "while" && n.n === 1);
-    return h_flex().id(`option-${g.id}-${n.n}`).size_full().px(5).gap(4).items_center().justify_center().rounded(n.h / 2).cursor_pointer().text_size(10.5).opacity(off ? 0.5 : 1).bg(on ? tint(t.ansi2, "24") : "#00000000").text_color(on ? t.ansi2 : t.muted).when(on, (e) => e.font_medium()).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(`${t9.labelOf(this.board, g, n.n)}: ${on ? "click to give it back" : "click to take it"}`).on_click((_e, cx) => this.choose(cx, g, n.n))
-      .when(on, (e) => e.child(glyph("check", 8, t.ansi2))).child(div().min_w(0).truncate().child(t9.labelOf(this.board, g, n.n)));
+    return h_flex().id(`option-${g.id}-${n.n}`).size_full().px(5).gap(4).items_center().justify_center().rounded(n.h / 2).cursor_pointer().text_size(10.5).opacity(off ? 0.5 : 1).bg(on ? tint(t.done, "24") : "#00000000").text_color(on ? t.done : t.muted).when(on, (e) => e.font_medium()).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(`${t9.labelOf(this.board, g, n.n)}: ${on ? "click to give it back" : "click to take it"}`).on_click((_e, cx) => this.choose(cx, g, n.n))
+      .when(on, (e) => e.child(glyph("check", 8, t.done))).child(div().min_w(0).truncate().child(t9.labelOf(this.board, g, n.n)));
   }
 
   calendar(t, id, due) {
@@ -1972,7 +1972,7 @@ export class TodoView {
           const now = n === all.length - 1 && kind === "doing";
           return h_flex().id(`turn-${n}`).w_full().gap(8).py(3).items_start().text_size(11.5).child(div().w(12).flex_none().text_color(t.dim).child(String(n + 1)))
             .child(div().flex_1().min_w(0).whitespace_normal().text_color(now ? t.foreground : t.muted).child(x.text ? (x.text.length > 240 ? `${x.text.slice(0, 240)}…` : x.text) : "Something, in its terminal"))
-            .child(div().pt(2).flex_none().child(now ? (this.live.get(t9.link(card).id) === "working" ? spinner(t.working, 10) : div().size(6).rounded(3).bg(t.blocked)) : glyph("check", 10, t.ansi2)))
+            .child(div().pt(2).flex_none().child(now ? (this.live.get(t9.link(card).id) === "working" ? spinner(t.working, 10) : div().size(6).rounded(3).bg(t.blocked)) : glyph("check", 10, t.done)))
             .when(n > 0 && Boolean(x.text), (y) => y.child(iconButton(t, `split-${n}`, "think", "Work of its own: write it down as an idea too", (cx) => this.split(cx, id, x.text), { color: t.dim }).size(18)));
         }))))
         .when(prior.length > 0, (e) => e.child(label("After")).child(h_flex().flex_wrap().gap(4).children(prior.map((c) => pick(`after-${c.id}`, plainOf(c), (cx) => this.show(cx, c)).max_w(240).tooltip("The lines in the flow say what comes after what: drag from a block's dot, or click a line")))))

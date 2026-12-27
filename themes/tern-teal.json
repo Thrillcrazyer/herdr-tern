@@ -7,7 +7,7 @@
   "colors": {
     "accent": "#85ced1",
     "accent_foreground": "#21252b",
-    "done": "#85ced1",
+    "done": "#7ec845",
     "working": "#ff5f00"
   }
 }
