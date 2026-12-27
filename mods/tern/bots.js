@@ -185,7 +185,7 @@ function face(t, bot, size, mood = moodOf(bot.chats ? bot : botOf(bot.id))) {
     .when(["idle", "ask", "done"].includes(mood), (e) => e.child(group().child(layer("lids", coat)).child(layer("shut", EYES)).loop("opacity", { from: -90, to: 1, period: pace })));
   // Calm, it breathes, pricks its ears and looks left and right, its eyes going further than its muzzle, as a head that turns; at work it hops; with something new it bobs; asleep it only breathes.
   const [breath, every, prick, beat] = { work: [0.04, 900, 0.03, 450], done: [0.03, 1100, 0.025, 550], ask: [0.02, 1500, 0.03, 700], sleep: [0.012, 3600, 0, 0], fail: [0, 0, 0, 0] }[mood] ?? [0.018, pace * 0.6, 0.022, pace * 0.37];
-  const turn = (el, by) => (mood === "idle" || mood === "done" ? el.loop("left", { from: -size * by, to: size * by, period: Math.round(pace * 0.7) }) : el);
+  const turn = (el, by) => (mood === "idle" || mood === "done" ? el.loop("left", { from: -size * by, to: size * by, period: Math.round(pace * 2) }) : el);
   const dog = group().child(prick ? up(ears, prick, beat) : ears).child(layer("head", coat)).child(turn(group().child(layer("blaze", "#fffffff0")), 0.045)).child(turn(eyes, 0.075));
   return div().relative().size(size).flex_none().child(breath ? up(dog, breath, every) : dog);
 }
