@@ -1,8 +1,8 @@
 // What the agents say of their limits, and the one line made of it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { moment, readAgy, readClaude, readCodex } from "../mods/tern/bridge/limits.mjs";
-import { brief, nearest, resets } from "../mods/tern/limits.js";
+import { moment, readAgy, readClaude, readCodex, whoClaude, whoCodex } from "../mods/tern/bridge/limits.mjs";
+import { brief, named, nearest, resets, worth } from "../mods/tern/limits.js";
 
 const now = new Date(2026, 11, 27, 16, 0).getTime(), at = (...a) => new Date(...a).getTime();
 
@@ -33,4 +33,12 @@ test("the fullest window counts, and one that started over is empty", () => {
   assert.equal(nearest([], now), null);
   assert.deepEqual([resets(at(2026, 11, 27, 20), now), resets(at(2026, 11, 28, 0, 5), now), resets(at(2027, 0, 3, 9), now)], ["Today 20:00", "Dec 28 00:05", "Jan 3 09:00"]);
   assert.deepEqual(["5 hours", "Week", "Week, Fable", "Gemini Models, week", "Gemini Models, 5 hours", "30 days"].map(brief), ["5h", "Week", "Week", "Week", "5h", "30d"]);
+});
+test("whose plan it is, and the lines of the card", () => {
+  assert.equal(whoClaude('{"loggedIn":true,"email":"a@example.com"}'), "a@example.com");
+  assert.deepEqual([whoClaude('{"loggedIn":false}'), whoClaude("Not logged in"), whoCodex(undefined), whoCodex({ account: null })], [null, null, null, null]);
+  assert.equal(whoCodex({ account: { type: "chatgpt", email: "b@example.com" } }), "b@example.com");
+  assert.deepEqual(["5 hours", "Week", "Week, Fable", "Gemini Models, week", "Claude and GPT models, 5 hours"].map(named), ["5h", "Week", "Week Fable", "Gemini Week", "Claude/GPT 5h"]);
+  const a = { used: 0, resetsAt: null }, b = { used: 0, resetsAt: 5 };
+  assert.deepEqual([worth([a, b]), worth([a, a]).length, worth(null)], [[b], 1, []]);
 });
