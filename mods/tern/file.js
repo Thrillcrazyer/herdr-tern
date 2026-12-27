@@ -1,14 +1,18 @@
 // A file in a pane: its text to read and change, or a picture. Ctrl+S saves, and never over what somebody else wrote since.
 import { div, image } from "gpui-kit";
-import { h_flex, v_flex, Editor, EditorState } from "gpui-base";
+import { h_flex, v_flex, Editor, EditorState, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
 import { appHome, checking, exec, focused, panes, readTextFile, run, settings, shared, theme, writeTextFile, window as win } from "herdr";
-import { MOD, announce, api, arrived, baseName, ownPane, rooms } from "./api.js";
+import { MOD, announce, api, arrived, baseName, openFile, ownPane, rooms } from "./api.js";
 import { fileKind } from "./filekind.js";
 import { lineStart } from "./filesdata.js";
+import { begin, prepare } from "./math.js";
+import { flat, lead, split } from "./mdown.js";
+import { formulasOf, page } from "./mdview.js";
 import { inTab } from "./shell.js";
-import { button, glyph, iconButton, mono, spinner } from "./ui.js";
+import { button, glyph, iconButton, mono, needs, spinner } from "./ui.js";
 
+const MARKDOWN = /\.(md|markdown|mdown|mkd|mdx)$/i, READ = 300_000; // a longer one shows as text only
 const PICTURE = /\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i, LONG = 1_500_000, SENT = 90_000; // what a remote command line still takes
 const LANG = { js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript", ts: "typescript", tsx: "tsx", py: "python", pyi: "python", rs: "rust", md: "markdown", sh: "bash", zsh: "bash", yml: "yaml", h: "c", hpp: "cpp", cc: "cpp", rb: "ruby", cs: "csharp", htm: "html" };
 /** What a pane shows and what isn't saved in it, by the pane's key: a pane's own `localStorage` can be another one after a restart. */
@@ -24,6 +28,7 @@ export class FileView {
     this.path = p.path ?? null;
     this.on = p.on ?? null;
     this.handle = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
     if (checking()) return;
     localStorage.setItem("key", this.key);
     let tries = 0;
@@ -121,6 +126,7 @@ export class FileView {
       this.shot = error ? null : shot;
       if (!error && !this.picture) this.show(text, draft, cx);
       this.keep(cx);
+      if (this.code && MARKDOWN.test(path)) { this.reading = !line && !draft && Boolean(text.trim()) && text.length < READ; this.folds = new Set(); if (this.reading) this.preview(cx); } else this.reading = null;
       if (line && this.code) cx.timer.after(60, () => this.goTo(line));
       cx.notify();
     });
@@ -144,8 +150,53 @@ export class FileView {
     this.present();
   }
 
+  // ---- a Markdown file to read (mdown.js, mdview.js)
+
+  flip(cx) {
+    if (!this.code || this.reading == null) return;
+    this.reading = !this.reading && this.code.value().length < READ;
+    if (this.reading) this.preview(cx); else this.code.focus();
+    cx.notify();
+  }
+  /** Reads the text as it is now; its pictures and formulas come after. */
+  preview(cx) {
+    const text = this.code.value(), path = this.path;
+    if (this.doc?.path !== path) { this.scroll = ScrollHandle.new(); this.pictures = new Map(); }
+    if (this.doc?.path === path && this.doc.text === text) return;
+    const doc = this.doc = { path, text, list: split(text) }, all = flat(doc.list);
+    const items = [...new Set(all.flatMap((b) => b.pictures ?? []).map((p) => p.src))], tex = all.map(formulasOf).filter(Boolean);
+    const still = () => doc === this.doc && !this.gone;
+    if (items.length) cx.spawn(async (cx) => {
+      const r = await api("pictures", { items, path, machine: this.on, home: appHome() }).catch(() => null);
+      if (!still()) return;
+      items.forEach((src, i) => this.pictures.set(src, r?.pictures[i] ?? null));
+      cx.notify();
+    });
+    if (tex.length) cx.spawn(async (cx) => {
+      try { await prepare(tex, () => cx.sleep(1)); this.need = null; } catch (e) { this.need = e.need ?? null; }
+      if (still()) cx.notify();
+    });
+  }
+  follow(link, cx) {
+    const to = lead(this.path, link), on = this.on;
+    if (to?.url) cx.open_url(to.url);
+    else if (to?.slug) {
+      const i = this.doc.list.findIndex((b) => b.slug === to.slug);
+      if (i < 0) return;
+      // Coming from below, it ends at the top of the view.
+      this.scroll.scroll_to_item(this.doc.list.length - 1);
+      cx.notify();
+      cx.timer.after(30, (cx) => { this.scroll.scroll_to_item(i); cx.notify(); });
+    } else if (to?.path) openFile(to.path, { on, line: to.line });
+    else if (to?.root) cx.spawn(async () => {
+      const r = await exec("git", ["-C", this.path.replace(/[\\/][^\\/]*$/, ""), "rev-parse", "--show-toplevel"], { on }).catch(() => null);
+      if (r?.code === 0) openFile(`${r.stdout.trim()}/${to.root}`, { on, line: to.line });
+    });
+  }
+
   goTo(line) {
     if (!this.code) return;
+    this.reading &&= false;
     const at = lineStart(this.code.value(), line);
     this.code.focus();
     this.code.set_selected_range({ start: at, end: at });
@@ -174,6 +225,7 @@ export class FileView {
       this.code.set_value(unix(text));
       const end = this.code.value().length;
       this.code.set_selected_range({ start: Math.min(at.start, end), end: Math.min(at.end, end) });
+      if (this.reading) this.preview(cx);
       cx.notify();
     });
   }
@@ -204,22 +256,26 @@ export class FileView {
   }
 
   render() {
+    begin();
     const t = theme(), name = baseName(this.path);
     const says = (text) => div().p(16).text_size(12.5).text_color(t.dim).whitespace_normal().child(text);
     return v_flex().id("tern-file").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.handle)
-      .on_size_change((s, cx) => { const z = settings()?.zoom ?? 1; this.room = { w: s.width / z, h: s.height / z }; if (this.pane) rooms.set(this.pane, this.room); if (this.picture) cx.notify(); })
+      .on_size_change((s, cx) => { const z = settings()?.zoom ?? 1; this.room = { w: s.width / z, h: s.height / z }; if (this.pane) rooms.set(this.pane, this.room); if (this.picture || this.reading) cx.notify(); })
       .on_mouse_down("left", () => { if (!this.pane) this.claim(true); })
-      .on_key_down((e, cx) => { if (/^(ctrl|cmd)-s$/.test(e.keystroke)) { this.save(cx); cx.stop_propagation(); } })
+      .on_key_down((e, cx) => { if (/^(ctrl|cmd)-s$/.test(e.keystroke)) { this.save(cx); cx.stop_propagation(); } else if (/^(ctrl|cmd)-shift-v$/.test(e.keystroke) && this.reading != null) { this.flip(cx); cx.stop_propagation(); } })
       .child(h_flex().h(34).flex_none().pl(12).pr(6).gap(7).items_center().text_size(12)
         .child(glyph(`files/${fileKind(this.path)}`, 14, t.muted)).child(div().id("file-path").flex_1().min_w(0).truncate().text_color(t.muted).tooltip(this.path ?? "").child(`${name}${this.on ? ` · ${this.on}` : ""}`))
         .when(Boolean(this.readonly), (e) => e.child(div().flex_none().text_color(t.dim).child("Read only")))
         .when(Boolean(this.saving), (e) => e.child(spinner(t.dim)))
         .when(Boolean(this.dirty && !this.saving && !this.readonly), (e) => e.child(button(t, "file-save", "Save", (cx) => this.save(cx)).h(24)))
+        .when(this.reading != null, (e) => e.child(iconButton(t, "file-flip", this.reading ? "edit" : "read", `${this.reading ? "Edit" : "Preview"} · Ctrl+Shift+V`, (cx) => this.flip(cx))))
         .child(iconButton(t, "file-copy", "copy", "Copy path", (cx) => cx.write_to_clipboard(this.path))))
       .when(Boolean(this.clash), (e) => e.child(h_flex().px(12).py(6).gap(8).flex_none().items_center().bg(t.surface).text_size(12).child(div().flex_1().min_w(0).whitespace_normal().text_color(t.blocked).child(this.clash))
         .child(button(t, "file-theirs", "Take theirs", (cx) => this.open(this.path, this.on, null, cx)).h(24)).child(button(t, "file-mine", "Keep mine", (cx) => this.save(cx, true)).h(24))))
       .when(Boolean(this.error), (e) => e.child(says(this.error)))
+      .when(Boolean(this.reading && this.need), (e) => e.child(div().flex_none().px(12).py(6).child(needs(t, this, this.need, "LaTeX math", (cx) => { this.need = this.doc = null; this.preview(cx); }))))
       .child(this.picture && this.shot ? h_flex().flex_1().min_h(0).p(16).items_center().justify_center().child(image(this.shot).w(Math.max(40, (this.room?.w ?? 400) - 32)).h(Math.max(40, (this.room?.h ?? 400) - 66)))
+        : this.code && this.reading && this.doc ? page(t, this.doc.list, { scroll: this.scroll, room: this.room?.w ?? 600, pictures: this.pictures, folds: this.folds, link: (url, cx) => this.follow(url, cx) })
         : this.code ? Editor.new(this.code).font_family(mono()).text_size(settings()?.font_size ?? 13).flex_1().min_h(0) : div().flex_1().when(Boolean(this.loading), (e) => e.p(16).child(spinner(t.dim))));
   }
 }

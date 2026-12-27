@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 const MOST = 20_000, LARGEST = 10 * 1024 * 1024, KEEP = 14 * 86_400_000;
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
@@ -99,6 +99,51 @@ export function sizeOf(b) {
   }
   if (b.toString("latin1", 8, 16) === "WEBPVP8X") return { w: 1 + b.readUIntLE(24, 3), h: 1 + b.readUIntLE(27, 3) };
   return { w: 800, h: 600 };
+}
+
+/** An SVG's own size: said, or by its viewBox. */
+function sizeOfSvg(s) {
+  const tag = /<svg\b[^>]*>/i.exec(s)?.[0] ?? "", of = (name) => { const m = new RegExp(`\\s${name}\\s*=\\s*["']\\s*([\\d.]+)(px)?\\s*["']`).exec(tag); return m ? Number(m[1]) : 0; };
+  const box = /viewBox\s*=\s*["']([^"']+)/i.exec(tag)?.[1].trim().split(/[\s,]+/).map(Number) ?? [], w = of("width"), h = of("height"), ratio = box[2] > 0 && box[3] > 0 ? box[2] / box[3] : 1;
+  return w && h ? { w, h } : w ? { w, h: w / ratio } : h ? { w: h * ratio, h } : box[2] > 0 ? { w: box[2], h: box[3] } : { w: 300, h: 150 };
+}
+const typeOf = (b) => (b.readUInt32BE(0) === 0x89504e47 ? ".png" : b.toString("latin1", 0, 3) === "GIF" ? ".gif" : b[0] === 0xff && b[1] === 0xd8 ? ".jpg" : b.toString("latin1", 8, 12) === "WEBP" ? ".webp" : /<svg\b/i.test(b.toString("utf8", 0, 2000)) ? ".svg" : null);
+
+const fetched = new Map(); // address -> {at, picture}
+/** The pictures a Markdown file at `path` names, put where the panel can show them: {pictures: [{path, w, h} | null]}. */
+export async function pictures({ items = [], path, machine = null, home }, there) {
+  if (typeof home !== "string" || !existsSync(home)) throw new Error("No home folder");
+  const dir = join(home, PICTURES);
+  mkdirSync(dir, { recursive: true });
+  const read = async (src) => {
+    if (/^https:\/\//i.test(src)) {
+      const r = await fetch(src, { signal: AbortSignal.timeout(10_000), headers: { "user-agent": "Mozilla/5.0 (compatible; herdr-tern)" } });
+      if (!r.ok || Number(r.headers.get("content-length")) > LARGEST) return null;
+      return Buffer.from(await r.arrayBuffer());
+    }
+    // A name of another computer (`\\host\x`) would sign in there just by being read.
+    if (/^[a-z][a-z0-9+.-]*:|\\|^\/\//i.test(src)) return null;
+    let file = src.split(/[?#]/)[0];
+    try { file = decodeURIComponent(file); } catch {}
+    if (/^[\\/]{2}|\\/.test(file)) return null;
+    if (machine) return file.startsWith("/") || !there ? null : there(machine, `${path.slice(0, path.lastIndexOf("/"))}/${file}`);
+    let at = dirname(path), full = resolve(at, file);
+    if (file.startsWith("/")) for (full = null; !full; at = dirname(at)) { if (existsSync(join(at, file))) full = join(at, file); else if (existsSync(join(at, ".git")) || dirname(at) === at) return null; }
+    const s = statSync(full, { throwIfNoEntry: false });
+    return s?.isFile() && s.size <= LARGEST ? readFileSync(full) : null;
+  };
+  const one = async (src) => {
+    const old = fetched.get(src);
+    if (old && Date.now() - old.at < 600_000 && existsSync(join(home, old.picture.path))) return old.picture;
+    const bytes = await read(String(src)).catch(() => null), ext = bytes?.length > 24 && bytes.length <= LARGEST ? typeOf(bytes) : null;
+    if (!ext) return null;
+    const name = createHash("sha256").update(bytes).digest("hex").slice(0, 24) + ext;
+    if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), bytes, { mode: 0o600 });
+    const picture = { path: `${PICTURES}/${name}`, ...(ext === ".svg" ? sizeOfSvg(bytes.toString("utf8")) : sizeOf(bytes)) };
+    if (/^https:/i.test(src)) { if (fetched.size > 300) fetched.clear(); fetched.set(src, { at: Date.now(), picture }); }
+    return picture;
+  };
+  return { pictures: await Promise.all(items.slice(0, 80).map(one)) };
 }
 
 let home = null, swept = false;
