@@ -98,7 +98,7 @@ Running AI coding agents inside raw terminal panes means scrolling past walls of
 - **Web, HTML & PDF Side-by-Side Panes**: Open links, local HTML reports, and sharp PDFs right beside your chat. Switch between **Reader** and rendered **Page** mode, attach pages to a chat, and watch local HTML auto-reload whenever an agent updates it.
 - **Kanban TODO Board**: A collapsible Todo / Doing / Done block above the main panes, backed by plain Markdown (`data/tern/TODO.md`). Supports `#category` color tags, due dates (`@fri`, `@+3`, calendar), subtasks, notes, drag-and-drop lanes, and **1-click Copy or Send to Agent** (chats and terminals via `hc send`).
 - **Git & Rich Diff Viewer**: Built into the right Files panel — displays HEAD status, ahead/behind counts, uncommitted files, and a lane commit graph with stage, commit, fetch, pull, push, and branch controls. Clicking any file opens a live-updating **side-by-side or unified word-level diff viewer**.
-- **Multi-Machine Resource Panel & Footer Widgets**: Added to the tab bar via `mods/tern-tabs`. Compare CPU, memory, GPU, VRAM, and network across every computer that has a Space, with 5-minute to 1-hour charts, per-core grids, disks, and busiest processes.
+- **Multi-Machine Resource Panel & Footer Widgets**: Added to the tab bar via `mods/tern-tabs`. Compare CPU, memory, GPU, VRAM, and network across every computer that has a Space, with 5-minute to 1-hour charts, per-core grids, disks, and live processes, each with its recent trend, PIDs and command line.
 - **Agent-Readable Chat Logs (`herdr-chats` skill)**: Copy `skills/herdr-chats` into `~/.claude/skills`, `~/.agents/skills`, or `~/.gemini/skills` so terminal agents can read Tern chat transcripts (read-only) via `mods/tern/read-chats.mjs`.
 
 ---

@@ -5,7 +5,7 @@ import { layout, spaces, settings, window as win, checking } from "herdr";
 import { MOD } from "./api.js";
 import { darkGround, mono, sideTheme, spinner, tint } from "./ui.js";
 import { gb } from "./widgets.js";
-import { book, gather, names, programs, watching } from "./meters.js";
+import { book, command, gather, largest, names, survey, tops, watching } from "./meters.js";
 
 const SPANS = [[5, "5 min"], [15, "15 min"], [60, "1 h"]];
 const KINDS = [["cpu", "CPU"], ["mem", "Memory"], ["gpu", "GPU"], ["vram", "VRAM"], ["down", "Down"], ["up", "Up"]];
@@ -46,28 +46,19 @@ export class MachinesView {
     this.width = 368;
     this.span = 5;
     this.kind = "cpu";
-    this.list = "cpu";
+    this.list = "cores";
     this.chosen = null; // null: the shown space's computer
     this.hover = null; // {at}: the time under the pointer, on every graph at once
-    this.tops = new Map();
+    this.open = null; // the program that is unfolded: {key, pid, command}
     if (checking()) return;
     cx.timer.every(500, (cx) => {
       if (!win()?.visible || !shows()) return;
       const name = this.name();
       watching(name);
       gather();
-      const stamp = [...book].map(([k, b]) => `${k}${b.at}${b.error ?? ""}`).join() + name;
+      survey(name);
+      const stamp = [...book].map(([k, b]) => `${k}${b.at}${b.error ?? ""}`).join() + name + tops.get(name)?.at;
       if (stamp !== this.stamp || Date.now() - (this.drawn ?? 0) > 5000) { this.stamp = stamp; this.drawn = Date.now(); cx.notify(); }
-      const top = this.tops.get(name) ?? { at: 0, asking: 0 };
-      this.tops.set(name, top);
-      if (book.get(name)?.now && Date.now() - top.at > Math.max(10_000, 8 * (top.took ?? 0)) && Date.now() - top.asking > 30_000) {
-        top.asking = Date.now();
-        cx.spawn(async (cx) => {
-          try { top.value = await programs(name); top.error = null; } catch (e) { top.error = e.message; }
-          top.took = Date.now() - top.asking; top.asking = 0; top.at = Date.now();
-          cx.notify();
-        });
-      }
     });
   }
 
@@ -119,7 +110,7 @@ export class MachinesView {
   row(t, name, top) {
     const b = book.get(name), p = b?.points.at(-1), on = this.name() === name, k = this.kind, to = Date.now(), from = to - this.span * 60_000, v = p?.[k], room = Math.max(50, this.width - 226), hot = !isRate(k) && v >= 90;
     return h_flex().id(`m-${name}`).h(34).flex_none().px(8).gap(8).items_center().rounded(8).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(on ? t.selected : t.hover)).opacity(b?.error && p ? 0.5 : 1)
-      .on_click((_e, cx) => { this.chosen = name; this.hover = null; cx.notify(); })
+      .on_click((_e, cx) => { this.chosen = name; this.hover = this.open = null; cx.notify(); })
       .child(div().id(`mn-${name}`).w(100).flex_none().truncate().text_size(12.5).text_color(on ? t.foreground : t.muted).tooltip(b?.error ? `${label(name)}: ${b.error}` : label(name)).child(label(name)))
       .child(div().relative().w(room).h(22).flex_none().overflow_hidden().child(div().absolute().left(0).right(0).bottom(0).h(1).bg(tint(t.foreground, "14"))).when(Boolean(p), (e) => e.child(this.lines(b.points.filter((x) => x.at >= from), [[(x) => x[k], hues()[0]]], from, to, room, 22, top))))
       .child(div().flex_1().min_w(0).text_right().text_size(12).font_medium().text_color(hot ? t.blocked : p ? t.foreground : t.dim).child(!p ? (b?.error ? "Offline" : "…") : v == null ? "None" : isRate(k) ? speed(v) : pct(v)));
@@ -133,11 +124,48 @@ export class MachinesView {
 
   card(t, title, side = null) { return v_flex().flex_none().p(10).gap(8).rounded(10).bg(t.surface).border_1().border_color(t.border).child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().child(title)).when(Boolean(side), (e) => e.child(side))); }
 
+  /** The busiest programs: what each uses now and how that went over two minutes. A click unfolds one. */
+  programs(t, name, n) {
+    const top = tops.get(name), kinds = [["cores", "CPU"], ["mem", "Memory"], ...(n.gpu.length && name ? [["vram", "GPU"]] : [])], kind = kinds.some(([k]) => k === this.list) ? this.list : "cores";
+    const count = n.count || 1, share = (v) => (v == null ? "–" : `${(100 * v / count).toFixed(1)}%`), fmt = kind === "cores" ? share : (v) => (v == null ? "–" : gb(v));
+    const rows = top?.rows && largest(top.rows, kind), most = Math.max(1e-9, ...(rows ?? []).map((r) => r[kind] ?? 0)), now = Date.now(), old = top?.at ? now - top.at : 0, live = !top?.error && old < 15_000;
+    const spark = this.width < 330 ? 44 : 72, state = !rows ? null : h_flex().gap(5).items_center().flex_none().text_size(10.5).text_color(t.dim).child(div().size(6).rounded(3).bg(live ? t.done ?? t.accent : t.dim)).child(live ? (this.width < 330 ? "" : "Live") : `${Math.round(old / 1000)}s ago`);
+    const line = (r) => {
+      const on = this.open?.key === r.key, own = Math.max(most * 0.15, ...r.points.filter((p) => now - p.at < 120_000).map((p) => p[kind] ?? 0));
+      return h_flex().id(`p-${r.key}`).h(26).mx(-6).px(6).gap(8).items_center().rounded(6).cursor_pointer().bg(on ? t.selected : "#00000000").hover((s) => s.bg(on ? t.selected : t.hover)).text_size(12)
+        .on_click((_e, cx) => this.unfold(cx, name, on ? null : r))
+        .child(h_flex().flex_1().min_w(0).gap(5).child(div().min_w(0).truncate().child(r.name)).when(r.count > 1, (e) => e.child(div().flex_none().text_color(t.dim).child(`×${r.count}`))))
+        .child(div().relative().w(spark).h(16).flex_none().overflow_hidden().child(this.lines(r.points.filter((p) => now - p.at < 120_000), [[(p) => p[kind], hues()[0]]], now - 120_000, now, spark, 16, own * 1.05)))
+        .child(div().w(54).flex_none().text_right().font_medium().child(fmt(r[kind])));
+    };
+    return this.card(t, "Processes", h_flex().gap(8).items_center().when(Boolean(state), (e) => e.child(state)).child(this.seg(t, "top", kinds, kind, (v) => { this.list = v; })))
+      .child(v_flex().gap(1).children(!rows ? [h_flex().gap(8).text_size(12).text_color(t.dim).child(top?.error ?? spinner(t.accent))]
+        : !rows.length ? [div().text_size(12).text_color(t.dim).child(kind === "vram" ? "No process seen using the GPU" : "None")]
+          : rows.flatMap((r) => (this.open?.key === r.key ? [line(r), this.about(t, r, share, count)] : [line(r)]))));
+  }
+
+  unfold(cx, name, r) {
+    const open = this.open = r && { key: r.key, pid: r.pid, command: undefined };
+    cx.notify();
+    if (r?.pid) cx.spawn(async (cx) => { try { open.command = await command(name, r.pid); } catch { open.command = null; } cx.notify(); });
+  }
+
+  about(t, r, share, count) {
+    const fact = (k, v) => h_flex().gap(8).text_size(11.5).child(div().w(64).flex_none().text_color(t.dim).child(k)).child(div().flex_1().min_w(0).truncate().child(v));
+    const pids = r.pids ?? (r.pid ? [r.pid] : []), more = (r.count ?? 1) - pids.length;
+    return v_flex().id("p-about").gap(4).pt(4).pb(8)
+      .child(fact("CPU", `${share(r.cores)} · ${r.cores.toFixed(2)} of ${count} cores`)).when(r.mem != null, (e) => e.child(fact("Memory", gb(r.mem)))).when(r.vram != null, (e) => e.child(fact("VRAM", gb(r.vram))))
+      .when(r.age != null, (e) => e.child(fact("Running", since(r.age)))).when(Boolean(r.user), (e) => e.child(fact("User", r.user)))
+      .when(pids.length > 0, (e) => e.child(fact("PID", pids.join(", ") + (more > 0 ? ` +${more}` : ""))))
+      .when(Boolean(this.open.command), (e) => e.child(div().pt(2).font_family(mono()).text_size(10.5).text_color(t.muted).whitespace_normal().child(this.open.command.length > 220 ? `${this.open.command.slice(0, 220)}…` : this.open.command)));
+  }
+
   detail(t, name) {
     const b = book.get(name), n = b?.now;
     if (!n) return [h_flex().p(16).gap(8).justify_center().text_color(t.dim).child(b?.error ? `Can't connect: ${b.error}` : spinner(t.accent))];
     const facts = [n.count && `${n.count} cores`, n.load && `load ${n.load.map((x) => x.toFixed(1)).join(" · ")}`, n.up && `up ${since(n.up)}`].filter(Boolean).join("  ·  ");
     const out = [this.graph(t, "cpu", "CPU", b.points, [["CPU", (p) => p.cpu]], { note: facts, tip: n.model })];
+    out.push(this.programs(t, name, n));
     if (n.cores.length > 1) {
       const room = Math.max(120, this.width - 44) + 2, rows = Math.ceil(n.cores.length * 13 / room), across = Math.ceil(n.cores.length / rows), wide = Math.min(40, Math.floor(room / across) - 2); // whole rows, none left with a single core
       out.push(this.card(t, "Use by core", div().flex_none().text_size(11).text_color(t.dim).child(`highest ${Math.max(...n.cores)}%`)).child(h_flex().w(across * (wide + 2)).flex_wrap().gap(2).children(n.cores.map((v, i) => div().id(`c-${i}`).w(wide).h(15).rounded(3).bg(tint(hues()[0], Math.round(22 + 2.33 * v).toString(16).padStart(2, "0"))).tooltip(`Core ${i}: ${v}%`)))));
@@ -148,14 +176,6 @@ export class MachinesView {
     if (b.points.some((p) => p.down != null)) out.push(this.graph(t, "net", "Network", b.points, [["Down", (p) => p.down], ["Up", (p) => p.up]], { max: null, fmt: speed }));
     if (b.points.some((p) => p.read != null)) out.push(this.graph(t, "io", "Disk", b.points, [["Read", (p) => p.read], ["Write", (p) => p.write]], { max: null, fmt: speed }));
     if (n.disks.length) out.push(this.card(t, "Disk space").children(n.disks.map((d, i) => this.bar(t, `d-${i}`, d.at, d.total - d.free, d.total, `${d.at} · ${gb(d.free)} free`))));
-    const top = this.tops.get(name), kinds = [["cpu", "CPU"], ["mem", "Memory"], ...(n.gpu.length && name ? [["gpu", "GPU"]] : [])], kind = kinds.some(([k]) => k === this.list) ? this.list : "cpu", rows = top?.value?.[kind]?.filter((x) => kind !== "cpu" || x.cores >= 0.05);
-    const most = Math.max(1e-9, ...(rows ?? []).map((r) => (kind === "cpu" ? r.cores : r.mem)));
-    out.push(this.card(t, "Processes", this.seg(t, "top", kinds, kind, (v) => { this.list = v; }))
-      .children(!rows ? [h_flex().gap(8).text_size(12).text_color(t.dim).child(top?.error ?? spinner(t.accent))] : !rows.length ? [div().text_size(12).text_color(t.dim).child(kind === "gpu" ? "No process seen using the GPU" : "None")]
-        : rows.map((r, i) => v_flex().gap(3).id(`p-${i}`).tooltip([r.name, r.pid && `PID ${r.pid}`, r.user, `${r.cores.toFixed(2)} cores`, gb(r.mem)].filter(Boolean).join(" · "))
-          .child(h_flex().gap(8).items_center().text_size(12).child(div().flex_1().min_w(0).truncate().child(r.name)).when(Boolean(r.user), (e) => e.child(div().max_w(80).truncate().flex_none().text_size(11).text_color(t.dim).child(r.user)))
-            .child(div().flex_none().font_family(mono()).text_size(11.5).text_color(t.muted).child(kind === "cpu" ? `${r.cores.toFixed(1)} cores` : gb(r.mem))))
-          .child(div().w_full().h(3).rounded(2).bg(tint(t.foreground, "10")).child(div().h(3).rounded(2).w(`${Math.max(1, 100 * (kind === "cpu" ? r.cores : r.mem) / most).toFixed(1)}%`).bg(hues()[0]))))));
     return out;
   }
 

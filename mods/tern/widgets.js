@@ -72,10 +72,16 @@ export class MeterView {
     this.overlay = p.overlay;
     if (checking()) return;
     follow(this, cx);
-    if (this.kind === "cpu" || this.kind === "mem") cx.spawn(async (cx) => {
-      try { this.top = await api("processes"); } catch { this.top = { cpu: [], mem: [] }; }
+    if (this.kind !== "cpu" && this.kind !== "mem") return;
+    const look = async (cx) => {
+      if (this.looking || !win()?.visible) return;
+      this.looking = true;
+      try { this.top = await api("processes"); } catch { this.top ??= { cpu: [], mem: [] }; }
+      this.looking = false;
       cx.notify();
-    });
+    };
+    cx.spawn(look);
+    cx.timer.every(3000, (cx) => cx.spawn(look));
   }
 
   track(t, share) { return div().w_full().h(6).rounded(3).bg(t.border).child(div().h(6).rounded(3).w(`${Math.max(0, Math.min(100, share)).toFixed(1)}%`).bg(heat(t, share))); }
@@ -89,7 +95,7 @@ export class MeterView {
       .when(i === 0, (e) => e.child(bars(t, s.history.gpu, 60, 56, 4, 1)))
       .child(h_flex().text_size(11.5).text_color(t.muted).child(div().flex_1().child("VRAM")).child(`${gb(g.used)} / ${gb(g.total)}`)).child(this.track(t, 100 * g.used / g.total))
       .when(g.temp != null, (e) => e.child(div().text_size(11.5).text_color(t.muted).child(`${g.temp}°C`)))));
-    const cpu = this.kind === "cpu", rows = this.top?.[cpu ? "cpu" : "mem"];
+    const cpu = this.kind === "cpu", rows = this.top?.[cpu ? "cpu" : "mem"].slice(0, 8);
     return root.child(cpu ? title("cpu", s.model || "CPU", `${s.cpu}%`) : title("memory", "Memory", `${Math.round(100 * s.mem.used / s.mem.total)}%`))
       .child(bars(t, s.history[cpu ? "cpu" : "mem"], 60, 56, 4, 1))
       .when(cpu, (e) => e.child(h_flex().h(22).w_full().gap(2).items_end().children(s.cores.map((v, i) => div().id(`core-${i}`).flex_1().h(Math.max(2, 22 * v / 100)).rounded(1).bg(heat(t, v)).tooltip(`Core ${i + 1}: ${v}%`)))))

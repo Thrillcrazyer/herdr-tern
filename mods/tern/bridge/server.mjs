@@ -15,7 +15,7 @@ import { fetchFile, installOn, machineOf } from "./remote.mjs";
 import { address, openPage, shotsIn, sweep } from "./page.mjs";
 import { isPdf, openPdf, paint } from "./pdf.mjs";
 import { Bots } from "./bots.mjs";
-import { stats, processes } from "./stats.mjs";
+import { stats, processes, command as commandOf } from "./stats.mjs";
 import { limits } from "./limits.mjs";
 import { install, needed } from "./setup.mjs";
 import { recall, record } from "./history.mjs";
@@ -101,7 +101,7 @@ function serve() {
       await installOn(c.machine, agent, PACKS[agent.adapter], which("hc"));
       if (c.state === "failed") c.restart();
     },
-    stats, processes, limits,
+    stats, processes, limits, command: commandOf,
     paint,
     math,
     // The to-do board follows the chat that shapes an idea: whether it waits for the person, and the plan it ended with.
