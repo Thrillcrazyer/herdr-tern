@@ -62,7 +62,7 @@ export class PageView {
   /** How the file shown stands, as text; null for what isn't a file, or isn't there just now. */
   async mark(target) {
     if (!this.machine || /^[a-z]+:\/\//i.test(target)) return (await api("stamp", { target })).mark;
-    const path = /^\//.test(target) ? target : `${this.cwd ?? "."}/${target}`;
+    const path = /^(\/|\\\\|[A-Za-z]:[\\/])/.test(target) ? target : `${this.cwd ?? "."}/${target}`;
     const r = await exec("sh", ["-c", 'stat -c "%Y:%s" "$1" 2>/dev/null || stat -f "%m:%z" "$1"', "tern", path], { on: this.machine, timeout: 10_000 });
     return r.code === 0 ? r.stdout.trim() : null;
   }

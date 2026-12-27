@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"; import { mkdtempSync, mkdirSync,
 const tmp = process.env.HERDR_TERN_HOME = mkdtempSync(join(tmpdir(), "tern-remote-"));
 const at = (f) => new URL(`../mods/tern/bridge/${f}`, import.meta.url);
 const { Chat, Agent } = await import(at("acp.mjs"));
-const { installScript, loginThere, reach, shellLine, startScript, why, words } = await import(at("remote.mjs"));
+const { installScript, isAbsoluteThere, loginThere, reach, shellLine, startScript, why, words } = await import(at("remote.mjs"));
 const fake = fileURLToPath(new URL("fake-agent.mjs", import.meta.url));
 const until = async (f, ms = 8000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error("timeout"); await new Promise((r) => setTimeout(r, 15)); } };
 test.after(() => Agent.stopAll());
@@ -53,6 +53,19 @@ test("the start script: quoting survives, stdin stays, and it says what is missi
   const go = (agent, pack) => spawnSync("sh", ["-c", shellLine(startScript(agent, pack))], { env: { ...process.env, HOME: home }, encoding: "utf8" }).status;
   mkdirSync(join(home, ".local", "bin"), { recursive: true }); writeFileSync(join(home, ".local", "bin", "tern-test-cli"), "#!/bin/sh\n", { mode: 0o755 });
   assert.equal(go({ cli: "tern-test-cli", adapter: "x" }, ["x", "1.0.0"]), 92); assert.equal(go({ cli: "no-such-agent" }), 93);
+});
+
+test("a Windows computer: its paths, and a line cmd passes on whole", () => {
+  for (const p of ["/x", "C:\\x", "d:/x", "\\\\box\\x"]) assert.equal(isAbsoluteThere(p), true, p);
+  for (const p of ["x", "./x", "a:b", "C:x"]) assert.equal(isAbsoluteThere(p), false, p);
+  const m = { target: "me@box", via: false }, line = (script) => reach({ ...m, windows: true }, script).args.at(-1);
+  assert.equal(reach(m, "true").args.at(-1), shellLine("true")); assert.notEqual(line("true"), shellLine("true"));
+  const agy = { cli: "agy", name: "Antigravity" }; // by Herdr's core there, which has the person's sign-in; elsewhere as ever
+  assert.match(startScript(agy, undefined, true), /command -v hc/); assert.doesNotMatch(startScript(agy), /\bhc\b/);
+  assert.ok(line(startScript(agy, undefined, true)).length < 8191, "cmd takes no longer line");
+  if (!sh || process.platform !== "win32") return;
+  const r = spawnSync(line("read x; for i in 1 2; do printf '%s' \"$i $x * \"; done; exit 93"), { shell: true, input: "in\n", encoding: "utf8" });
+  assert.equal(r.stdout, "1 in * 2 in * "); assert.equal(r.status, 93);
 });
 
 test("installing there: the scripts are sound, and signing in shows a code for Codex", { skip: !sh }, () => {

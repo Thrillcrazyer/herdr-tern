@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Agent, Chat, AGENTS, DATA, PACKS, available, recentAgents, which } from "./acp.mjs";
-import { fetchFile, installOn, machineOf } from "./remote.mjs";
+import { fetchFile, installOn, isAbsoluteThere, machineOf } from "./remote.mjs";
 import { address, openPage, shotsIn, stamp, sweep } from "./page.mjs";
 import { isPdf, openPdf, paint } from "./pdf.mjs";
 import { Bots } from "./bots.mjs";
@@ -213,10 +213,10 @@ function serve() {
     async page({ target, cwd, dark, home, machine }) {
       if (machine && !/^[a-z]+:\/\//i.test(target)) {
         // A file of another computer: a copy of it is shown.
-        const path = /^\//.test(target) ? target : `${cwd ?? "."}/${target}`, dir = join(DATA, "pages", createHash("sha256").update(`${machine}:${path}`).digest("hex").slice(0, 16));
+        const path = isAbsoluteThere(target) ? target : `${cwd ?? "."}/${target}`, dir = join(DATA, "pages", createHash("sha256").update(`${machine}:${path}`).digest("hex").slice(0, 16));
         const bytes = await fetchFile(machine, path, which("hc"));
         mkdirSync(dir, { recursive: true });
-        writeFileSync(target = join(dir, path.split("/").pop().replace(/[<>:"|?*\\]/g, "_")), bytes, { mode: 0o600 });
+        writeFileSync(target = join(dir, path.split(/^\//.test(path) ? "/" : /[\\/]/).pop().replace(/[<>:"|?*\\]/g, "_")), bytes, { mode: 0o600 });
       }
       if (!swept) { swept = true; sweep(shotsIn(home)).catch(() => {}); }
       const url = address(target, cwd);

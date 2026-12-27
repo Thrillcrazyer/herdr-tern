@@ -126,7 +126,7 @@ export async function pictures({ items = [], path, machine = null, home }, there
     let file = src.split(/[?#]/)[0];
     try { file = decodeURIComponent(file); } catch {}
     if (/^[\\/]{2}|\\/.test(file)) return null;
-    if (machine) return file.startsWith("/") || !there ? null : there(machine, `${path.slice(0, path.lastIndexOf("/"))}/${file}`);
+    if (machine) return file.startsWith("/") || !there ? null : there(machine, `${path.replace(path.startsWith("/") ? /\/[^/]*$/ : /[\\/][^\\/]*$/, "")}/${file}`);
     let at = dirname(path), full = resolve(at, file);
     if (file.startsWith("/")) for (full = null; !full; at = dirname(at)) { if (existsSync(join(at, file))) full = join(at, file); else if (existsSync(join(at, ".git")) || dirname(at) === at) return null; }
     const s = statSync(full, { throwIfNoEntry: false });

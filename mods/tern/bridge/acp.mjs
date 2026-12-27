@@ -43,7 +43,7 @@ export const PACKS = { "claude-agent-acp": ["@agentclientprotocol/claude-agent-a
 export function launch(id, machine = null) {
   const agent = AGENTS[id];
   if (!agent) throw new Error(`Unknown agent: ${id}`);
-  if (machine) return machineOf(machine, which("hc")).then((m) => reach(m, startScript(agent, PACKS[agent.adapter]), { ssh: which("ssh") ?? "ssh" }));
+  if (machine) return machineOf(machine, which("hc")).then((m) => reach(m, startScript(agent, PACKS[agent.adapter], m.windows), { ssh: which("ssh") ?? "ssh" }));
   const cli = which(agent.cli);
   if (!agent.adapter) {
     if (!cli) throw new Error(`${agent.cli} is not on PATH`);
