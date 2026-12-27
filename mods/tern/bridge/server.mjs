@@ -20,7 +20,7 @@ import { limits } from "./limits.mjs";
 import { install, needed } from "./setup.mjs";
 import { recall, record } from "./history.mjs";
 import { math } from "./math.mjs";
-import { find, pasted, picture, showIn } from "./files.mjs";
+import { find, pasted, picture, pictures, showIn } from "./files.mjs";
 import { cardIn, planIn } from "./plan.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -107,6 +107,7 @@ function serve() {
     stats, processes, limits, command: commandOf,
     paint,
     math,
+    pictures: (q) => pictures(q, (machine, path) => fetchFile(machine, path, which("hc"))),
     // The to-do board follows the chat that shapes an idea: whether it waits for the person, and the plan it ended with.
     plan({ key }) {
       const c = chats.get(key);
