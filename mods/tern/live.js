@@ -3,8 +3,10 @@
 // closed; here it is only drawn, and what is clicked is done by the board.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex, Popover, ScrollHandle } from "gpui-base";
-import { checking, settings, window as win } from "herdr";
-import { AGENTS, agentOf, isThere, present } from "./api.js";
+import { checking, focused, settings, window as win } from "herdr";
+import { AGENTS, agentOf, isThere, openChats, present } from "./api.js";
+import { gallop } from "./gallop.js";
+import { herdy } from "./herd.js";
 import * as jr from "./journal.js";
 import { forShort, labelOf, lightest, modelsOn, split, unread } from "./models.js";
 import { onLayout } from "./shell.js";
@@ -38,25 +40,26 @@ function thread(x, from, to) {
   return strokes.get(id);
 }
 const LEFT = 12, LINE = 17; // before the first line of a session; how high a line of a request is
+const HEAD = 26, HERDY = 24, RUNS = 32; // how high a turn's head is with its agent in it, how large that one is, and at a run
 
 export class LiveView {
   constructor(_p, cx) {
     this.width = 368;
     this.menu = null; // "models": the list of who sums up; "wipe": asks before the record goes
     this.most = null; // how many turns show, once the person wanted more
-    this.written = new Map(); // what stands for a turn: {text, since}, since when it is being written
-    this.writing = false; // is one of them being written?
+    this.written = new Map(); // what stands for a turn: {ask, n, since, waits}, since when it is being written
+    this.count = 0; // of what was written out
     this.frame = 0;
     this.drawn = null; // the Space that was drawn last
     this.along = ScrollHandle.new();
     this.latest = null; // the turn at the end when it was drawn last
     this.pinned = true; // it stays at the end, whatever is added, until the person scrolls up
+    this.marked = null; // {spot, at, place}: the turn of the chosen pane, since when, and where it was when it was brought into sight
     this.was = null; // {y, high}: where it was scrolled to when that was last looked at
     if (checking()) return;
     // The board tells nobody when it has read something.
     cx.timer.every(500, (cx) => { if (!win()?.visible || !this.onScreen()) return; const now = this.facts(); if (now !== this.had) { this.had = now; cx.notify(); } });
     cx.timer.every(150, (cx) => { if (win()?.visible && this.onScreen()) this.pin(cx); });
-    cx.timer.every(60, (cx) => { if (!this.writing || this.inking) return; this.inking = true; cx.spawn(async (cx) => { try { while (this.writing) { this.writing = false; this.frame++; cx.notify(); await cx.sleep(33); } } finally { this.inking = false; } }); });
   }
 
   isAtEnd() { const o = this.along; return o.offset().y + o.viewport_size().height >= o.content_size().height - 24; }
@@ -68,7 +71,7 @@ export class LiveView {
     else if (this.pinned) { this.along.scroll_to_item(this.endAt ?? 1); this.frame++; cx.notify(); }
   }
   /** Each time it is opened it shows the end. */
-  onScreen() { const on = onLayout("live"); if (on && !this.open) { this.pinned = true; this.was = this.latest = null; } this.open = on; return on; }
+  onScreen() { const on = onLayout("live"); if (on && !this.open) { this.pinned = true; this.was = this.latest = this.marked = null; } this.open = on; return on; }
   topic() { return theBoard()?.space ?? null; }
   wake(cx) { this.menu = this.most = null; cx.notify(); }
   facts() {
@@ -76,16 +79,26 @@ export class LiveView {
     const { ai, sum, hideDone } = prefs(), end = b.board.lanes[t9.doneLane(b.board)].cards;
     return JSON.stringify([b.space, b.journal?.sessions, b.followed().map((c) => [t9.link(c).id, plainOf(c), b.live.get(t9.link(c).id), end.includes(c)]), [...b.summing], b.sumFailed, b.tracking(), ai, sum, hideDone, Math.floor(Date.now() / 60_000)]);
   }
-  reads() { return this.onScreen() ? `${this.facts()}|${this.menu}|${this.most}|${this.frame}|${this.width}|${this.menu ? JSON.stringify(modelsOn(null)) : ""}` : ""; }
+  /** The pane that has the keyboard: its terminal, or the chat in it. */
+  chosen() { const f = focused(); return !f?.pane ? null : { tab: f.tab, terminal: f.terminal, chat: f.terminal ? null : openChats().find((c) => c.pane === f.pane)?.key ?? null }; }
+  reads() { return this.onScreen() ? `${this.facts()}|${JSON.stringify(this.chosen())}|${this.menu}|${this.most}|${this.frame}|${this.width}|${this.menu ? JSON.stringify(modelsOn(null)) : ""}` : ""; }
 
   setAi(cx, ai) { const b = theBoard(); if (b) b.setAi(cx, ai); cx.notify(); }
 
-  /** What stands for a turn. A new request is written out as it was put, and so is its title once it takes that one's place. */
-  write(key, text, fresh) {
+  /** What stands for a turn, in its lines. A new request is written out as it was put, and so is its title once it takes that one's place:
+   *  each line is uncovered from the left, by GPUI itself. Here it is drawn only twice for that: covered, and on its way. */
+  write(cx, key, ask, text, fresh, cells, room) {
     let w = this.written.get(key);
-    if (w?.text !== text) this.written.set(key, w = { text, since: w || fresh ? Date.now() : 0 });
-    const now = jr.writing(text, Date.now() - w.since); if (now.more) this.writing = true;
-    return now.text;
+    if (w?.ask !== ask) {
+      const goes = Boolean(w || fresh);
+      this.written.set(key, w = { ask, n: ++this.count, since: goes ? Date.now() : 0, waits: goes });
+      if (goes) { const mine = w; cx.timer.after(0, (cx) => { mine.waits = false; mine.since = Date.now(); cx.notify(); }); }
+    }
+    if (!w.since) return text;
+    const { lines, take, end } = jr.writing(text, cells);
+    if (!w.waits && Date.now() - w.since > end + 100) { w.since = 0; return text; }
+    return v_flex().children(lines.map((l, i) => div().id(`ink-${w.n}-${i}`).h(LINE).flex_none().overflow_hidden().w(w.waits ? 0 : room)
+      .transition("width", w.waits ? { duration: 0 } : { duration: take, delay: l.delay, easing: "linear" }).child(div().w(room).whitespace_nowrap().child(l.text))));
   }
 
   /** A turn's steps show over the board; without a board on screen its agent does. */
@@ -93,7 +106,7 @@ export class LiveView {
     theBoard()?.later((cx) => { const b = theBoard(); if (!onLayout("todo")) return b.goTo(cx, card); if (prefs().folded) b.fold(cx, false); b.openFlow(cx, card, at); });
   }
 
-  render() {
+  render(cx) {
     const t = sideTheme(), b = theBoard(), root = v_flex().id("tern-live").size_full().text_size(12).text_color(t.foreground).on_size_change((s, cx) => { const w = Math.round(s.width / zoomOf()); if (w !== this.width) { this.width = w; cx.notify(); } });
     if (!b) return root;
     const all = b.followed(), cards = new Map(all.map((c) => [t9.link(c).id, c])), on = b.tracking(), states = all.map((c) => b.live.get(t9.link(c).id)), works = states.filter((x) => x === "working").length, needs = states.filter((x) => x === "needs").length;
@@ -116,7 +129,7 @@ export class LiveView {
     const says = ({ id, turn: x }) => { const works = x.state === "working", needs = works && b.live.get(id) === "needs"; return { works, needs, titled: !works && ai && Boolean(x.sum?.ask), ask: jr.askOf(x, ai && !works), got: needs ? "Needs you" : works ? "" : jr.gotOf(x, ai) }; };
     const wide = Math.max(200, this.width), dayOf = (ms) => t9.dayOf(new Date(ms)), most = this.most ?? jr.SHOWN, lanes = jr.layout(sessions, dayOf, { most }).lanes, left = LEFT + lanes * jr.LANE + 20, room = wide - left - 25;
     const cells = Math.floor(room / (12.5 * 0.6)), asks = new Map(), askOf = (x) => { if (!asks.has(x.turn)) { const s = says(x); asks.set(x.turn, jr.folded(s.ask, cells, s.works ? 4 : 2)); } return asks.get(x.turn); }, rowsOf = (x) => askOf(x).n;
-    const f = jr.layout(sessions, dayOf, { most, high: (x) => 24 + rowsOf(x) * LINE + (says(x).got ? 16 : 0) + (says(x).works ? 16 : 14) });
+    const f = jr.layout(sessions, dayOf, { most, high: (x) => (x.lead || says(x).works ? 32 : 28) + rowsOf(x) * LINE + (says(x).got ? 16 : 0) + (says(x).works ? 16 : 14) });
     const dark = bright(t.background) ? 1 : 0, inks = [t.accent, ...HUES.map((h) => h[dark])], inkOf = (x) => inks[x.hue % inks.length], at = (x) => LEFT + x.lane * jr.LANE + 5, today = dayOf(Date.now()), body = div().relative().w(wide).h(f.height).flex_none();
     // The lines first, all under the words. Each session's goes on faintly from turn to turn; a turn's own part is one stroke with its dot.
     const dotAt = left - 12, turns = f.rows.filter((r) => r.turn), inkNow = (r) => { const s = says(r); return s.needs ? t.blocked : s.works ? t.working : inkOf(r); };
@@ -126,19 +139,23 @@ export class LiveView {
       body.child(window.paint_path(stroke(x, dotAt, y, end), ink).absolute().top(0).left(0).size_full());
       body.child(window.paint_path(cap(x, end), ink).absolute().top(0).left(0).size_full());
     }
+    const mine = jr.chosen(f.rows, all.map((c) => t9.link(c)), this.chosen());
     for (const r of f.rows) {
       if (!r.turn) { body.child(h_flex().absolute().left(left + 8).right(14).top(r.y).h(r.h).gap(10).items_center().text_size(10).font_medium().text_color(t.dim).child(div().flex_none().child(r.day ? t9.dueLabel(r.day, today).text : "Earlier")).child(div().flex_1().h(1).bg(tint(t.foreground, "12")))); continue; }
-      const c = cards.get(r.id), x = r.turn, s = says(r), over = end.includes(c), own = inkOf(r), ground = s.needs ? t.blocked : s.works ? t.working : own, y = r.y + jr.DOT, took = x.old ? "" : s.works ? ago(Date.now() - x.at) : x.till > x.at ? ago(x.till - x.at) : "";
+      const c = cards.get(r.id), x = r.turn, s = says(r), over = end.includes(c), own = inkOf(r), ground = s.needs ? t.blocked : s.works ? t.working : own, y = r.y + jr.DOT, who = agentOf(t9.link(c).who), shows = r.lead || s.works, took = x.old ? "" : s.works ? ago(Date.now() - x.at) : x.till > x.at ? ago(x.till - x.at) : "";
       // Only what is at work has a frame; the rest is words.
-      body.child(v_flex().id(`turn-${r.id}-${x.at}-${r.y}`).absolute().left(left).top(r.y).w(wide - left - 8).h(r.h - 6).pt(5).px(8).gap(1).rounded(8).cursor_pointer()
+      body.child(v_flex().id(`turn-${r.id}-${x.at}-${r.y}`).absolute().left(left).top(r.y).w(wide - left - 8).h(r.h - 6).pt(shows ? 5 : 9).px(8).gap(1).rounded(8).cursor_pointer()
+        .when(r === mine, (e) => e.bg(tint(ground, "2e"))) // what was asked last in the chosen pane
         .when(s.works, (e) => e.border_1().border_color(tint(ground, "90")).hover((h) => h.bg(tint(ground, "14")))).when(!s.works, (e) => e.hover((h) => h.bg(tint(t.foreground, "0c"))))
         .tooltip(`${plainOf(c)}${x.old ? "" : `  ${clock(x.at)}${x.till ? `–${clock(x.till)}` : ""}`}\n${x.ask}`).on_click(() => this.look(c, x.old ? null : x.at))
-        .child(h_flex().h(18).w_full().flex_none().gap(6).items_center().text_size(10).text_color(t.dim)
+        .child(h_flex().h(shows ? HEAD : 18).w_full().flex_none().gap(6).items_center().text_size(10).text_color(t.dim)
           .when(!x.old, (e) => e.child(div().flex_none().child(clock(x.at))))
-          .when(r.lead, (e) => e.child(mark(t, agentOf(t9.link(c).who), 12, null)).child(div().min_w(0).truncate().text_color(tint(own, "d8")).child(plainOf(c))))
+          // At work it runs, and when it waits for an answer it stands and looks at the person.
+          .when(shows, (e) => e.child(s.works && !s.needs && herdy(who.icon) ? div().flex_none().my((HEAD - RUNS) / 2).child(gallop(herdy(who.icon), RUNS, `${r.id}${x.at}`)) : mark(t, who, who.icon ? HERDY : 14, s.needs ? "blocked" : null)))
+          .when(r.lead, (e) => e.child(div().min_w(0).truncate().text_color(tint(own, "d8")).child(plainOf(c))))
           .child(div().flex_1())
           .when(Boolean(took), (e) => e.child(div().flex_none().when(s.works, (y) => y.font_medium().text_color(ground)).child(took))))
-        .child(div().w_full().flex_none().h(rowsOf(r) * LINE - 2).mb(2).overflow_hidden().whitespace_normal().text_size(12.5).line_height(LINE / 12.5).when(s.titled, (e) => e.font_medium()).text_color(over ? t.muted : t.foreground).child(this.write(`${r.id}|${x.at}|${x.ask}`, askOf(r).text, s.works && this.drawn === b.space)))
+        .child(div().w_full().flex_none().h(rowsOf(r) * LINE - 2).mb(2).overflow_hidden().whitespace_normal().text_size(12.5).line_height(LINE / 12.5).when(s.titled, (e) => e.font_medium()).text_color(over ? t.muted : t.foreground).child(this.write(cx, `${r.id}|${x.at}|${x.ask}`, s.ask, askOf(r).text, s.works && this.drawn === b.space, cells, room)))
         .when(Boolean(s.got), (e) => e.child(div().w_full().truncate().text_size(10.5).text_color(s.needs || x.state === "error" ? t.blocked : t.dim).child(plainly(s.got)))));
       // The dot, where the line comes to the words: full for a session's latest, and it breathes while that is at work.
       if (s.works) body.child(div().absolute().left(dotAt - 10).top(y - 10).size(20).rounded(10).bg(tint(ground, "50")).loop("opacity", { from: 1, to: 0.1, period: 2400 }));
@@ -150,9 +167,16 @@ export class LiveView {
     if (latest !== this.latest) this.pinned = true; // what is new is shown
     if (latest && this.pinned) this.along.scroll_to_item(this.endAt);
     this.latest = latest;
+    // Another pane was chosen: its turn comes into sight, and the end is let go for that.
+    const spot = mine ? `${b.space}|${mine.id}|${mine.turn.at}` : null;
+    // For a moment more it is held there, as the record may still be coming in.
+    if (spot !== this.marked?.spot) this.marked = spot ? { spot, at: Date.now(), place: null } : null;
+    const place = mine ? `${mine.y} ${f.height}` : null;
+    if (spot && spot !== latest && place !== this.marked.place && Date.now() - this.marked.at < 3000) { this.marked.place = place; this.pinned = false; this.along.scroll_to_item(this.endAt + 1); }
     return root.child(div().id("live-scroll").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.along)
       .when(f.more > 0, (e) => e.child(h_flex().id("live-more").h(30).flex_none().pl(left + 6).items_center().cursor_pointer().text_size(11).text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.most = most + jr.SHOWN; cx.notify(); }).child(`${f.more} earlier`)))
-      .child(f.rows.length ? body : empty("All of it is done, and what is done is hidden")).child(div().h(6).flex_none())); // the end, to scroll to
+      .child(f.rows.length ? body : empty("All of it is done, and what is done is hidden")).child(div().h(6).flex_none()) // the end, to scroll to
+      .child(div().absolute().left(0).w(1).top((mine?.y ?? 0) + (f.more > 0 ? 30 : 0)).h(mine?.h ?? 1))); // where the chosen pane's turn is, to scroll to
   }
 
   asksWipe(t, b, all) {
