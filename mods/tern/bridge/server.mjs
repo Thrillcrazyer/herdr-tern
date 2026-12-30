@@ -17,6 +17,7 @@ import { isPdf, openPdf, paint } from "./pdf.mjs";
 import { Bots } from "./bots.mjs";
 import { stats, processes, command as commandOf } from "./stats.mjs";
 import { limits } from "./limits.mjs";
+import { digest } from "./digest.mjs";
 import { install, needed } from "./setup.mjs";
 import { recall, record } from "./history.mjs";
 import { math } from "./math.mjs";
@@ -104,7 +105,7 @@ function serve() {
       await installOn(c.machine, agent, PACKS[agent.adapter], which("hc"));
       if (c.state === "failed") c.restart();
     },
-    stats, processes, limits, command: commandOf,
+    stats, processes, limits, digest, command: commandOf,
     paint,
     math,
     pictures: (q) => pictures(q, (machine, path) => fetchFile(machine, path, which("hc"))),
