@@ -3,7 +3,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, props, closeOverlay, theme, keys, window, terminals, panes } from "herdr";
-import { AGENTS, agentIcon, agentIn, chatBeside } from "./chat.js";
+import { agentIcon, agentIn, agentsFor, chatBeside, lookAgents } from "./chat.js";
 
 function items(p) {
   p = p ?? {};
@@ -111,6 +111,7 @@ export class Menu {
     this.at = 0;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    lookAgents(cx);
   }
 
   choose(i, agent) {
@@ -158,7 +159,7 @@ export class Menu {
             .on_click(() => this.choose(i))
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))
-            .when(it[1] === "chat", el => el.child(h_flex().flex_none().gap(2).children(AGENTS.map(a => h_flex().id(`chat-${a.id}`).size(24).items_center().justify_center().rounded(6)
+            .when(it[1] === "chat", el => el.child(h_flex().flex_none().gap(2).children(agentsFor(it[2].pane).map(a => h_flex().id(`chat-${a.id}`).size(24).items_center().justify_center().rounded(6)
               .bg(a === agentIn(it[2].pane) ? t.hover : "#00000000").hover(s => s.bg(t.selected)).tooltip(`Chat with ${a.name}`)
               .on_click((_e, cx) => { cx.stop_propagation(); this.choose(i, a); }).child(agentIcon(a, 14))))))
             .when(it[1] !== "chat", el => el.child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2]))))),
@@ -169,19 +170,19 @@ export class Menu {
 
 /** Which agent to chat with: the header button's right click. */
 export class Picker {
-  constructor(cx) { this.at = AGENTS.indexOf(agentIn(props().pick)); this.handle = cx.focus_handle(); this.handle.focus(); }
+  constructor(cx) { this.at = Math.max(0, agentsFor(props().pick).indexOf(agentIn(props().pick))); this.handle = cx.focus_handle(); this.handle.focus(); lookAgents(cx); }
   choose(a) { const { pick, overlay } = props(); closeOverlay(overlay); chatBeside(pick, a); }
   render() {
-    const t = theme();
+    const t = theme(), list = agentsFor(props().pick);
     return v_flex().id("chat-agents").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {
-        if (e.key === "down" || e.key === "up") this.at = (this.at + (e.key === "down" ? 1 : AGENTS.length - 1)) % AGENTS.length;
-        else if (e.key === "enter") return this.choose(AGENTS[this.at]);
+        if (e.key === "down" || e.key === "up") this.at = (this.at + (e.key === "down" ? 1 : list.length - 1)) % list.length;
+        else if (e.key === "enter") return list[this.at] && this.choose(list[this.at]);
         else if (e.key === "escape") return closeOverlay(props().overlay);
         else return;
         cx.notify();
       })
-      .children(AGENTS.map((a, i) => h_flex().id(`pick-${a.id}`).h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+      .children(list.map((a, i) => h_flex().id(`pick-${a.id}`).h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
         .on_click(() => this.choose(a)).child(agentIcon(a, 14)).child(a.name)));
   }
 }

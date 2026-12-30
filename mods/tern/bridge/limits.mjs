@@ -104,5 +104,5 @@ async function look(k) {
 /** What is known now, at once; what has grown old is asked again meanwhile. `fresh`: the person wants it now. */
 export function limits({ fresh = false } = {}) {
   for (const k of Object.values(known)) if (!k.busy && Date.now() - k.tried > (fresh ? 3000 : k.failed ? FAILED : EVERY)) look(k);
-  return { agents: Object.values(known).filter((k) => !k.missing).map(({ id, windows, account, at, failed, busy }) => ({ id, windows, account, at, failed, busy })) };
+  return { agents: Object.values(known).filter((k) => !k.missing && (k.tried || which(k.id))).map(({ id, windows, account, at, failed, busy }) => ({ id, windows, account, at, failed, busy })) };
 }

@@ -2,9 +2,10 @@
 // The person writes the details here; they are the card's notes. The board (todo.js) starts it.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { checking, closeOverlay, knownAgents, machines, openOverlay, pickFolder, setShared, shared, theme } from "herdr";
-import { MOD, agentOf } from "./api.js";
-import { AGENTS_FOR, STAGES, folders, probe } from "./stack.js";
+import { checking, closeOverlay, machines, openOverlay, pickFolder, setShared, shared, theme } from "herdr";
+import { AGENTS, MOD, agentOf, isThere, lookAgents, present } from "./api.js";
+import { usual } from "./present.js";
+import { STAGES, folders, probe } from "./stack.js";
 import { button, glyph, mark, spinner, tint } from "./ui.js";
 
 const CLEAR = "#00000000", ORDER = "tern.stack.order";
@@ -17,9 +18,8 @@ export class SetupView {
     this.p = p;
     this.overlay = p.overlay;
     this.machine = p.machine ?? null;
-    this.agent = p.agent ?? "claude";
+    this.want = p.agent ?? "claude";
     this.found = null; // what is in the folder: {good, warn, text}; null: being looked at
-    this.has = null; // the agents installed there; null: not known
     this.asked = 0;
     this.folder = InputState.new({ placeholder: "/path/to/the/code, or ~/code", value: p.folder ?? "" });
     this.notes = TextareaState.new({ placeholder: "What should it do, and why?\nWhat must stay as it is?\nWhich files or examples matter?\nHow do you tell that it's done?\n\nWhat you leave open, the design stage asks you.", value: p.notes ?? "" });
@@ -27,8 +27,11 @@ export class SetupView {
     if (checking()) return;
     this.notes.focus();
     this.look(cx, 0);
-    this.installed(cx);
+    lookAgents(cx, this.machine);
   }
+
+  /** The one picked, or another where that one isn't installed. */
+  get agent() { return usual(AGENTS, this.want, this.machine); }
 
   look(cx, wait) {
     const n = ++this.asked, on = this.machine;
@@ -41,22 +44,12 @@ export class SetupView {
       if (n === this.asked) { this.found = found; cx.notify(); }
     });
   }
-  installed(cx) {
-    const on = this.machine;
-    this.has = null;
-    cx.spawn(async (cx) => {
-      const all = await knownAgents({ on }).catch(() => null);
-      if (on !== this.machine || !all) return;
-      this.has = new Set(all.filter((a) => a.installed).map((a) => (a.key === "antigravity" ? "agy" : a.key)));
-      cx.notify();
-    });
-  }
   go(cx, name) {
     if (name === this.machine) return;
     this.machine = name;
     this.folder.set_value(folders(this.p.records ?? [], name)[0]?.folder ?? "");
     this.look(cx, 0);
-    this.installed(cx);
+    lookAgents(cx, this.machine);
   }
   leave(start) {
     setShared(ORDER, { card: this.p.card, notes: this.notes.value(), start, machine: this.machine, folder: this.folder.value().trim(), agent: this.agent });
@@ -64,7 +57,7 @@ export class SetupView {
   }
 
   render() {
-    const t = theme(), ready = this.found?.good === true && this.has?.has(this.agent) !== false;
+    const t = theme(), ready = this.found?.good === true && isThere(this.agent, this.machine);
     const label = (s) => div().text_size(12).text_color(t.muted).child(s), part = (s, ...e) => v_flex().gap(6).child(label(s)).children(e);
     const pill = (id, on, act) => h_flex().id(id).h(28).px(10).gap(7).flex_none().items_center().rounded(8).cursor_pointer().text_size(12).border_1().border_color(on ? t.accent : t.border).bg(on ? tint(t.accent, "1f") : CLEAR).hover((s) => s.bg(on ? tint(t.accent, "2b") : t.hover)).on_click((_e, cx) => { act(cx); cx.notify(); });
     const all = [{ name: null, layout: "ready" }, ...machines().filter((m) => m.name != null)], near = folders(this.p.records ?? [], this.machine).slice(0, 6);
@@ -79,8 +72,8 @@ export class SetupView {
             .when(this.machine == null, (e) => e.child(button(t, "setup-pick", "Choose", (cx) => cx.spawn(async (cx) => { const d = await pickFolder({ prompt: "Work here" }).catch(() => null); if (d) { this.folder.set_value(d); this.look(cx, 0); } })))),
           h_flex().flex_wrap().gap(5).children(near.map((x, n) => h_flex().id(`near-${n}`).h(22).px(8).gap(5).items_center().rounded(11).cursor_pointer().text_size(10.5).bg(tint(t.foreground, "14")).text_color(t.muted).hover((s) => s.bg(t.hover)).tooltip(x.folder).on_click((_e, cx) => { this.folder.set_value(x.folder); this.look(cx, 0); }).child(glyph(x.branch ? "branch" : "space", 10, t.dim)).child(div().max_w(170).truncate().child(x.name)))),
           h_flex().min_h(16).gap(6).items_center().text_size(11.5).text_color(!this.found ? t.dim : !this.found.good ? t.blocked : this.found.warn ? t.working : t.dim).when(!this.found, (e) => e.child(spinner(t.dim, 10))).child(div().flex_1().min_w(0).whitespace_normal().child(this.found?.text ?? "Looking…"))))
-        .child(part("Agent", h_flex().gap(6).children(AGENTS_FOR.map((id) => { const no = this.has?.has(id) === false; return pill(`by-${id}`, id === this.agent, () => { this.agent = id; }).flex_1().justify_center().when(no, (e) => e.opacity(0.5).tooltip("Not installed there")).child(mark(t, agentOf(id), 14)).child(agentOf(id).name); })),
-          ...(this.has?.has(this.agent) === false ? [div().text_size(11.5).text_color(t.blocked).child(`${agentOf(this.agent).name} isn't installed ${this.machine ? `on ${this.machine}` : "here"}.`)] : [])))
+        .child(part("Agent", h_flex().gap(6).children(present(AGENTS, this.machine).map((a) => pill(`by-${a.id}`, a.id === this.agent, () => { this.want = a.id; }).flex_1().justify_center().child(mark(t, a, 14)).child(a.name))),
+          ...(!isThere(this.agent, this.machine) ? [div().text_size(11.5).text_color(t.blocked).child(`${agentOf(this.agent).name} isn't installed ${this.machine ? `on ${this.machine}` : "here"}.`)] : [])))
         .child(part("Details", div().w_full().h(170).px(11).py(8).rounded(9).bg(t.background).border_1().border_color(t.border).child(Textarea.new(this.notes).size_full().text_size(12.5).text_color(t.foreground)),
           ...(this.p.subs ? [div().text_size(11.5).text_color(t.dim).child(this.p.subs === 1 ? "The card's open subtask goes along." : `The card's ${this.p.subs} open subtasks go along.`)] : []))))
       .child(h_flex().flex_none().px(18).py(12).gap(8).items_center().border_t_1().border_color(t.border)

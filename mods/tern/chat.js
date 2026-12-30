@@ -3,7 +3,7 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea, ScrollHandle, Input } from "gpui-base";
 import { theme, settings, window as win, focused, panes, notify, run, exec, setShared, checking, home, appHome } from "herdr";
-import { AGENTS, agentOf, announce, api, arrived, baseName, drafts, elsewhere, gather, join, leave, next, openChat, openPage, newKey, ownPane, rooms, openTerminal, pickPages } from "./api.js";
+import { agentOf, announce, api, arrived, baseName, drafts, elsewhere, forChat, gather, join, leave, lookAgents, next, openChat, openPage, newKey, ownPane, rooms, openTerminal, pickPages } from "./api.js";
 import { botFace, openBot } from "./bots.js";
 import { button, chip, compact, duration, glyph, iconButton, mark, mono, needs, spinner, tint } from "./ui.js";
 import { swatch } from "./palette.js";
@@ -447,7 +447,7 @@ export class ChatView {
       .when(this.width >= 340 && this.entries.size > 0, (e) => e.child(iconButton(t, "find", "search", "Find in this chat, or copy all of it (Ctrl+F)", (cx) => openFind(this, cx), { on: this.menu === "find" })))
       .when(Boolean(h?.canList) && this.width >= 250, (e) => e.child(iconButton(t, "history", "history", "Past chats", (cx) => this.history(cx), { on: this.menu === "history" })))
       .when(this.width >= 215, (e) => e.child(iconButton(t, "new", "plus", "New chat", (cx) => startNew(this, cx), { disabled: h?.state === "starting" })))
-      .when(this.width >= 180, (e) => e.child(iconButton(t, "beside", "columns", "Open a chat, terminal or PDF beside this", (cx) => { this.menu = this.menu === "beside" ? null : "beside"; cx.notify(); }, { on: this.menu === "beside" })))
+      .when(this.width >= 180, (e) => e.child(iconButton(t, "beside", "columns", "Open a chat, terminal or PDF beside this", (cx) => { lookAgents(cx); this.menu = this.menu === "beside" ? null : "beside"; cx.notify(); }, { on: this.menu === "beside" })))
       .when(this.width >= 400, (e) => e.child(iconButton(t, "page", "globe", "Open HTML or PDF", () => openPage("", { from: newKey(), cwd: this.cwd, machine: this.machine }))))
       .child(iconButton(t, "end", "close", "End chat (it stays in Past chats)", (cx) => this.end(cx)));
   }
@@ -708,7 +708,7 @@ export class ChatView {
   options(t, h) {
     if (this.menu === "beside") {
       const others = elsewhere().length;
-      return this.list(t, [...AGENTS.map((a) => ({ id: a.id, name: a.name, note: `New chat in ${baseName(this.cwd)}`, pick: (cx) => { this.menu = null; cx.notify(); openChat(a.id, "grid", this); } })),
+      return this.list(t, [...forChat(this.machine).map((a) => ({ id: a.id, name: a.name, note: `New chat in ${baseName(this.cwd)}`, pick: (cx) => { this.menu = null; cx.notify(); openChat(a.id, "grid", this); } })),
         { id: "terminal", name: "Terminal", note: "New terminal beside this", pick: (cx) => { this.menu = null; cx.notify(); openTerminal("grid"); } },
         { id: "page", name: "PDF · HTML", note: "Choose a file to open beside this", pick: (cx) => { this.menu = null; cx.notify(); cx.spawn(async (cx) => { try { await pickPages("grid", this.key); } catch (e) { this.problem = e.message; cx.notify(); } }); } },
         ...(others ? [{ id: "gather", name: "Gather chats from other tabs", note: `${others}`, pick: (cx) => { this.menu = null; cx.notify(); gather(); } }] : [])]);

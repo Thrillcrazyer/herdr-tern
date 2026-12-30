@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { closeOverlay, setShared, checking } from "herdr";
-import { AGENTS, PLACES, api, baseName, here, openChat, openPage, placeNow } from "./api.js";
+import { PLACES, api, baseName, forChat, here, lookAgents, openChat, openPage, placeNow } from "./api.js";
 import { button, glyph, iconButton, mark, needs, sideTheme, tint } from "./ui.js";
 
 export class LaunchView {
@@ -20,7 +20,10 @@ export class LaunchView {
     this.handle.focus();
     if (checking()) return;
     this.look(cx);
+    if (!this.spot.machine) lookAgents(cx);
   }
+
+  list() { return forChat(this.spot.machine); }
 
   look(cx) {
     cx.spawn(async (cx) => {
@@ -35,20 +38,22 @@ export class LaunchView {
 
   start(agent) { closeOverlay(this.overlay); openChat(agent.id, this.where, this.spot); }
   /** Several at once, on one screen. */
-  startAll() { closeOverlay(this.overlay); for (const a of AGENTS) for (let i = 0; i < (this.counts[a.id] ?? 0); i++) openChat(a.id, "grid", this.spot); }
+  startAll() { closeOverlay(this.overlay); for (const a of this.list()) for (let i = 0; i < (this.counts[a.id] ?? 0); i++) openChat(a.id, "grid", this.spot); }
   count(id, by, cx) { this.counts[id] = Math.max(0, Math.min(6, (this.counts[id] ?? 0) + by)); cx.notify(); }
   page() { const url = this.url.value().trim(); if (!url) return; closeOverlay(this.overlay); openPage(url, { cwd: this.spot.cwd, machine: this.spot.machine, where: this.where === "grid" ? "right" : this.where }); }
 
   render() {
-    const t = sideTheme();
-    const total = Object.values(this.counts).reduce((a, b) => a + b, 0);
+    const t = sideTheme(), list = this.list();
+    const total = list.reduce((n, a) => n + (this.counts[a.id] ?? 0), 0);
+    this.at = Math.max(0, Math.min(this.at, list.length - 1));
     return v_flex().size_full().p(14).gap(10).bg(t.popover).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % AGENTS.length;
-        else if (e.key === "up") this.at = (this.at + AGENTS.length - 1) % AGENTS.length;
-        else if (/^[1-3]$/.test(e.key) && this.handle.is_focused?.() !== false && !this.url.value()) return this.start(AGENTS[e.key - 1]);
-        else if (e.key === "enter" && !this.url.value()) return total ? this.startAll() : this.start(AGENTS[this.at]);
-        else if ((e.key === "right" || e.key === "left") && !this.url.value()) return this.count(AGENTS[this.at].id, e.key === "right" ? 1 : -1, cx);
+        if (!list.length) return;
+        if (e.key === "down") this.at = (this.at + 1) % list.length;
+        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
+        else if (/^[1-3]$/.test(e.key) && this.handle.is_focused?.() !== false && !this.url.value()) return list[e.key - 1] && this.start(list[e.key - 1]);
+        else if (e.key === "enter" && !this.url.value()) return total ? this.startAll() : this.start(list[this.at]);
+        else if ((e.key === "right" || e.key === "left") && !this.url.value()) return this.count(list[this.at].id, e.key === "right" ? 1 : -1, cx);
         else return;
         cx.notify();
       })
@@ -60,7 +65,7 @@ export class LaunchView {
             .on_click((_e, cx) => { this.where = id; setShared("tern.place", id); cx.notify(); }).child(label)))))
       .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(glyph("terminal", 12, t.dim)).child(div().flex_none().max_w("60%").truncate().text_color(t.foreground).child(baseName(this.cwd) || this.cwd))
         .child(div().id("launch-cwd").flex_1().min_w(0).truncate().tooltip(this.cwd).child(this.spot.machine || "This computer")))
-      .child(v_flex().gap(4).children(AGENTS.map((a, i) => h_flex().id(`agent-${a.id}`).h(48).px(12).gap(12).items_center().rounded(10).cursor_pointer()
+      .child(v_flex().gap(4).children(list.map((a, i) => h_flex().id(`agent-${a.id}`).h(48).px(12).gap(12).items_center().rounded(10).cursor_pointer()
         .border_1().border_color(i === this.at ? t.accent : t.border).bg(i === this.at ? tint(t.accent, "14") : t.surface).hover((s) => s.bg(t.hover))
         .on_click(() => this.start(a))
         .child(mark(t, a, 22))
@@ -69,6 +74,7 @@ export class LaunchView {
         .child(h_flex().flex_none().gap(2).items_center().text_size(12.5)
           .when(this.counts[a.id] > 0, (e) => e.child(iconButton(t, `less-${a.id}`, "minus", "One fewer", (cx) => this.count(a.id, -1, cx))).child(div().w(16).text_center().font_medium().child(String(this.counts[a.id]))))
           .child(iconButton(t, `plus-${a.id}`, "plus", "Open several: one more", (cx) => this.count(a.id, 1, cx)))))))
+      .when(!list.length, (e) => e.child(div().text_size(12).text_color(t.dim).whitespace_normal().child("Neither Claude Code, Codex nor Antigravity is installed on this computer.")))
       .when(total > 0, (e) => e.child(h_flex().items_center().gap(10).child(div().flex_1().text_size(12).text_color(t.dim).child("Side by side in one tab")).child(button(t, "start-all", `Open ${total}`, () => this.startAll(), { primary: true, iconName: "columns" }))))
       .when(Boolean(this.error), (e) => e.child(div().text_size(12).text_color(t.blocked).child(this.error)))
       .children((this.needed ?? []).slice(0, 1).map((n) => needs(t, this, n.id, n.label, (cx) => this.look(cx))))
