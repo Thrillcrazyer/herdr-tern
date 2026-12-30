@@ -1,10 +1,14 @@
-// Finds the math in a message. Nothing here touches the app: it runs under `node` too.
-//   parse(text) -> [{md} | {tex} | {flow, kind, mark, indent} | {table}]
+// Finds the math in a message, and what is drawn with characters (sketch.js). Nothing here touches the app: it runs under `node` too.
+//   parse(text) -> [{md} | {tex} | {sketch} | {flow, kind, mark, indent} | {table}]
 //   reader()    -> the same for a text that grows, or that is read a slice at a time
-// Text without math stays markdown, as one piece; only a block with inline math becomes `flow`: words
+// Text without math, a drawing or a table stays markdown, as one piece; only a block with inline math becomes `flow`: words
 // and formulas laid out by hand (math.js), as the markdown view can't put a picture in a line.
 
+import { BAR, DRAWN, PLAIN as LOOSE, sketch } from "./sketch.js";
+
 const HAS = /\$|\\\(|\\\[|\\begin\{|^\s*(```|~~~)\s*math/m;
+const BOX = /^\s*[┌╭╔┏][\u2500-\u257f]/;
+const TABLE = /^[ \t]*\|[ \t:|]*-[ \t:|-]*$/m; // the line under a table's head
 const ENV = /^\s*\\begin\{(equation|align|gather|multline|alignat|eqnarray|displaymath|math|flalign)(\*?)\}/;
 
 /** Inline math in `s` outside code spans: [[start, end, tex]]. A price or a `$HOME` isn't one. */
@@ -105,6 +109,8 @@ const cells = (line) => {
   return out.map((c) => c.trim());
 };
 
+const MOST = 400; // cells
+
 export const parse = (text) => reader().read(text);
 
 /**
@@ -141,7 +147,10 @@ export function reader() {
       while (j < lines.length && !(lines[j].trim().startsWith(fence[1]) && !lines[j].trim().slice(fence[1].length).replaceAll(fence[1][0], ""))) j++;
       look(j);
       if (/^math$/i.test(fence[2]) && j < lines.length) display(lines.slice(i + 1, j).join("\n"));
-      else for (const l of lines.slice(i, j + 1)) plain.push(l);
+      else {
+        const drawn = j < lines.length && LOOSE.test(fence[2]) ? sketch(lines.slice(i + 1, j).join("\n")) : null;
+        if (drawn) { flush(); out.push({ sketch: drawn }); } else for (const l of lines.slice(i, j + 1)) plain.push(l);
+      }
       i = j + 1;
       return;
     }
@@ -156,6 +165,21 @@ export function reader() {
         return;
       }
     }
+    if (BOX.test(line)) {
+      // A box that was put in without a code block around it.
+      let j = i + 1, whole = false;
+      while (j < lines.length && /^\s*[\u2500-\u257f▼▲↓↑]/.test(lines[j])) whole = /^\s*[└╰╚┗]/.test(lines[j++]) || whole;
+      look(j);
+      const drawn = whole ? sketch(lines.slice(i, j).join("\n")) : null;
+      if (drawn) { flush(); out.push({ sketch: drawn }); i = j; return; }
+    }
+    if (BAR.test(line)) {
+      let j = i + 1;
+      while (j < lines.length && BAR.test(lines[j])) j++;
+      look(j);
+      const drawn = sketch(lines.slice(i, j).join("\n"));
+      if (drawn) { flush(); out.push({ sketch: drawn }); i = j; return; }
+    }
     const env = ENV.exec(line);
     if (env) {
       const close = `\\end{${env[1]}${env[2]}}`, got = until(i, line, close);
@@ -167,7 +191,13 @@ export function reader() {
       while (j < lines.length && /^\s*\|/.test(lines[j])) j++;
       look(j);
       const rows = lines.slice(i, j);
-      if (rows.some(leaf)) { flush(); out.push({ table: rows.filter((_, n) => n !== 1).map((r) => cells(r).map(words)) }); } else plain.push(...rows);
+      const own = rows.filter((_, n) => n !== 1).map(cells), wide = own[0].length;
+      // A very large one stays with the markdown view, which is quicker.
+      if (rows.some(leaf) || (wide > 0 && wide * own.length <= MOST)) {
+        flush();
+        const even = own.map((r) => Array.from({ length: wide }, (_, n) => r[n] ?? ""));
+        out.push({ table: even.map((r) => r.map(words)), raw: even, sides: cells(rows[1]).map((c) => (/^:.*:$/.test(c) ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : null)) });
+      } else plain.push(...rows);
       i = j;
       return;
     }
@@ -175,7 +205,7 @@ export function reader() {
     // One block of words: a heading and a rule are a line; the rest go on until something else starts.
     const head = /^(\s*)(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line), item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line), quote = /^\s*>\s?(.*)$/.exec(line);
     let j = i + 1;
-    if (!head) while (j < lines.length && lines[j].trim() && !/^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|```|~~~|\||\$\$|\\\[|\\begin\{)/.test(lines[j]) && (Boolean(quote) === /^\s*>/.test(lines[j]))) j++;
+    if (!head) while (j < lines.length && lines[j].trim() && !/^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|```|~~~|\||\$\$|\\\[|\\begin\{|[┌╭╔┏][\u2500-\u257f])/.test(lines[j]) && !BAR.test(lines[j]) && (Boolean(quote) === /^\s*>/.test(lines[j]))) j++;
     look(j);
     const body = [head ? head[3] : item ? item[3] : quote ? quote[1] : line, ...lines.slice(i + 1, j).map((l) => (quote ? l.replace(/^\s*>\s?/, "") : l))].join("\n");
     if (!leaf(body)) plain.push(...lines.slice(i, j));
@@ -193,7 +223,7 @@ export function reader() {
         const more = text.startsWith(seen);
         if (!more) { math = false; kept = null; }
         // Math may begin in what came, or at the end of what was there.
-        if (!math) math = HAS.test(more ? text.slice(Math.max(0, seen.length - 200)) : text);
+        if (!math) { const came = more ? text.slice(Math.max(0, seen.length - 200)) : text; math = HAS.test(came) || DRAWN.test(came) || TABLE.test(came); }
         seen = text; done = lines = null;
       } else if (done) return done;
       if (!math) return done = [{ md: text }];

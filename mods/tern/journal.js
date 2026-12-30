@@ -7,7 +7,7 @@
 export const KEEP = 60, SHOWN = 40, ONCE = 12, BRIEF = 14; // turns kept of a session, shown at first, summed up by one question; a request this short is its own title
 export const READS = 4, ASKS = 3; // how many sessions are read, and how many summed up, side by side
 export const LIMIT = 700_000; // Herdr reads files up to 1 MiB
-export const DAY = 24, ROW = 62, LANE = 13, DOT = 14; // heights of a day and a turn, how far the lines are apart, and how far under its top a turn's dot is
+export const DAY = 24, ROW = 62, LANE = 13, DOT = 18; // heights of a day and a turn, how far the lines are apart, and how far under its top a turn's dot is
 export const journalFile = (boardPath) => boardPath.replace(/\.md$/, "-live.json");
 
 const flat = (s) => String(s ?? "").replace(/\s+/g, " ").trim(), cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s), bare = (s) => String(s ?? "").replace(/\s+/g, "");
@@ -92,8 +92,14 @@ export function told(sessions, asked, lines) {
   }
   return sessions;
 }
-/** `text` as it is being written: {text, more}, `ms` after it began. A long one is written faster, so that none takes long. */
-export function writing(text, ms) { const all = [...text], n = Math.floor(ms / Math.min(28, 1600 / Math.max(1, all.length))); return n >= all.length ? { text, more: false } : { text: `${all.slice(0, Math.max(0, n)).join("")}▏`, more: true }; }
+/** How the lines of `text` are written out, one after the other: {lines: [{text, delay}], take, end} in ms. `take`: for a line as wide as the
+ *  room, `cells` letters; a shorter one is there sooner. A long text is written faster, so that none takes long. */
+export function writing(text, cells) {
+  const all = text.split("\n"), wide = all.map(cellsOf), sum = wide.reduce((a, b) => a + b, 0), each = Math.min(20, 1600 / Math.max(1, sum)), take = Math.round(Math.max(cells, ...wide) * each);
+  let at = 0;
+  const lines = all.map((x, i) => { const delay = Math.round(at * each); at += wide[i]; return { text: x, delay }; });
+  return { lines, take, end: lines.at(-1).delay + take };
+}
 /** What a row says: in the model's words with `ai`, else by rule, the first line of each and what was done counted. */
 export const askOf = (t, ai) => (ai && t.sum?.ask) || t.ask, gotOf = (t, ai) => (ai && t.sum?.got) || [t.did, t.got].filter(Boolean).join("  ");
 
@@ -103,10 +109,11 @@ export function entries(sessions) {
 }
 
 const WIDE = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60]|\p{Extended_Pictographic}/u;
+const cellsOf = (s) => [...s].reduce((n, c) => n + (WIDE.test(c) ? 2 : 1), 0);
 /** `text` in lines of `cells` letters: {n, text}, at most `most` lines, with "…" where the rest is left out. A Korean, Chinese or Japanese
  *  letter is two cells wide. A line ends between words; only a word longer than a line is broken. */
 export function folded(text, cells, most) {
-  const wide = (s) => [...s].reduce((n, c) => n + (WIDE.test(c) ? 2 : 1), 0), lines = [""];
+  const wide = cellsOf, lines = [""];
   const add = (p, gap) => { const now = lines.at(-1), next = now ? `${now}${gap}${p}` : p; if (wide(next) <= cells) lines[lines.length - 1] = next; else lines.push(p); };
   for (const word of flat(text).split(" ")) if (wide(word) <= cells) add(word, " "); else [...word].forEach((c, n) => add(c, n ? "" : " "));
   if (lines.length <= most) return { n: lines.length, text: lines.join("\n") };
@@ -140,6 +147,13 @@ export function layout(sessions, dayOf, { most = SHOWN, shows = () => true, high
   for (const l of own.values()) { let lane = free.findIndex((end) => end < l.from); if (lane < 0) lane = free.length; free[lane] = l.to; l.lane = lane; }
   for (const r of turns) r.lane = own.get(r.id).lane;
   return { rows, lines: [...own.values()].map(({ id, hue, lane, from, end }) => ({ id, hue, lane, from, to: end.y + DOT })), lanes: free.length, height: y, more: all.length - turns.length };
+}
+
+/** The latest turn of the pane that has the keyboard, of `rows` from the top down. `links`: [{id, run, chat}] of the sessions; `at`: {terminal, tab, chat}, that pane. */
+export function chosen(rows, links, at) {
+  if (!at) return null;
+  const of = (is) => { const ids = new Set(links.filter(is).map((l) => l.id)); return ids.size ? rows.findLast((r) => r.turn && ids.has(r.id)) ?? null : null; };
+  return at.chat ? of((l) => l.chat === at.chat) : at.terminal ? of((l) => l.run === at.terminal) ?? of((l) => l.run && l.run === at.tab) : null;
 }
 
 export function parse(text) {

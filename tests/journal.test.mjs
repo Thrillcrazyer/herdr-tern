@@ -82,7 +82,10 @@ test("only what is done and long is summed up, once", () => {
 });
 
 test("a request is written out, and one of a few words needs no title", () => {
-  assert.deepEqual(j.writing("한글 ok", 0), { text: "▏", more: true }); assert.equal(j.writing("한글 ok", 60).text, "한글▏"); assert.deepEqual(j.writing("한글 ok", 200), { text: "한글 ok", more: false }); assert.equal(j.writing("x".repeat(400), 1700).more, false); assert.equal(j.writing("", 0).more, false);
+  assert.deepEqual(j.writing("한글 ok", 10), { lines: [{ text: "한글 ok", delay: 0 }], take: 200, end: 200 });
+  assert.deepEqual(j.writing("한글\nab", 10).lines, [{ text: "한글", delay: 0 }, { text: "ab", delay: 80 }]); // a line begins when the one before it is there
+  { const long = j.writing(["x".repeat(100), "x".repeat(100), "x".repeat(100), "x".repeat(100)].join("\n"), 100); assert.equal(long.end, 1600); assert.equal(long.take, 400); }
+  assert.deepEqual(j.writing("", 10).lines, [{ text: "", delay: 0 }]);
   const s = { a: { turns: [T(1, "Go on", { text: "Fine" }), T(2, "Show it from left to right", { text: "Fine" }), T(3, "Show it from left to right")] } };
   assert.deepEqual(j.pending(s)[0].map((x) => x.turn.at), [3, 2]);
 });
@@ -121,4 +124,15 @@ test("sessions are summed up apart from each other, and a few at a time", async 
 test("by rule a row counts what was done", () => {
   const [x] = j.fromTurns([{ at: 1, fullPrompt: "Go", fullResult: "Works", status: "done", groups: [{ kind: "read", label: "Read 5", count: 5 }, { kind: "edit", label: "Edit", count: 1 }, { kind: "plan", label: "Plan 1/2", count: 2 }] }]);
   assert.equal(j.gotOf(x, false), "Read 5 · Edit 1  Works");
+});
+
+test("the chosen pane's latest turn is found by its terminal, its tab or its chat", () => {
+  const { rows } = j.layout({ a: { turns: [T(10, "a1"), T(120, "a2")] }, b: { turns: [T(110, "b1"), T(130, "b2")] }, c: { turns: [T(5, "c1")] } }, day);
+  const links = [{ id: "a", run: "t1" }, { id: "b", chat: "k" }, { id: "c", run: "tab1" }, { id: "gone", run: "t9" }], ask = (at) => j.chosen(rows, links, at)?.turn.ask ?? null;
+  assert.equal(ask({ terminal: "t1", tab: "tab1", chat: null }), "a2");
+  assert.equal(ask({ terminal: "t2", tab: "tab1", chat: null }), "c1");
+  assert.equal(ask({ terminal: null, tab: "tab1", chat: "k" }), "b2");
+  assert.equal(ask({ terminal: null, tab: "tab1", chat: null }), null, "a file, a page");
+  assert.equal(ask({ terminal: "t9", tab: "x", chat: null }), null);
+  assert.equal(ask(null), null);
 });

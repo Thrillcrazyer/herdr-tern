@@ -32,12 +32,13 @@ export class SearchView {
     if (checking()) return;
     view = this;
     cx.timer.after(120, () => this.come());
-    cx.timer.every(300, (cx) => { if (this.fresh) { this.fresh = false; this.find(cx); cx.notify(); } });
+    // Sleeps until another folder is asked for: from outside there is no `cx` to search with.
+    cx.spawn(async (cx) => { for (;;) { if (!this.fresh) await new Promise((go) => { this.stir = go; }); this.fresh = false; this.find(cx); cx.notify(); } });
   }
   close() { if (view === this) view = null; }
   come() {
     if (!wanted) return;
-    if (wanted.place || this.place) { this.place = wanted.place; this.fresh = true; }
+    if (wanted.place || this.place) { this.place = wanted.place; this.fresh = true; this.stir?.(); }
     wanted = null;
     this.field.focus();
   }

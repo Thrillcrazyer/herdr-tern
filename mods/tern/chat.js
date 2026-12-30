@@ -209,7 +209,8 @@ export class ChatView {
     if (!this.pane || !this.head) return;
     const agents = this.head.agentsRunning ?? 0;
     const state = this.head.permissions.length ? "blocked" : agents && this.head.state === "ready" ? "working" : this.head.state;
-    announce("tern.chats", this.key, { key: this.key, lasting: Boolean(this.head.bot), pane: this.pane, agent: this.agent.id, title: this.head.title, cwd: this.cwd, machine: this.machine, state, agents, opened: this.opened, quota: this.head.quota?.slice(0, 4) ?? null });
+    const ended = this.head.state === "ready" ? [...this.entries.values()].findLast((e) => e.kind === "end")?.reason ?? null : null; // how its last turn did
+    announce("tern.chats", this.key, { key: this.key, lasting: Boolean(this.head.bot), pane: this.pane, agent: this.agent.id, title: this.head.title, cwd: this.cwd, machine: this.machine, state, ended, agents, opened: this.opened, quota: this.head.quota?.slice(0, 4) ?? null });
   }
 
   ask(cx, op, body = {}) {

@@ -1,14 +1,17 @@
-// Modified from Herdr's `sheet-tabs` mod (Apache-2.0) for Tern: the Changes button is Resource. See NOTICE.
+// Modified from Herdr's `sheet-tabs` mod (Apache-2.0) for Tern: the Changes button is Resource, the active tab's ground slides, and a tab can be pulled out into a window of its own. See NOTICE.
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 import { grown, herd, herdy } from "./herd.js";
+import { Windows, pulled } from "./detach.js";
+import { OwnRow } from "./own.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+const MOVE = { duration: 200, easing: "ease-out" }, SPRING = { response: 280, damping: 1 };
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -59,12 +62,45 @@ export default class Tabs extends View {
       this.menu.focus.focus();
       return;
     }
+    if (props()?.own) { this.own = new OwnRow(props().own, label); return; } // a window with one tab
+    this.windows = new Windows(cx);
+    if (!checking()) cx.spawn(async cx => { for (;;) if (await nextCommand() === "detach") { const id = spaces().find(s => s.active)?.tabs.find(c => c.active)?.id; if (id) this.windows.detach(id, null, cx); } });
     this.pressed = null;
+    this.pull = false; // the pressed tab is out of the row: letting go gives it a window
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     this.shown = [];
     this.widths = new Map();
     this.edges = { left: [], right: [] };
+    this.ground = null;
+  }
+
+  /** Where the active tab's ground is: null until its place is known. It slides to another tab; one that only gets longer or
+   *  shorter, as its agent's title changes, has it at once. */
+  under(space, shown, active) {
+    const id = shown[active]?.id, was = this.ground?.space === space?.id ? this.ground : null;
+    if (!id) return (this.ground = null);
+    const before = shown.slice(0, active + 1).map(tab => this.widths.get(tab.id));
+    if (before.includes(undefined)) return (this.ground = was); // a new tab: from where it was, once it is measured
+    const width = before.pop(), left = before.reduce((sum, w) => sum + w, 0), now = Date.now();
+    if (was && was.id === id && was.left === left && was.width === width) return was;
+    const at = was?.id === id ? was.at : now; // its size settles a moment after it was chosen: still the same way
+    const jumps = !was || (was.id === id && now - at > 400);
+    return (this.ground = { space: space.id, id, left, width, at, n: jumps ? (this.grounds = (this.grounds ?? 0) + 1) : was.n });
+  }
+
+  /** A tab made in this space rises into the row: in one drawing it is where it starts, in the next it goes, natively. */
+  arrive(space, shown, cx) {
+    const old = this.had && this.had.space === space?.id ? this.had.ids : null, ids = new Set(shown.map(tab => tab.id));
+    this.had = { space: space?.id, ids };
+    const made = old ? [...ids].filter(id => !old.has(id)) : [];
+    if (!made.length || checking()) return;
+    const fresh = this.fresh = { ids: new Set(made), waits: true };
+    cx.timer.after(0, cx => { fresh.waits = false; cx.notify(); });
+  }
+  comes(tab) {
+    const waits = this.fresh.waits, by = waits ? { ...MOVE, duration: 0 } : MOVE;
+    return tab.relative().top(waits ? 10 : 0).opacity(waits ? 0 : 1).transition("top", by).transition("opacity", by);
   }
 
   // The scroll position only settles after layout: look once things have moved.
@@ -221,8 +257,10 @@ export default class Tabs extends View {
   render(cx) {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
+    if (this.own) return this.own.render(cx);
     const space = spaces().find(p => p.active);
-    const shown = space?.tabs ?? [];
+    this.windows.look(space, space?.tabs.find(tab => tab.active)?.id, cx);
+    const shown = (space?.tabs ?? []).filter(tab => !this.windows.has(tab.id));
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
@@ -240,7 +278,7 @@ export default class Tabs extends View {
     if (selected !== this.selected || active !== this.selectedIndex) {
       this.selected = selected;
       this.selectedIndex = active;
-      if (active >= 0) this.scroll.scroll_to_item(active);
+      if (active >= 0) this.scroll.scroll_to_item(active + 1);
     }
     const enabled = ["files", "search", "resources", "live"].filter(id => !["search", "live"].includes(id) || findNode(root, id));
     const windows = w?.platform === "windows";
@@ -271,6 +309,10 @@ export default class Tabs extends View {
     const sheetInk = sheetColor && inkOn(sheetColor);
     const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
     const foot = side => svg(`mods/tern-tabs/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
+    const ground = this.under(space, shown, active);
+    this.arrive(space, shown, cx);
+    // A pane that is dragged here by its header (tern-pane): a tab takes it, and the plus makes one for it. tern/moving.js does it.
+    const dragged = shared("tern.drag"), dropPane = to => setShared("tern.move", { pane: dragged.pane, ...to, n: Date.now() });
     const item = (c, i) => {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
       const program = lead?.program;
@@ -279,17 +321,19 @@ export default class Tabs extends View {
       const ink = c.active ? sheetInk ?? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
-        .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium()
+        .when(c.active, el => el.when(!ground, tab => tab.bg(sheetColor ?? t.background)).font_medium()
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
-        .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
+        .when(!programSheet || dragged, el => el.hover(s => s.bg(dragged ? t.accent + "30" : t.hover)))
         .text_color(ink)
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+        .when(this.pull && this.pressed === c.id, el => el.opacity(0.4))
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (dragged) setShared("tern.drag", null); if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
+          if (dragged) return dropPane({ tab: c.id });
           const from = this.pressed; this.pressed = null;
-          if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
+          if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: c.index });
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "tern-pane", kind: "popup", width: 210, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(herdy(program.icon) ? herd(herdy(program.icon), grown(14, c.status), c.status, ink) : program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))
@@ -304,12 +348,11 @@ export default class Tabs extends View {
         // A rename or status dot on this or an earlier tab can push the active one out.
         .on_size_change((size, cx) => {
           this.widths.set(c.id, size.width / settings().zoom);
-          if (i <= active) { this.scroll.scroll_to_item(active); cx.notify(); }
+          if (i <= active) { this.scroll.scroll_to_item(active + 1); cx.notify(); }
           this.measure(cx);
         })
-        .child(tab)
-        .when(c.active && !compact, el => el.child(foot("left").left(0)))
-        .when(c.active && !compact, el => el.child(foot("right").right(0)));
+        .child(this.fresh?.ids.has(c.id) ? this.comes(tab) : tab)
+        .when(c.active && !compact && !ground, el => el.child(foot("left").left(0)).child(foot("right").right(0)));
     };
     this.shown = shown;
     const ids = new Set(shown.map(tab => tab.id));
@@ -337,9 +380,10 @@ export default class Tabs extends View {
     this.syncPanel(space, panel, body, enabled, cx);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
-      return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+      return h_flex().id(`panel-${id}`).relative().h(28).px(9).gap(6).flex_none().items_center().rounded(7)
         .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
-        .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
+        .child(div().id(`panel-ground-${id}`).absolute().top(0).left(0).size_full().rounded(7).bg(t.selected).opacity(on ? 1 : 0).transition("opacity", MOVE))
+        .text_size(12.5).text_color(on ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
         .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
     };
@@ -351,7 +395,18 @@ export default class Tabs extends View {
         this.rowWidth = width;
         cx.notify();
       })
-      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
+      .on_window_mouse_move((e, cx) => {
+        if (e.pressed_button !== "left") this.pressed = null;
+        const pull = Boolean(this.pressed) && pulled(e.position, globalThis.window.viewport_size(), 42, settings().zoom);
+        if (pull !== this.pull) { this.pull = pull; cx.notify(); }
+      })
+      .on_window_mouse_up("left", (e, cx) => {
+        const id = this.pull ? this.pressed : null, at = globalThis.window.bounds();
+        this.pull = false;
+        if (!id) return;
+        this.pressed = null;
+        this.windows.detach(id, { x: at.x + e.position.x, y: at.y + e.position.y }, cx);
+      })
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
       .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
@@ -362,12 +417,18 @@ export default class Tabs extends View {
       .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
       .child(div().relative().flex_initial().min_w(0).h_full()
         .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
-          .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } this.measure(cx); })
+          .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active + 1); cx.notify(); } this.measure(cx); })
+          // The first in the row, also when there is none: so it lies under the tabs, and tab n is item n + 1.
+          .child(!ground ? div().absolute() : div().id(`tab-ground-${ground.n}`).absolute().bottom(0).left(ground.left).w(ground.width).h(TAB_HEIGHT)
+            .spring("left", SPRING).spring("width", SPRING)
+            .child(div().absolute().top(0).bottom(0).left(compact ? 0 : 9).right(compact ? 0 : 9).rounded_t(9).bg(sheetColor ?? t.background))
+            .when(!compact, el => el.child(foot("left").left(0)).child(foot("right").right(0))))
           .children(shown.map(item)))
         .when(hiddenLeft.length > 0, el => el.child(fade("left")))
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
-      .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
+      .child(div().id("tab-new-drop").h(TAB_HEIGHT).self_end().flex_none().flex().items_center().rounded(6)
+        .when(Boolean(dragged) && Boolean(space), el => el.hover(s => s.bg(t.accent + "30")).on_mouse_up("left", () => dropPane({ space: space.id })))
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()

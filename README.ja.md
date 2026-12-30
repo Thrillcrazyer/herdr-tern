@@ -233,6 +233,7 @@ node install.mjs --switch
 | `S` / `W` | 左右分割表示の切替／ファイル全体表示の切替 |
 | `Ctrl+Shift+L` | Herdr レイアウトの切り替え |
 | `tern.mode` | コマンドパレットからターミナル ↔ チャットを切替 *（`keys.json` で `ctrl-shift-m` 等に割り当て可能）* |
+| `tern-tabs.detach` | タブを別ウィンドウに分離。タブ行の外へドラッグしても同じで、そのウィンドウを閉じるとタブが戻ります *（`keys.json` で割り当て可能）* |
 
 ---
 

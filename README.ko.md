@@ -233,6 +233,7 @@ node install.mjs --switch
 | `S` / `W` | 좌우 분할 보기 전환 / 전체 파일 보기 전환 |
 | `Ctrl+Shift+L` | Herdr 레이아웃 전환 |
 | `tern.mode` | 명령 팔레트에서 터미널 ↔ 채팅 전환 *(`keys.json`에 `ctrl-shift-m` 등으로 바인딩 가능)* |
+| `tern-tabs.detach` | 탭을 별도 창으로 분리. 탭 줄 밖으로 끌어내도 되고, 그 창을 닫으면 탭이 돌아옵니다 *(`keys.json`에서 바인딩 가능)* |
 
 ---
 

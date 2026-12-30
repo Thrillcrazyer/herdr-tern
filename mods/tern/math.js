@@ -4,6 +4,8 @@ import { h_flex, v_flex, TextView } from "gpui-base";
 import { appHome } from "herdr";
 import { api } from "./api.js";
 import { mono } from "./ui.js";
+import { drawing } from "./sketchview.js";
+import { table } from "./table.js";
 import { reader, formulas } from "./tex.js";
 
 const readers = new Map();  // text -> what reads it (tex.js), the last used at the end
@@ -82,10 +84,10 @@ function display(t, tex, size, width, key) {
   return w > width + 1 ? div().id(key).w_full().py(4).overflow_x_scroll().child(picture) : h_flex().w_full().py(4).justify_center().child(picture);
 }
 
-function line(t, list, { size, color, weight, link, key, center = false }) {
+function line(t, list, { size, color, weight, link, key, center = false, end = false }) {
   const lh = size * 1.6;
   let n = 0;
-  return h_flex().w_full().min_w(0).flex_wrap().items_center().gap_x(size * 0.29).text_size(size).line_height(1.6).text_color(color).when(center, (e) => e.justify_center())
+  return h_flex().w_full().min_w(0).flex_wrap().items_center().gap_x(size * 0.29).text_size(size).line_height(1.6).text_color(color).when(center, (e) => e.justify_center()).when(end, (e) => e.justify_end())
     .children(list.map((word) => {
       const parts = word.map((p) => {
         const k = `${key}-${n++}`;
@@ -108,14 +110,14 @@ export function pieces(text) { const n = blocks(text)?.length ?? 1; return n > 2
 /** The message as one element. `width`: the room it has, for a display formula to fit in. */
 export function body(t, { key, text, size, width, link, pick, color = t.foreground, part = null }) {
   const list = blocks(text) ?? [{ md: text }];
-  const md = (k, s) => TextView.markdown(k, s).raw_html(false).selectable(true).text_size(size).line_height(1.6).on_link_click(link).on_selection_change((s, cx) => pick?.(s, cx));
+  const md = (k, s, own = size) => TextView.markdown(k, s).raw_html(false).selectable(true).text_size(own).line_height(1.6).on_link_click(link).on_selection_change((s, cx) => pick?.(s, cx));
   if (list.length === 1 && list[0].md != null) return md(key, text);
   return v_flex().w_full().min_w(0).gap(8).children((part == null ? list : list.slice(part * PIECE, (part + 1) * PIECE)).map((b, n) => {
     const i = n + (part ?? 0) * PIECE, k = `${key}-${i}`;
     if (b.md != null) return md(k, b.md);
     if (b.tex != null) return display(t, b.tex, size, width, k);
-    if (b.table) return v_flex().w_full().rounded(8).border_1().border_color(t.border).overflow_hidden().children(b.table.map((row, r) => h_flex().w_full().items_stretch().bg(r ? "#00000000" : t.surface).when(r > 0, (e) => e.border_t_1().border_color(t.border))
-      .children(row.map((c, n) => div().flex_1().flex_basis(0).min_w(0).px(10).py(6).when(n > 0, (e) => e.border_l_1().border_color(t.border)).child(line(t, c, { size: size * 0.95, color, weight: !r, link, key: `${k}-${r}-${n}` }))))));
+    if (b.sketch) return drawing(t, b.sketch, { key: k, size, width });
+    if (b.table) return table(t, b, { key: k, size, width, color, line, md });
     const own = line(t, b.flow, { size: size * (HEAD[b.kind] ?? 1), color: b.kind === "quote" ? t.muted : color, weight: Boolean(HEAD[b.kind]), link, key: k });
     if (b.kind === "li") return h_flex().w_full().items_start().pl(4 + b.indent * 18).gap(8).child(div().flex_none().text_size(size).line_height(1.6).min_w(14).text_color(b.mark === "•" ? t.muted : color).child(b.mark)).child(div().flex_1().min_w(0).child(own));
     if (b.kind === "quote") return div().w_full().pl(12).border_l_2().border_color(t.border).child(own);

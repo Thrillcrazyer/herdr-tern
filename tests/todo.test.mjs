@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as t from "../mods/tern/todos.js";
-import { between, changed } from "../mods/tern/glide.js";
+import { changed } from "../mods/tern/glide.js";
 
 const today = "2026-12-26"; // a Saturday
 
@@ -144,8 +144,7 @@ test("the flow in little room: narrower, then thin and in more lines, always wit
     for (let room = 2600; room > 200; room -= 37) {
       const f = t.flow(b, undefined, room), thin = f.nodes[0].thin; seen.add(thin); sound(f); assert.equal(joins(f), joins(wide));
       if (room >= 330) assert.ok(f.width <= room, `${f.width} in ${room}`); for (const n of f.nodes) if (n.type === "task") assert.ok(thin ? n.h === t.THIN.h && n.w >= t.THIN.least : n.h === t.NODE.h && n.w >= t.THIN.from);
-      for (const at of [0, 0.4, 1]) assert.ok(between(was, f, at).lines.every((l) => l.points.flat().every(Number.isFinite)));
-      { const end = between(was, f, 1).nodes; assert.ok(f.nodes.every((n, i) => ["x", "y", "w", "h"].every((q) => Math.abs(end[i][q] - n[q]) < 1e-6))); } was = f;
+      was = f;
     }
     assert.equal(seen.size, 2); assert.ok(changed(wide, was)); assert.ok(!changed(was, was)); assert.equal(t.flow(b, undefined, 5000).width, wide.width);
   }

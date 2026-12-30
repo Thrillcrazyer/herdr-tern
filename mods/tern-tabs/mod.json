@@ -1,6 +1,14 @@
 {
   "place": "none",
   "title": "Tern tabs",
+  "palette": [
+    {
+      "title": "Tern: Move Tab to New Window",
+      "command": "tern-tabs.detach",
+      "group": "Tabs",
+      "words": "detach pop out separate window 창 분리 새 창 탭"
+    }
+  ],
   "cloned_from": {
     "name": "sheet-tabs",
     "version": "0.1.21"

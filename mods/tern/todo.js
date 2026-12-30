@@ -26,10 +26,11 @@ import * as t9 from "./todos.js";
 import * as past from "./flowlog.js";
 import * as ef from "./execflow.js";
 import * as jr from "./journal.js";
-import { between, changed } from "./glide.js";
+import { changed, nameOf } from "./glide.js";
+import { Moves, SPRING } from "./motion.js";
 import { argvOf, choices, isModel, labelOf, lightest, modelsOn, pickOf, readModels, split, whole } from "./models.js";
 
-const BLOCK = "tern-todo", PANES = "main", PREFS = "tern.board", BAR = 36, HEIGHT = 320, SHEET = 330, IDEAS = 236, SLIDE = 320, NARROW = 190; // under NARROW a block shows its name over the whole width, and of its buttons only the main one
+const BLOCK = "tern-todo", PANES = "main", PREFS = "tern.board", BAR = 36, HEIGHT = 320, SHEET = 330, IDEAS = 236, NARROW = 190; // under NARROW a block shows its name over the whole width, and of its buttons only the main one
 const STAGES = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
 export const prefs = () => ({ folded: false, zoomed: false, height: HEIGHT, hideDone: false, runner: "claude", ...(shared(PREFS) ?? {}) });
 export const save = (v) => setShared(PREFS, { ...prefs(), ...v });
@@ -137,6 +138,8 @@ export class TodoView {
     this.halves = new Map(); // pane -> its size since it was split, until its tab shows: only then its terminal says so
     this.stacks = new Map(); // stack id -> its record, as last read
     this.live = new Map(); // a card's own id -> what its agent or chat is at: starting | working | needs | idle | gone
+    // What moves (motion.js): the ideas' rows, new blocks, the lines once the blocks stand, and the parts of the board.
+    this.ideaMoves = new Moves("idea-row"); this.blockMoves = new Moves("block"); this.lineMoves = new Moves("line", { left: 0, top: 0 }, 140); this.partMoves = new Moves("part");
     this.menu = null; // "old": the list of the old board's cards shows; "archive": that of what was put away
     this.log = null; // what happened on this board: {path, text, events, last} (flowlog.js)
     this.archive = []; // what was put away: [{id, title, n, done}], the latest first
@@ -147,8 +150,6 @@ export class TodoView {
     if (prefs().zoomed) this.zoom(cx, false);
     cx.spawn((cx) => this.load(cx));
     cx.timer.every(300, (cx) => { const o = order(); if (o) this.begun(cx, o); this.turn(cx); const yes = !this.doing && agreed(this.boss()?.key); if (yes) this.carryOut(cx, yes); if (this.over && prefs().zoomed) { const now = this.where(); if (now && now !== this.over) this.zoom(cx, false); } });
-    // While the blocks go to their new places the board is drawn for each step of the way: their lines go along.
-    cx.timer.every(30, (cx) => { if (!this.moving || this.gliding) return; this.gliding = true; cx.spawn(async (cx) => { try { while (this.moving) { cx.notify(); await cx.sleep(16); } } finally { this.gliding = false; } }); });
     cx.timer.every(60, (cx) => { for (const act of this.asks.splice(0)) act(cx); });
     cx.timer.every(1200, (cx) => {
       // With AI mode on the record goes on whether anybody looks or not: with the window away, every few seconds.
@@ -1817,23 +1818,14 @@ export class TodoView {
   /** How much room the flow has beside the ideas and open details. */
   room() { return Math.round(Math.max(200, this.width - this.ideasWide() - (this.open || this.gate || this.late ? SHEET : 0) - 8)); }
 
-  /** The flow as it is drawn now: on its way from where it was to where it belongs, its lines with it. */
-  glide(f) {
-    const go = this.moving;
-    if (!go) return f;
-    const at = Math.min(1, (Date.now() - go.since) / SLIDE);
-    if (at >= 1) { this.moving = null; return f; }
-    return between(go.from, f, 1 - (1 - at) ** 3);
-  }
-
   /** Too little room for the ideas and the flow beside each other: one of them shows, and a button changes to the other. */
   solo() { return this.width < 400; }
 
-  lanes(t) {
+  lanes(t, cx) {
     const w = this.ideasWide();
-    if (this.solo()) return h_flex().id("todo-lanes").relative().flex_1().min_w(0).min_h(0).items_stretch().child(this.listing ? this.ideas(t, w) : this.process(t));
+    if (this.solo()) return h_flex().id("todo-lanes").relative().flex_1().min_w(0).min_h(0).items_stretch().child(this.listing ? this.ideas(t, w, cx) : this.process(t, cx));
     // The edge between the ideas and the flow is dragged like that between two panes. A double click: the usual width.
-    return h_flex().id("todo-lanes").relative().flex_1().min_w(0).min_h(0).items_stretch().child(this.ideas(t, w)).child(this.process(t))
+    return h_flex().id("todo-lanes").relative().flex_1().min_w(0).min_h(0).items_stretch().child(this.ideas(t, w, cx)).child(this.process(t, cx))
       .child(div().id("ideas-edge").absolute().top(0).bottom(0).left(w - 4).w(7).cursor_col_resize().hover((s) => s.bg(tint(t.accent, "80"))).when(Boolean(this.pull), (e) => e.bg(tint(t.accent, "80"))).tooltip("Drag: wider or narrower. Double click: the usual width")
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) { this.pull = null; save({ ideas: null }); } else this.pull = { x: e.position.x, from: w }; cx.notify(); })
         .on_window_mouse_move((e, cx) => { const g = this.pull; if (!g) return; if (e.pressed_button !== "left") this.pull = null; else save({ ideas: this.ideasWide(g.from + (e.position.x - g.x) / zoom()) }); cx.notify(); })
@@ -1847,7 +1839,7 @@ export class TodoView {
     return Math.round(Math.max(130, Math.min(px, room - (sheet ? 280 : 200))));
   }
 
-  ideas(t, w) {
+  ideas(t, w, cx) {
     const q = this.filter.value().trim().toLowerCase(), hide = prefs().hideDone, end = this.board.lanes[t9.doneLane(this.board)].cards, fate = this.fates(), over = (c) => end.includes(c) || t9.done(c) || fate.left(c);
     const list = this.board.lanes[t9.laneOf(this.board, "idea")].cards, seen = list.filter((c) => { const parts = t9.partsOf(this.board, c); return !(hide && parts.length && parts.every(over)) && (!q || c.text.toLowerCase().includes(q) || parts.some((x) => x.text.toLowerCase().includes(q))); });
     const row = (id, name, text, act) => h_flex().id(id).w_full().h(28).flex_none().px(8).gap(6).items_center().rounded(8).cursor_pointer().text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => act(cx)).child(glyph(name, 12, t.dim)).child(div().min_w(0).truncate().child(text));
@@ -1855,19 +1847,20 @@ export class TodoView {
     if (this.draft) body.child(h_flex().w_full().h(t9.NODE.h).flex_none().gap(8).pl(8).pr(10).items_center().rounded(8).bg(t.raised).border_1().border_color(t.accent)
       .on_key_down((e, cx) => { if (e.keystroke !== "escape") return; this.draft = null; cx.stop_propagation(); cx.notify(); }).child(this.sign(t, "idea", 12)).child(Input.new(this.draft.input).flex_1().min_w(0).text_size(12).text_color(t.foreground)));
     else body.child(row("new-idea", "plus", "Write an idea", (cx) => this.start(cx)));
-    body.children(seen.map((c) => this.card(t, c, "idea", { w: w - 13 })));
+    const from = this.draft ? t9.NODE.h : 28;
+    this.ideaMoves.look(cx, seen.map((c, i) => [c.id, from + 6 + i * (t9.NODE.h + 6)]), this.space);
+    body.children(seen.map((c) => this.ideaMoves.row(c.id, this.card(t, c, "idea", { w: w - 13 }))));
     if (this.old.length) body.child(row("old-cards", "history", `${this.old.length} from the board before…`, (cx) => { this.menu = this.menu === "old" ? null : "old"; cx.notify(); }));
     return v_flex().w(w).flex_none().min_h(0).bg(tint(t.foreground, "08")).border_r_1().border_color(t.border)
       .child(h_flex().h(30).flex_none().px(12).gap(6).items_center().child(this.sign(t, "idea", 11)).child(div().text_size(11.5).font_semibold().child("Ideas")).child(div().text_size(10).text_color(t.dim).child(String(list.length))).when(this.solo(), (e) => e.child(div().flex_1()).child(iconButton(t, "ideas-off", "branch", "Back to the flow", (cx) => { this.listing = false; cx.notify(); })))).child(body);
   }
 
   /** The processes the ideas came to: their steps to the right, a card's stage as its status. */
-  process(t) {
+  process(t, cx) {
     const q = this.filter.value().trim().toLowerCase(), hide = prefs().hideDone, { h, head } = t9.NODE, hit = (c) => !q || c.text.toLowerCase().includes(q);
-    const room = this.room(), key = `${hide}|${q}|${room}`, was = this.drawn, seen = was && this.glide(was.f);
-    if (this.drawn?.board !== this.board || this.drawn.key !== key) this.drawn = { board: this.board, key, f: t9.flow(this.board, (g) => !(hide && g.over) && (!q || (g.idea && hit(g.idea)) || g.parts.some(hit)), room) };
-    if (was && was !== this.drawn && changed(seen, this.drawn.f)) this.moving = { from: seen, since: Date.now() };
-    const f = this.placed = this.glide(this.drawn.f), me = this.open ? t9.find(this.board, this.open)?.card : null, near = me ? t9.related(this.board, me) : [];
+    const room = this.room(), words = `${hide}|${q}|${Boolean(this.open || this.gate || this.late)}`, key = `${words}|${room}`, was = this.drawn;
+    if (this.drawn?.board !== this.board || this.drawn.key !== key) this.drawn = { board: this.board, words, key, f: t9.flow(this.board, (g) => !(hide && g.over) && (!q || (g.idea && hit(g.idea)) || g.parts.some(hit)), room) };
+    const f = this.placed = this.drawn.f, me = this.open ? t9.find(this.board, this.open)?.card : null, near = me ? t9.related(this.board, me) : [];
     const ink = { out: tint(t.foreground, "2c"), waiting: tint(t.foreground, "70"), done: tint(t.done, "b8"), active: tint(t.working, "c8") }, rank = ["out", "waiting", "done", "active"];
     this.shown = f.groups.map((g) => g.idea?.id ?? null);
     const count = (k) => this.board.lanes[t9.laneOf(this.board, k)].cards.filter((c) => !t9.link(c).auto).length; // the followed sessions stand in the Live panel
@@ -1875,34 +1868,43 @@ export class TodoView {
     const legend = h_flex().h(30).w_full().flex_none().px(tight ? 6 : 10).gap(tight ? 1 : 4).items_center().overflow_hidden().when(this.solo(), (e) => e.child(h_flex().id("ideas-on").h(20).px(7).gap(5).flex_none().items_center().rounded(10).cursor_pointer().text_size(10.5).bg(tint(t.accent, "1c")).text_color(t.accent).hover((s) => s.opacity(0.8)).tooltip("Show the ideas").on_click((_e, cx) => { this.listing = true; cx.notify(); }).child(this.sign(t, "idea", 10)).child(String(count("idea"))))).children(Object.keys(STAGES).map((k) => h_flex().id(`only-${k}`).h(20).px(tight ? 5 : 7).gap(5).flex_none().items_center().rounded(10).cursor_pointer().text_size(10.5).bg(this.only === k ? t.selected : "#00000000").text_color(this.only === k ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).tooltip(this.only === k ? "Show all alike again" : `${STAGES[k]}: click to look for these`)
       .on_click((_e, cx) => { this.only = this.only === k ? null : k; cx.notify(); }).child(this.sign(t, k, 10)).when(!tight, (e) => e.child(STAGES[k])).child(div().text_color(t.dim).child(String(count(k))))));
     const wide = Math.max(f.width, Math.min(920, Math.max(room, 520))); // the settings of a short process need room too
-    const all = div().relative().w(wide).h(f.height).flex_none(), draw = (path, color) => all.child(window.paint_path(path, color).absolute().top(0).left(0).size_full());
+    const all = div().relative().w(wide).h(f.height).flex_none(), draw = (path, color, on = all) => on.child(window.paint_path(path, color).absolute().top(0).left(0).size_full());
+    // While an edge is dragged, or the window, all of it stays with the pointer.
+    const other = Boolean(was && was !== this.drawn && changed(was.f, f)), dragged = other && was.board === this.board && was.words === words;
+    // Blocks spring to their places. Lines can't be bent on the way: they come in anew once the blocks are about there.
+    const spring = (id, el) => (dragged ? el.id(`${this.space ?? ""} ${id}`) : el.id(`${this.space ?? ""} ${id}`).spring("left", SPRING).spring("top", SPRING).spring("width", SPRING).spring("height", SPRING));
+    this.blockMoves.look(cx, f.nodes.map((n) => [nameOf(n), 0]), this.space);
+    this.lineMoves.look(cx, [["lines", 0]], this.space, other && !dragged);
     const small = (id, text, tip, color, act) => h_flex().id(id).h(18).px(7).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).bg(tint(color, "22")).text_color(color).hover((x) => x.opacity(0.8)).tooltip(tip).on_click((_e, cx) => act(cx)).child(text);
     legend.child(div().flex_1());
     // The blocks without an idea have an "Add" of their own once there are some.
     if (!f.groups.some((g) => !g.idea)) legend.child(small("block-new", tight ? "+" : "+ Block", "Make a block yourself, without an idea", t.muted, (cx) => this.block(cx)));
     for (const g of f.groups) {
       const can = g.idea ? t9.ready(this.board, g.idea, this.fates()) : [];
-      all.child(div().absolute().left(4).top(g.y).w(wide - 8).h(g.h).rounded(10).bg(tint(t.foreground, "08")));
+      all.child(spring(`ground ${g.idea?.id ?? "loose"}`, div()).absolute().left(4).top(g.y).w(wide - 8).h(g.h).rounded(10).bg(tint(t.foreground, "08")));
       // Its settings stand at the right of what can be seen, under each other from process to process.
       const key = `add:${g.idea?.id ?? ""}`, own = this.headWide(wide) - g.x * 2, less = own < 430;
-      all.child(h_flex().absolute().left(g.x).top(g.y).h(head).w(own).gap(less ? 3 : 6).items_center().text_size(11).child(div().flex_1().min_w(0).truncate().font_medium().text_color(g.over ? t.dim : t.muted).child(g.idea ? plainOf(g.idea) : "Without an idea"))
+      all.child(spring(`head ${g.idea?.id ?? "loose"}`, h_flex()).absolute().left(g.x).top(g.y).h(head).w(own).gap(less ? 3 : 6).items_center().text_size(11).child(div().flex_1().min_w(0).truncate().font_medium().text_color(g.over ? t.dim : t.muted).child(g.idea ? plainOf(g.idea) : "Without an idea"))
         .when(can.length > 1, (e) => e.child(h_flex().id(`all-${g.idea?.id ?? "loose"}`).h(18).px(7).gap(4).flex_none().items_center().rounded(9).cursor_pointer().text_size(10).bg(tint(t.accent, "26")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip(`Start side by side, each with a copy of the code of its own: ${can.map(plainOf).join(", ")}`).on_click((_e, cx) => this.startAll(cx, g.idea)).child(this.many ? spinner(t.accent, 9) : glyph("play", 9, t.accent)).child(less ? String(can.length) : `Start ${can.length} together`)))
         .when(Boolean(g.idea) && !bare, (e) => e.children(this.boxes(t, g.idea, less)))
         .child(small(key, less ? "+" : "+ Add", "Add a block or a question to this process", this.menu === key ? t.accent : t.muted, (cx) => { this.menu = this.menu === key ? null : key; cx.notify(); }))
         .when(!bare, (e) => { const mine = `wipe:${g.idea ? t9.nameOf(g.idea) : "loose"}`; return e.child(iconButton(t, `wipe-${g.idea?.id ?? "loose"}`, "trash", "Delete this whole process", (cx) => { this.menu = this.menu === mine ? null : mine; cx.notify(); }, { on: this.menu === mine, color: t.dim }).size(20)); }));
     }
     const sorted = [...f.lines].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state)).map((l) => { const [x, y] = l.points.at(-1); return { ...l, points: [...l.points.slice(0, -1), l.back ? [x, y - 3] : l.b.type === "option" ? [x, y] : [x - 5, y]] }; }); // a little air before the card
-    for (const l of sorted) draw(curve(l.points, l.state === "out"), this.cutting && this.cutting === this.ends(l)?.join(">") ? t.blocked : ink[l.state]);
+    const under = this.lineMoves.put("lines", div().id("flow-lines").size_full()), over = this.lineMoves.put("lines", div().id("flow-dots").size_full()), layer = (el) => all.child(div().absolute().top(0).left(0).size_full().child(el));
+    for (const l of sorted) draw(curve(l.points, l.state === "out"), this.cutting && this.cutting === this.ends(l)?.join(">") ? t.blocked : ink[l.state], under);
     for (const l of f.lines) if (l.back) {
       const g = l.a.gate, [x, y] = l.points[1], on = g.picked.includes(0) && g.round > 0, yes = g.options[0] || "Yes", w = Math.max(34, 14 + yes.length * 7);
-      all.child(h_flex().id(`yes-${g.id}`).absolute().left(x - 22 - w).top(y - 8).h(16).w(w).items_center().justify_center().rounded(8).cursor_pointer().text_size(10.5).bg(t.surface).text_color(on ? t.done : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(`${g.question} ${yes}: once more`).on_click((_e, cx) => this.choose(cx, g, 0)).child(yes));
+      under.child(h_flex().id(`yes-${g.id}`).absolute().left(x - 22 - w).top(y - 8).h(16).w(w).items_center().justify_center().rounded(8).cursor_pointer().text_size(10.5).bg(t.surface).text_color(on ? t.done : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(`${g.question} ${yes}: once more`).on_click((_e, cx) => this.choose(cx, g, 0)).child(yes));
     }
     // The tips over all lines, so that none is crossed out.
     const tips = new Map(sorted.filter((l) => l.b.type !== "option").map((l) => [`${l.points.at(-1)}`, l])); // an answer stands on its line; one tip where several lines end
-    for (const l of tips.values()) draw(arrow(l.points), ink[l.state]);
-    for (const n of f.nodes) all.child(div().absolute().left(n.x).top(n.y).w(n.w).h(n.h).child(this.node(t, n, { hit, near })));
+    for (const l of tips.values()) draw(arrow(l.points), ink[l.state], under);
+    layer(under);
+    for (const n of f.nodes) all.child(spring(nameOf(n), div()).absolute().left(n.x).top(n.y).w(n.w).h(n.h).child(this.blockMoves.put(nameOf(n), div().id(`in ${nameOf(n)}`).size_full()).child(this.node(t, n, { hit, near }))));
     this.cuts(t, all, sorted);
-    if (!this.moving) for (const n of f.nodes) if (doors.keyOf(n)) { all.child(this.dot(t, n, true)); if (n.type !== "option") all.child(this.dot(t, n, false)); }
+    for (const n of f.nodes) if (doors.keyOf(n)) { over.child(this.dot(t, n, true)); if (n.type !== "option") over.child(this.dot(t, n, false)); }
+    layer(over);
     if (this.wire) this.drawing(t, all, draw);
     all.on_window_mouse_move((e, cx) => { if (!this.wire) return; if (e.pressed_button !== "left") this.wire = null; else this.wire.to = this.aim(e); cx.notify(); })
       .on_window_mouse_up("left", (e, cx) => { if (this.wire) this.drop(cx, e); });
@@ -2243,14 +2245,16 @@ export class TodoView {
   /** Do the open details stand over the whole board? */
   covered() { return Boolean(this.open || this.gate || this.late) && this.width < SHEET + 420; }
 
-  render() {
+  render(cx) {
     const t = theme(), p = prefs(), folded = p.folded, flowCard = this.flowAt(), found = !flowCard && this.open ? t9.find(this.board, this.open) : null, door = !flowCard && !found && this.gate ? doors.gateAt(this.board, this.gate.id) : null, full = Boolean(found || door || this.late) && this.width < SHEET + 420;
     const root = v_flex().id("tern-todo").relative().size_full().overflow_hidden().rounded(12).bg(t.background).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground).on_size_change((s, cx) => this.resized(s, cx)).child(this.bar(t, folded));
+    const side = { left: 18, top: 0 };
+    this.partMoves.look(cx, folded ? [] : flowCard ? [["flow", 0]] : [["lanes", 0], ...(found || door || this.late ? [["sheet", 0, side]] : [])], this.space);
     if (folded) return root;
     if (flowCard) return root.child(div().h(1).w_full().flex_none().bg(t.border)).child(this.execFlowView(t, flowCard));
-    const lanes = full ? null : this.lanes(t);
+    const lanes = full ? null : this.lanes(t, cx);
     root.child(div().h(1).w_full().flex_none().bg(t.border)).when(Boolean(this.problem), (e) => e.child(div().px(12).py(4).text_size(10.5).text_color(t.blocked).child(this.problem)))
-      .child(h_flex().flex_1().min_h(0).items_stretch().when(!full, (e) => e.child(lanes)).when(Boolean(found), (e) => e.child(this.sheet(t, found, full))).when(Boolean(door), (e) => e.child(this.gateSheet(t, door, full))).when(Boolean(this.late), (e) => e.child(this.lateSheet(t, full))));
+      .child(this.partMoves.put("lanes", h_flex().id("todo-body")).flex_1().min_h(0).items_stretch().when(!full, (e) => e.child(lanes)).when(Boolean(found), (e) => e.child(this.partMoves.put("sheet", this.sheet(t, found, full)))).when(Boolean(door), (e) => e.child(this.partMoves.put("sheet", this.gateSheet(t, door, full)))).when(Boolean(this.late), (e) => e.child(this.partMoves.put("sheet", this.lateSheet(t, full)))));
     // The lower edge sets the height, like the edge between two panes. A double click: the usual height.
     if (!p.zoomed) root.child(div().id("todo-edge").absolute().left(0).right(0).bottom(0).h(6).cursor_row_resize().hover((s) => s.bg(tint(t.accent, "80"))).when(Boolean(this.edge), (e) => e.bg(tint(t.accent, "80")))
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) return this.tall(cx, HEIGHT); this.edge = { y: e.position.y, from: this.height }; })
