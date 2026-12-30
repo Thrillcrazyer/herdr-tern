@@ -11,6 +11,7 @@
 //   stack  stage 0 of a card's stack: machine, folder, agent and details
 //   git    the focused pane's repository: graph, inspector, diff
 //   todo   the to-do board over the panes
+//   live   the Live panel: what was asked in the Space, by time
 //   machines   the Resource panel: graphs of each computer
 //   (none) the launcher dialog
 import { View } from "gpui-kit";
@@ -24,6 +25,7 @@ import { BotEdit, BotList, BotView } from "./bots.js";
 import { WidgetsView, MeterView } from "./widgets.js";
 import { GitView } from "./git.js";
 import { TodoView } from "./todo.js";
+import { LiveView } from "./live.js";
 import { SetupView } from "./setup.js";
 import { MachinesView } from "./machines.js";
 import { UsageCard, UsageView } from "./usage.js";
@@ -36,7 +38,7 @@ import { Shell } from "./shell.js";
 export default class Tern extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    const Face = p.view === "agents" ? RosterView : p.view === "chat" ? ChatView : p.view === "chat-menu" ? ChatMenu : p.view === "page" ? PageView : p.view === "bots" ? BotList : p.view === "bot" ? BotView : p.view === "bot-edit" ? BotEdit : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "machines" ? MachinesView : p.view === "stack" ? SetupView : p.view === "usage" ? UsageView : p.view === "usage-card" ? UsageCard
+    const Face = p.view === "agents" ? RosterView : p.view === "chat" ? ChatView : p.view === "chat-menu" ? ChatMenu : p.view === "page" ? PageView : p.view === "bots" ? BotList : p.view === "bot" ? BotView : p.view === "bot-edit" ? BotEdit : p.view === "git" ? GitView : p.view === "todo" ? TodoView : p.view === "live" ? LiveView : p.view === "machines" ? MachinesView : p.view === "stack" ? SetupView : p.view === "usage" ? UsageView : p.view === "usage-card" ? UsageCard
       : p.view === "spaces" ? SpacesView : p.view === "files" ? TreeView : p.view === "file-menu" ? FileMenu : p.view === "file" ? FileView : p.view === "search" ? SearchView
       : p.view === "widgets" ? WidgetsView : p.view === "meter" ? MeterView : LaunchView;
     this.shell = new Shell(Face, p, cx);

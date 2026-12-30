@@ -1,5 +1,6 @@
 // The mod's side of the bridge (bridge/server.mjs): finds or starts it, then asks over 127.0.0.1.
 import { exec, appHome, shared, setShared, panes, focused, spaces, home, run, layoutOptions, machines, pickFiles, terminals } from "herdr";
+import { isThere, lookNow, present } from "./present.js";
 
 export const MOD = "tern";
 export const AGENTS = [
@@ -8,6 +9,12 @@ export const AGENTS = [
   { id: "agy", name: "Antigravity", short: "AGY", icon: "mods/tern/icons/herdy/antigravity.svg" },
 ];
 export const agentOf = (id) => AGENTS.find((a) => a.id === id) ?? { id, name: id, short: id, icon: null, tint: null };
+
+/** The agents a chat can be with: those installed here. On another computer all of them: a chat there offers to install what is missing. */
+export const forChat = (machine = null) => (machine ? AGENTS : present(AGENTS));
+/** Looks again which are installed, for a view that offers them. */
+export const lookAgents = (cx, machine = null) => lookNow(cx, AGENTS, machine);
+export { isThere, present };
 
 let bridge = null; // {port, token}, shared by every copy of the mod
 let checked = 0;

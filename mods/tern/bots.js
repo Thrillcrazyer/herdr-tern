@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
 import { theme, settings, window as win, run, exec, hc, openOverlay, closeOverlay, focused, panes, spaces, terminals, notify, shared, setShared, checking, home, appHome, readTextFile, pickFolder, knownAgents } from "herdr";
-import { AGENTS, MOD, agentOf, announce, api, arrived, baseName, botPage, botSpace, newKey, openChats, ownPane, place, rooms } from "./api.js";
+import { AGENTS, MOD, agentOf, lookAgents, present, announce, api, arrived, baseName, botPage, botSpace, newKey, openChats, ownPane, place, rooms } from "./api.js";
 import { button, duration, glyph, iconButton, mark, mono, sideTheme, spinner } from "./ui.js";
 import { PALETTE } from "./palette.js";
 import { glance } from "./herd.js";
@@ -581,20 +581,24 @@ export class BotView {
 // ---- making or changing one
 
 export class BotEdit {
-  constructor(p) {
+  constructor(p, cx) {
     this.overlay = p.overlay;
     this.id = p.id ?? null;
     const bot = botOf(this.id);
     this.bot = bot;
     this.more = p.more === true;
-    Object.assign(this, { emoji: bot?.emoji ?? "🤖", color: soft(bot?.color) ?? COLORS[bots().length % COLORS.length], agent: bot?.agent ?? "claude", cwd: bot && !bot.own ? bot.cwd : null, keepMode: bot?.keepMode === true, routine: null });
+    Object.assign(this, { emoji: bot?.emoji ?? "🤖", color: soft(bot?.color) ?? COLORS[bots().length % COLORS.length], agent: bot?.agent ?? null, cwd: bot && !bot.own ? bot.cwd : null, keepMode: bot?.keepMode === true, routine: null });
     this.roles = new Map((bot?.spaces ?? []).map((s) => [s.id, { space: s, on: true, input: this.role(s.role) }]));
     this.when = new When("first", daily());
     this.name = InputState.new({ placeholder: "Name", value: bot?.name ?? "" });
     this.name.on("submit", (_e, cx) => this.save(cx));
     this.purpose = TextareaState.new({ placeholder: "What is its job?", value: bot?.purpose ?? "" });
-    if (!checking()) this.name.focus();
+    if (!checking()) { this.name.focus(); lookAgents(cx); }
   }
+
+  /** Until one is picked for a new bot: the first that is installed. */
+  get agent() { return this.took ?? present(AGENTS)[0]?.id ?? "claude"; }
+  set agent(id) { this.took = id; }
 
   role(value = "") { return InputState.new({ placeholder: "What for (e.g. frontend, experiments, notes)", value }); }
   flip(s) { const r = this.roles.get(s.id); if (r) r.on = !r.on; else this.roles.set(s.id, { space: s, on: true, input: this.role() }); }
@@ -645,7 +649,7 @@ export class BotEdit {
         .when(!this.id, (e) => e.child(h_flex().flex_wrap().gap(2).items_center().child(label("Try")).child(div().w(4)).children(TEMPLATES.map((m, i) => word(t, `tpl-${i}`, false, m.name, () => this.use(m))))))
         .when(Boolean(r), (e) => e.child(v_flex().gap(8).child(h_flex().gap(10).items_center().child(div().flex_1().min_w(0).truncate().child(r.name)).child(toggle(t, "first-on", r.on, r.on ? "Leave it out" : "Turn on", (cx) => { r.on = !r.on; cx.notify(); })))
           .when(r.on, (x) => x.child(this.when.render(t)))))
-        .child(h_flex().gap(2).items_center().children(AGENTS.map((a) => h_flex().id(`edit-agent-${a.id}`).h(30).px(10).gap(7).items_center().rounded(8).cursor_pointer().bg(this.agent === a.id ? t.selected : CLEAR).text_color(this.agent === a.id ? t.foreground : t.dim).on_click(pick(() => { this.agent = a.id; })).child(mark(t, a, 14)).child(a.short)))
+        .child(h_flex().gap(2).items_center().children(present(AGENTS, null, this.bot?.agent).map((a) => h_flex().id(`edit-agent-${a.id}`).h(30).px(10).gap(7).items_center().rounded(8).cursor_pointer().bg(this.agent === a.id ? t.selected : CLEAR).text_color(this.agent === a.id ? t.foreground : t.dim).on_click(pick(() => { this.agent = a.id; })).child(mark(t, a, 14)).child(a.short)))
           .child(div().flex_1()).child(word(t, "edit-more", false, this.more ? "Less" : "More", () => { this.more = !this.more; })))
         .when(this.more, (e) => e
           .child(v_flex().gap(6).child(label("Working folder")).child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(this.cwd ? t.foreground : t.muted).child(this.cwd ?? "The bot's own folder"))

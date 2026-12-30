@@ -4,6 +4,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { window as win, agents, focused, layout, panes, openOverlay, layoutOptions, settings, checking } from "herdr";
 import { MOD, api, baseName, openChats } from "./api.js";
 import { canGo, go } from "./trail.js";
+import { Ticker } from "./ticker.js";
 import { glyph, iconButton, mono, sideTheme, spinner, tint } from "./ui.js";
 
 const EVERY = 2000;
@@ -35,13 +36,16 @@ function follow(face, cx) {
 const barred = (n = layout()) => Boolean(n && !n.hidden && (n.id === "status" || (n.children ?? []).some((c) => barred(c))));
 
 export class WidgetsView {
-  constructor(_p, cx) { this.width = 1200; if (!checking()) follow(this, cx); }
+  constructor(_p, cx) { this.width = 1200; this.ticker = new Ticker(cx, () => this.flows()); if (!checking()) follow(this, cx); }
+
+  /** Whether the Live record flows by in the middle. */
+  flows() { return layoutOptions()?.widget_live !== false && this.width > 640; }
 
   /** What the bar says about the window itself. */
   facts() {
     const all = panes(), chats = openChats(all), f = focused(), pane = all.find((p) => p.pane === f?.pane), chat = chats.find((c) => c.pane === f?.pane);
     const list = [...agents().map((a) => a.status), ...chats.map((c) => (c.state === "failed" ? "blocked" : c.state))];
-    return { folder: chat?.cwd ?? pane?.cwd ?? f?.cwd, branch: pane?.branch ?? null, working: list.filter((x) => x === "working").length, blocked: list.filter((x) => x === "blocked").length, barred: barred(), way: canGo() };
+    return { folder: chat?.cwd ?? pane?.cwd ?? f?.cwd, branch: pane?.branch ?? null, blocked: list.filter((x) => x === "blocked").length, barred: barred(), way: canGo() };
   }
   reads() { this.now = this.facts(); return JSON.stringify([this.now, layoutOptions(), Math.floor(Date.now() / 60_000)]); }
 
@@ -56,15 +60,14 @@ export class WidgetsView {
 
   render() {
     const t = sideTheme(), s = this.stats, o = layoutOptions() ?? {}, on = (k) => o[`widget_${k}`] !== false;
-    const { folder, branch, working, blocked, barred, way } = this.now ?? this.facts(), roomy = this.width > 900;
+    const { folder, branch, blocked, barred, way } = this.now ?? this.facts(), roomy = this.width > 900;
     const time = new Date(), two = (n) => String(n).padStart(2, "0");
     return h_flex().id("tern-widgets").size_full().px(8).gap(2).items_center().text_color(t.muted)
       .on_size_change((z, cx) => { this.width = z.width / (settings()?.zoom ?? 1); cx.notify(); })
       .when(Boolean(folder), (e) => e.child(this.item(t, "w-dir", "terminal", div().max_w(220).truncate().child(baseName(folder)), folder, null)))
       .when(Boolean(branch) && !barred, (e) => e.child(this.item(t, "w-branch", "branch", div().max_w(180).truncate().child(branch), "Git branch", null)))
-      .child(div().flex_1())
-      .when(working + blocked > 0, (e) => e.child(h_flex().h(24).px(8).gap(6).items_center().flex_none().text_size(11.5)
-        .when(working > 0, (x) => x.child(spinner(t.working, 11)).child(`Working ${working}`)).when(blocked > 0, (x) => x.child(div().size(7).rounded(4).bg(t.blocked)).child(`Waiting ${blocked}`))))
+      .child(this.flows() ? this.ticker.render(t) : div().flex_1())
+      .when(blocked > 0, (e) => e.child(h_flex().h(24).px(8).gap(6).items_center().flex_none().text_size(11.5).child(div().size(7).rounded(4).bg(t.blocked)).child(`Waiting ${blocked}`)))
       .when(Boolean(s && on("cpu")), (e) => e.child(this.item(t, "w-cpu", "cpu", div().w(28).text_right().child(`${s.cpu}%`), `CPU ${s.cpu}% · ${s.cores.length} cores`, (ev) => this.card(ev, "cpu"), roomy ? bars(t, s.history.cpu, 14, 13, 2, 1) : null)))
       .when(Boolean(s && on("memory")), (e) => e.child(this.item(t, "w-mem", "memory", roomy ? `${gb(s.mem.used)}` : `${Math.round(100 * s.mem.used / s.mem.total)}%`, `Memory ${gb(s.mem.used)} / ${gb(s.mem.total)}`, (ev) => this.card(ev, "mem"))))
       .when(Boolean(s?.gpu?.length && on("gpu")), (e) => e.child(this.item(t, "w-gpu", "gpu", div().w(28).text_right().child(`${s.gpu[0].use}%`), `${s.gpu[0].name} · ${gb(s.gpu[0].used)} / ${gb(s.gpu[0].total)}`, (ev) => this.card(ev, "gpu"), roomy ? bars(t, s.history.gpu, 14, 13, 2, 1) : null)))

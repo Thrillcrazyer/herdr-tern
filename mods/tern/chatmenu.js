@@ -3,7 +3,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, keys, openOverlay, panes, props, run, spaces, theme, window as win } from "herdr";
-import { AGENTS, MOD, beside, openChat } from "./api.js";
+import { MOD, beside, forChat, lookAgents, openChat } from "./api.js";
 import { icon, mark } from "./ui.js";
 import { startNaming } from "./find.js";
 import { shortcut } from "./shortcut.js";
@@ -57,6 +57,7 @@ export class ChatMenu {
     this.at = 0;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    lookAgents(cx);
   }
 
   choose(act) {
@@ -84,7 +85,7 @@ export class ChatMenu {
           .when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click(() => this.choose(o.pick))
           .child(svg(o.icon).size(14).flex_none().text_color(t.muted))
           .child(div().flex_1().child(o.name))
-          .when(Boolean(o.chat), (e) => e.child(h_flex().flex_none().gap(2).children(AGENTS.map((a) => h_flex().id(`chat-${a.id}`).size(24).items_center().justify_center().rounded(6)
+          .when(Boolean(o.chat), (e) => e.child(h_flex().flex_none().gap(2).children(forChat(view.machine).map((a) => h_flex().id(`chat-${a.id}`).size(24).items_center().justify_center().rounded(6)
             .bg(a.id === view.agent.id ? t.hover : "#00000000").hover((s) => s.bg(t.selected)).tooltip(`Chat with ${a.name}`)
             .on_click((_e, cx) => { cx.stop_propagation(); this.choose(() => o.chat(a.id)); }).child(mark(t, a, 14))))))
           .when(Boolean(o.command), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(shortcut(keys(), o.command, mac)))))));

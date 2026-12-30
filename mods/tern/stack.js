@@ -8,7 +8,6 @@ const fileOf = (id) => `${appHome()}/data/tern/stack/${id}.json`;
 const same = (a, b) => { const f = (p) => String(p ?? "").replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase(); return Boolean(a) && f(a) === f(b); };
 /** A whole home folder is no place for agents to work in. */
 const whole = (on, f) => /^~?[\\/]*$/.test(f.trim()) || (on ? /^(\/root|\/home\/[^/]+|[a-z]:[\\/]users[\\/][^\\/]+)[\\/]*$/i.test(f.trim()) : same(f.trim(), home()));
-export const AGENTS_FOR = ["claude", "codex", "agy"];
 
 /** The folders of a machine (null: this computer) a stack could work in: [{folder, branch, name}], those with git first.
  *  Another stack's worktree (`records`) stands for the repository it came from. */

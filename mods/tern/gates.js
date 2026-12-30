@@ -26,7 +26,7 @@ export function make(board, idea, kind) {
  *  blocks without an idea. It comes after that block, or after the process's last one if there is only one. Returns {card, g}. */
 export function fork(board, kind_, beside) {
   const block_ = beside && kind(board, beside) !== "idea" ? beside : null, home = block_ ? ideaOf(board, block_) : beside, fate = fates(board);
-  const parts = (home ? partsOf(board, home) : cardsOf(board).filter((c) => kind(board, c) !== "idea" && !ideaOf(board, c))).filter((c) => !fate.left(c)), all = cardsOf(board).flatMap((c) => gates(c));
+  const parts = (home ? partsOf(board, home) : cardsOf(board).filter((c) => kind(board, c) !== "idea" && !ideaOf(board, c) && !link(c).auto)).filter((c) => !fate.left(c)), all = cardsOf(board).flatMap((c) => gates(c));
   const last = parts.filter((c) => !link(c).id || (!parts.some((x) => link(x).after.includes(link(c).id)) && !all.some((g) => g.after.includes(link(c).id)))), after = block_ ?? (last.length === 1 ? last[0] : null);
   if (after && !link(after).id) setLink(after, {});
   if (kind_ === "best") {
