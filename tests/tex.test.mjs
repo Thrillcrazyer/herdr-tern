@@ -1,11 +1,8 @@
 // The reader of growing texts gives what reading the whole text gives, wherever it was cut.
 import test from "node:test"; import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, mkdtempSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { pathToFileURL } from "node:url";
-const file = join(mkdtempSync(join(tmpdir(), "tern-tex-")), "tex.mjs");
-writeFileSync(file, readFileSync(new URL("../mods/tern/tex.js", import.meta.url), "utf8"));
-const { parse, reader, formulas } = await import(pathToFileURL(file));
+import { parse, reader, formulas } from "../mods/tern/tex.js";
 
-const PARTS = ["Some **bold** words and `code`.", "The value $x^2$ is *small*, as $a<b$.", "$$", "x = y", "$$ and after", "- item with $n$", "  - deeper", "1. one", "> quoted $q$", "> more", "```js", "const a = '$x$';", "```", "```math", "E = mc^2", "", "", "| a | b |", "|---|---|", "| $x$ | 2 |", "# Head $h$", "\\[ z \\]", "\\begin{align}", "a &= b", "\\end{align}", "It costs $5 and $HOME.", "~~~", "\\(k\\) here", "[link](https://a.b) _it_", "$$ t $$ tail $u$", "한글 문장 $v$ 끝"];
+const PARTS = ["Some **bold** words and `code`.", "The value $x^2$ is *small*, as $a<b$.", "$$", "x = y", "$$ and after", "- item with $n$", "  - deeper", "1. one", "> quoted $q$", "> more", "```js", "const a = '$x$';", "```", "```math", "E = mc^2", "", "", "| a | b |", "|---|---|", "| $x$ | 2 |", "# Head $h$", "\\[ z \\]", "\\begin{align}", "a &= b", "\\end{align}", "It costs $5 and $HOME.", "~~~", "\\(k\\) here", "[link](https://a.b) _it_", "$$ t $$ tail $u$", "한글 문장 $v$ 끝", "```", "├── a", "└── b", "A ████░░ 60", "🟢 on", "┌──┐", "│a │", "└──┘"];
 let seed = 7; const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 

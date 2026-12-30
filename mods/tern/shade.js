@@ -13,3 +13,9 @@ export function legible(dim, ink, grounds, least = 4.5) {
   }
   return ink;
 }
+/** `ink` as it looks on `ground` when it is faint, but not see-through: where lines cross nothing shows twice. */
+export function faint(ink, ground, k) {
+  if (![ink, ground].every((c) => /^#[0-9a-f]{6}/i.test(c ?? ""))) return ink;
+  const a = parts(ink), b = parts(ground);
+  return `#${a.map((v, i) => Math.round(v * k + b[i] * (1 - k)).toString(16).padStart(2, "0")).join("")}`;
+}
