@@ -6,16 +6,16 @@ import { join } from "node:path";
 import * as t9 from "../mods/tern/todos.js";
 import * as ef from "../mods/tern/execflow.js";
 
-test("auto-track: syncSession creates Live in Space, deduplicates manual cards, and transitions stages", () => {
+test("auto-track: syncSession follows a session without an idea, deduplicates manual cards, and transitions stages", () => {
   const b = t9.whole(t9.parse(t9.NEW));
   // Inactive session is ignored.
   assert.equal(t9.syncSession(b, { sk: "term:t1", run: "t1", agent: "claude", title: "Empty", state: "idle", active: false }, 1000), null);
-  assert.equal(t9.liveIdea(b), null);
+  assert.equal(t9.followed(b).length, 0);
 
-  // Active session creates Live in Space idea + Doing card.
+  // Active session comes as a Doing card, and makes no idea and no process.
   const c1 = t9.syncSession(b, { sk: "term:t1", run: "t1", tab: "tab1", agent: "claude", title: "Fix auth bug", state: "working", active: true, cwd: "/repo" }, 2000);
   assert.ok(c1);
-  assert.equal(t9.liveIdea(b) && t9.meta(t9.liveIdea(b).text).plain, t9.LIVE_TITLE);
+  assert.equal(b.lanes[t9.laneOf(b, "idea")].cards.length, 0); assert.equal(t9.link(c1).from, null); assert.deepEqual(t9.processesOf(b), []);
   assert.equal(t9.link(c1).auto, true);
   assert.equal(t9.link(c1).sk, "term:t1");
   assert.ok(b.lanes[t9.laneOf(b, "doing")].cards.includes(c1));
@@ -35,13 +35,24 @@ test("auto-track: syncSession creates Live in Space, deduplicates manual cards, 
   const manual = t9.add(b2, t9.laneOf(b2, "doing"), "My manual task");
   t9.setLink(manual, { chat: "chat-xyz" });
   assert.equal(t9.syncSession(b2, { sk: "chat:chat-xyz", chat: "chat-xyz", agent: "codex", title: "Other title", state: "working", active: true }, 4000), null);
-  assert.equal(t9.partsOf(b2, t9.liveIdea(b2)).filter((c) => c !== t9.liveIdea(b2)).length, 1);
+  assert.equal(t9.followed(b2).length, 1); assert.deepEqual(t9.processesOf(b2).map((p) => p.parts), [[manual]]);
 
   // Placeholder title gets replaced once a real title arrives.
   const cChat = t9.syncSession(b2, { sk: "chat:c2", chat: "c2", agent: "agy", title: "New chat", state: "working", active: true }, 5000);
   assert.ok(cChat);
   t9.syncSession(b2, { sk: "chat:c2", chat: "c2", agent: "agy", title: "Build search index", state: "working", active: true }, 6000);
   assert.equal(t9.meta(t9.ownerOf(b2, { chat: "c2" }).text).plain, "Build search index");
+});
+
+test("auto-track: a board that had the sessions under an idea gives them free", () => {
+  const old = (more = "", note = "") => `# TODO\n\n## Idea\n\n- [ ] Live in Space\n${note}  <!-- flow id=idea01 on=5 keep=1 auto=1 -->\n- [ ] Mine\n\n## Todo\n\n${more}## Doing\n\n- [ ] Fix it\n  <!-- flow id=sess01 from=idea01 n=1 run=t1 did=1 at=5 on=5 who=claude auto=1 sk=term:t1 -->\n`;
+  const read = (x) => t9.whole(t9.parse(x)), ideas = (b) => b.lanes[t9.laneOf(b, "idea")].cards.map((c) => c.text);
+  let b = read(old()); assert.deepEqual(ideas(b), ["Mine"]); assert.deepEqual(t9.followed(b).map((c) => [t9.link(c).id, t9.link(c).from, t9.link(c).run]), [["sess01", null, "t1"]]);
+  assert.equal(t9.write(read(t9.write(b))), t9.write(b));
+  // What the person put into it isn't lost: the idea stays, as one of theirs.
+  b = read(old("- [ ] By hand\n  <!-- flow id=hand01 from=idea01 n=2 -->\n\n")); assert.deepEqual(ideas(b), ["Live in Space", "Mine"]);
+  assert.deepEqual(t9.processesOf(b).map((p) => [p.idea.text, p.parts.map((c) => c.text)]), [["Live in Space", ["By hand"]]]); assert.equal(t9.followed(b).length, 1); assert.deepEqual(ideas(read(t9.write(b))), ["Live in Space", "Mine"]);
+  assert.deepEqual(ideas(read(old("", "  A note\n"))), ["Live in Space", "Mine"]);
 });
 
 test("execflow: classifyTool buckets common actions and errors", () => {

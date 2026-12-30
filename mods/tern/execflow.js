@@ -76,6 +76,7 @@ function finalizeTurn(raw, index) {
   return {
     index,
     at: raw.at ?? 0,
+    till: going ? 0 : raw.till ?? 0, // the last it did, when that is known
     prompt,
     fullPrompt,
     groups,
@@ -98,6 +99,7 @@ export function fromChatEntries(entries = [], head = null) {
       cur = { prompt: e.text, at: e.at ?? 0, tools: [], subagents: [], plan: [], result: "", error: null, state: null };
     } else {
       if (!cur) cur = { prompt: "Session start", at: e.at ?? 0, tools: [], subagents: [], plan: [], result: "", error: null, state: null };
+      cur.till = Math.max(cur.till ?? 0, e.at ?? 0);
       if (e.kind === "assistant" && e.text) cur.result = e.text;
       else if (e.kind === "tool") {
         cur.tools.push({
@@ -148,8 +150,8 @@ export function fromJsonl(text, agent = "claude", { working = false } = {}) {
       const p = row.payload ?? row;
       if (p.type === "user_message" && p.message) ask(p.message, at);
       else if (p.type === "message" && p.role === "user") ask(partsText(p.content), at);
-      else if (p.type === "message" && p.role === "assistant" && partsText(p.content)) { if (!cur) start("Session start", at); cur.result = partsText(p.content); }
-      else if (p.type === "agent_message" && p.message) { if (!cur) start("Session start", at); cur.result = p.message; }
+      else if (p.type === "message" && p.role === "assistant" && partsText(p.content)) { if (!cur) start("Session start", at); cur.result = partsText(p.content); cur.till = at; }
+      else if (p.type === "agent_message" && p.message) { if (!cur) start("Session start", at); cur.result = p.message; cur.till = at; }
       else if (p.type === "function_call" || p.type === "custom_tool_call") {
         if (!cur) start("Session start", at);
         const title = p.name ? `${p.name}${(p.arguments ?? p.input) ? `: ${clip(typeof (p.arguments ?? p.input) === "string" ? p.arguments ?? p.input : JSON.stringify(p.arguments ?? p.input), 60)}` : ""}` : "tool";
@@ -161,6 +163,7 @@ export function fromJsonl(text, agent = "claude", { working = false } = {}) {
         if (t) {
           const out = partsText(p.output) || JSON.stringify(p.output ?? "");
           t.output = out.slice(0, 2000);
+          if (cur && at) cur.till = at;
           t.status = /(?:exit(?:ed with)? code:?|"exit_code":) ?[1-9]|^Script failed/i.test(out.slice(0, 300)) ? "failed" : "done";
         }
       }
@@ -185,6 +188,7 @@ export function fromJsonl(text, agent = "claude", { working = false } = {}) {
             if (t) {
               t.output = rawOut.slice(0, 2000);
               t.status = block.is_error ? "failed" : "done";
+              if (cur && at) cur.till = at;
             }
           }
         }
@@ -192,6 +196,7 @@ export function fromJsonl(text, agent = "claude", { working = false } = {}) {
       }
     } else {
       if (!cur) start("Session start", at);
+      cur.till = at;
       if (typeof content === "string" && content.trim()) cur.result = content;
       else if (Array.isArray(content)) {
         for (const block of content) {

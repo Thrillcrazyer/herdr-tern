@@ -19,6 +19,22 @@ test("what each command line offers is read, whatever is missing", () => {
   } finally { rmSync(home, { recursive: true, force: true }); }
   assert.equal(m.found("nothing"), null);
 });
+test("Claude's models are asked of its command line, and stand by their price", () => {
+  const home = mkdtempSync(join(tmpdir(), "tern-models-")), bin = join(home, "bin"), win = process.platform === "win32"; mkdirSync(bin);
+  const row = (value, displayName, more = {}) => ({ value, resolvedModel: `claude-${value}-9`, displayName, supportedEffortLevels: ["low", "max"], ...more });
+  const say = (models) => writeFileSync(join(home, "say.js"), `let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{if(JSON.parse(s).request.subtype==="initialize")console.log(${JSON.stringify(JSON.stringify({ type: "control_response", response: { response: { models } } }))})})`);
+  const cost = (of) => writeFileSync(join(home, ".claude.json"), JSON.stringify({ additionalModelCostsCache: Object.fromEntries(Object.entries(of).map(([k, v]) => [`claude-${k}-9`, { outputTokens: v }])) }));
+  if (win) writeFileSync(join(bin, "claude.cmd"), `@"${process.execPath}" "${join(home, "say.js")}"\r\n`); else writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${join(home, "say.js")}"\n`, { mode: 0o755 });
+  const run = () => m.found(spawnSync(process.execPath, ["-e", m.SCRIPT], { env: { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATH: win ? bin : `${bin}:/bin:/usr/bin`, HOME: home, USERPROFILE: home, TEMP: home, TMPDIR: home }, encoding: "utf8" }).stdout), ids = (all) => all.claude.list.map(([id]) => id);
+  try {
+    say([row("default", "Default"), row("opus", "Opus 9"), row("saga", "Saga 1"), row("fable", "Fable 9"), row("haiku", "Haiku 9"), row("claude-opus-8", "Opus 8", { overflow: true })]);
+    cost({ opus: 20, saga: 90, fable: 40, haiku: 1 }); const all = run(); assert.deepEqual(ids(all), ["saga", "fable", "opus", "haiku"]); // one nobody here has heard of
+    assert.deepEqual(all.claude.list[0], ["saga", "Saga 1", ["low", "max"], ""]); assert.equal(m.labelOf(all, "claude", "opus").name, "Opus 9"); assert.equal(m.lightest(all), "claude:haiku");
+    assert.deepEqual(m.forShort(all, "claude", "claude:haiku").map((x) => x.name), ["Haiku 9", "Opus 9", "Fable 9", "Saga 1"]);
+    cost({ opus: 20 }); assert.deepEqual(ids(run()), ["saga", "fable", "opus", "haiku"]);
+    say([]); assert.deepEqual(ids(run()), ["fable", "opus", "sonnet", "haiku"]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
 test("names and commands", () => {
   const all = { claude: { list: [["opus", "Opus"]] }, codex: { list: [["gpt-9", "GPT-9"]] }, agy: { list: [["g-high", "Gemini Helium (High)"]] } }, n = (a, x) => m.nameOf(all, a, x);
   assert.deepEqual([n("claude", "opus"), n("claude", "claude-opus-5-6"), n("claude", "claude-haiku-4-5-20251001"), n("claude", "opus[1m]"), n("codex", "gpt-9"), n("agy", "g-high"), n("agy", "Gemini Helium (High)"), n("codex", "")], ["Opus", "Opus 5.6", "Haiku 4.5", "Opus", "GPT-9", "Helium · High", "Helium · High", ""]);
@@ -27,6 +43,12 @@ test("names and commands", () => {
   assert.deepEqual(m.split("claude:#high"), { agent: "claude", model: "", effort: "high", own: true }); assert.deepEqual(m.split(m.pickOf("codex", "g", "low")), { agent: "codex", model: "g", effort: "low", own: true });
   assert.deepEqual([m.argvOf("claude", "opus", "max"), m.argvOf("codex", "", "low"), m.argvOf("agy", "x", "low")], [["claude", "--model", "opus", "--effort", "max"], ["codex", "-c", "model_reasoning_effort=low"], ["agy", "--model", "x", "--prompt-interactive"]]);
   assert.ok(m.isModel("claude-opus-5-6[1m]") && !m.isModel("a b") && !m.isModel("x; rm") && !m.isModel(""));
+});
+test("for a short question: every model once, the light ones first, with the lowest effort", () => {
+  const all = { claude: { list: [["opus", "Opus"], ["haiku", "Haiku"]] }, codex: { list: [["a", "A"], ["b", "B"]] }, agy: { list: [["n-h", "Gemini Neon (High)"], ["n-l", "Gemini Neon (Low)"], ["h-l", "Gemini Hydrogen (Low)"], ["o", "Orchestrator (Neon)"], ["p-m", "Claude Opus 5.5 (Medium)"], ["s-m", "Claude Sonnet 5.5 (Medium)"]] } };
+  const see = (agent, now) => m.forShort(all, agent, now).map((x) => `${x.on ? "*" : ""}${x.name}=${x.pick}`).join(" | ");
+  assert.equal(see("claude", "claude:haiku"), "*Haiku=claude:haiku | Opus=claude:opus"); assert.equal(see("codex", "claude:haiku"), "B=codex:b | A=codex:a");
+  assert.equal(see("agy", "agy:n-h"), "Hydrogen=agy:h-l | *Neon=agy:n-l | Orchestrator (Neon)=agy:o | Sonnet 5.5=agy:s-m | Opus 5.5=agy:p-m"); assert.equal(see("codex", "codex:old"), "*old=codex:old | B=codex:b | A=codex:a"); assert.equal(see("new", "claude:haiku"), "");
 });
 test("models and efforts to pick", () => {
   const all = { claude: { now: "opus", eff: "", list: [["opus", "Opus"], ["haiku", "Haiku"]] }, codex: { now: "a", eff: "", list: [["a", "A", ["low", "ultra"], "low"], ["b", "B", ["low"], "low"]] }, agy: { now: "Gemini Neon (Medium)", list: [["n-h", "Gemini Neon (High)"], ["n-m", "Gemini Neon (Medium)"], ["c-m", "Gemini Carbon (Medium)"], ["o", "Orchestrator"]] } };

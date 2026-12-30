@@ -139,6 +139,7 @@ export function whole(board) {
     if (prev && !prev.after.length && (prev.cards.length || prev.intro.at(-1) !== "")) prev.after.push("");
     board.lanes.splice(next, 0, { title, heading: `## ${title}`, intro: [], cards: [], after: next < board.lanes.length ? [""] : [] });
   });
+  freeLive(board);
   return board;
 }
 export const done = (card) => isDone(card.mark);
@@ -786,7 +787,7 @@ export function about(board, card) {
 /** What came up while `card` was done goes into its process, each thing once: {made: [cards], noted, skipped}, or null. */
 export function grow(board, card, list) {
   if (!link(card).id) setLink(card, {});
-  const me = link(card), seen = new Set(me.found), idea = ideaOf(board, card), todo = board.lanes[laneOf(board, "todo")], mine = idea ? partsOf(board, idea) : cardsOf(board).filter((c) => !link(c).from && kindOf(board.lanes[find(board, c.id)?.lane ?? 0]) !== "idea"), out = { made: [], noted: 0, skipped: 0 };
+  const me = link(card), seen = new Set(me.found), idea = ideaOf(board, card), todo = board.lanes[laneOf(board, "todo")], mine = idea ? partsOf(board, idea) : cardsOf(board).filter((c) => !link(c).from && !link(c).auto && kindOf(board.lanes[find(board, c.id)?.lane ?? 0]) !== "idea"), out = { made: [], noted: 0, skipped: 0 };
   let n = Math.max(0, ...mine.map((c) => link(c).n));
   const fresh = list.filter((x) => { const h = hash(`${x.card ? `${x.do}${x.card}` : ""}${x.title ?? x.text}`); if (seen.has(h)) return false; seen.add(h); return true; });
   if (!fresh.length) return null;
@@ -896,7 +897,7 @@ export function flow(board, shows = () => true, room = Infinity) {
   const { w, h, gapY, gutter, pad, head } = NODE, end_ = over(board), fate = fates(board), kinds = new Map(board.lanes.flatMap((l) => l.cards.map((c) => [c, kindOf(l)]))), all = byLink(board);
   const ideas = board.lanes[laneOf(board, "idea")]?.cards ?? [], used = new Set(ideas), groups = [], nodes = [], lines = [];
   for (const idea of ideas) { const parts = partsOf(board, idea).filter((c) => kinds.get(c) !== "idea"); for (const c of parts) used.add(c); if (parts.length) groups.push({ idea, parts }); }
-  const loose = cardsOf(board).filter((c) => !used.has(c)); if (loose.length) groups.push({ idea: null, parts: loose }); // their idea is gone
+  const loose = cardsOf(board).filter((c) => !used.has(c) && !link(c).auto); if (loose.length) groups.push({ idea: null, parts: loose }); // their idea is gone
   for (const g of groups) g.over = g.parts.every((c) => (end_(c) || fate.left(c)) && !link(c).old) && !undecided(board, [...(g.idea ? [g.idea] : []), ...g.parts], fate);
   let top = 4, right = 0;
   const out = groups.filter(shows).sort((a, b) => a.over - b.over);
@@ -1000,6 +1001,7 @@ export function report(board, { space, machine, folder, auto = false }, state) {
     for (const c of l.cards) {
       const x = state(c) ?? {}, from = ideaOf(board, c), prior = before(board, c), wait = waits(board, c, fate), near = related(board, c), all = subs(c), text = notes(c).replace(/\s+/g, " ").slice(0, 500);
       out.push("", `### ${meta(c.text).plain}`, `- id: ${ref(c)}`);
+      if (link(c).auto) out.push("- a session of this Space that is only followed: no step of a process");
       if (from) out.push(`- of the idea: ${meta(from.text).plain} (${ref(from)})`);
       if (kindOf(l) === "idea") { const parts = partsOf(board, c); out.push(parts.length ? `- its to-dos: ${parts.map(ref).join(", ")}` : "- not planned yet"); for (const g of gates(c).filter((x) => x.kind === "best")) out.push(`- best of @${g.id}: ${g.question} These are tried side by side: ${g.after.map((x) => `@${x}${g.won === x ? " [taken]" : ""}`).join(", ")}${g.picked.length ? "" : `; not decided yet, ${g.ai ? "an agent compares them" : "the person decides"}`}${g.why ? ` (${g.why})` : ""}`); for (const g of gates(c).filter((x) => !["and", "best"].includes(x.kind))) out.push(`- choice @${g.id} (${{ xor: "one of", or: "one or more of", while: `a loop: asked after its blocks, Yes has them done again, No goes on; ${g.round ?? 0} rounds so far` }[g.kind]}): ${g.question} ${g.options.map((_o, n) => `${labelOf(board, g, n)}${g.picked.includes(n) ? " [taken]" : ""}`).join(" / ")}${g.picked.length ? "" : g.ai ? `; open, an agent decides${g.rs === "held" ? ", but the person has to look" : g.rs ? " now" : ""}` : "; open, the person decides"}${g.why ? ` (${g.why})` : ""}`); }
       if (prior.length) out.push(`- after: ${prior.map((p) => `${meta(p.text).plain} (${ref(p)})`).join(", ")}${wait.length ? `; still waits for ${wait.map(ref).join(", ")}` : "; all of it is done"}`);
@@ -1076,18 +1078,18 @@ export function weeks(year, month) {
 }
 export const monthName = (year, month) => `${MONTHS[month]} ${year}`;
 
-// ---- auto-tracking: live agent sessions in the Space grouped under one Idea card
+// ---- auto-tracking: the live agent sessions of the Space. Their cards belong to no idea and to no process.
 
 export const LIVE_TITLE = "Live in Space";
 const PLACEHOLDER_TITLE = /^(new chat|untitled|claude|claude code|codex|antigravity|agy)$/i;
-/** Finds the Idea card that groups auto-tracked sessions in this Space. */
-export const liveIdea = (board) => (board.lanes[laneOf(board, "idea")]?.cards ?? []).find((c) => link(c).auto && !link(c).from) ?? null;
-/** Ensures the "Live in Space" Idea card exists (marked keep=1 so it isn't auto-archived). */
-export function ensureLiveIdea(board) {
-  const had = liveIdea(board);
-  if (had) return had;
-  const card = add(board, laneOf(board, "idea"), LIVE_TITLE);
-  return setLink(card, { auto: true, keep: "1" });
+/** The cards of the sessions that are only followed. */
+export const followed = (board) => cardsOf(board).filter((c) => link(c).auto && link(c).sk);
+/** Boards from before had these sessions under an idea of their own. It goes, unless the person put something of theirs into it: then it is an idea like any other. */
+function freeLive(board) {
+  const lane = board.lanes[laneOf(board, "idea")], idea = lane?.cards.find((c) => link(c).auto && !link(c).sk); if (!idea) return;
+  const own = meta(idea.text).plain !== LIVE_TITLE || Boolean(notes(idea)) || gates(idea).length > 0 || subs(idea).length > 0 || partsOf(board, idea).some((c) => !link(c).auto);
+  for (const c of partsOf(board, idea)) if (link(c).auto) setLink(c, { from: null, n: null });
+  if (own) setLink(idea, { auto: null }); else lane.cards.splice(lane.cards.indexOf(idea), 1);
 }
 /** Finds any card (manual or auto) already owning a given session (`sk`, `run`, `tab`, or `chat`). */
 export function ownerOf(board, { sk = null, run = null, tab = null, chat = null }) {
@@ -1127,14 +1129,9 @@ export function syncSession(board, s, now = Date.now()) {
     return touched ? existing : null;
   }
   if (!s.active) return null; // wait until real work has started
-  const idea = ensureLiveIdea(board);
-  const ideaId = link(idea).id;
-  const n = partsOf(board, idea).filter((c) => c !== idea).length + 1;
   const target = s.state === "working" || s.state === "needs" ? "doing" : "review";
   const card = add(board, laneOf(board, target), sessionTitle(s.title, s.agent ? `${s.agent} session` : "Live session"), true);
   setLink(card, {
-    from: ideaId,
-    n,
     auto: true,
     sk: s.sk,
     who: s.agent ?? null,

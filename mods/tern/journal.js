@@ -1,13 +1,13 @@
 // What the person asked the agents and chats of a Space, as one record: every request of every session by its time, the latest
-// first, each session with a line of its own at the left, as commits have in a graph of branches. todo.js reads the sessions,
-// keeps the record in data/tern/todo-<space>-live.json and draws it. Nothing here is drawn or read from disk.
-// A session is {turns: [{at, old, ask, got, text, state, sum}]}, the latest turn last. `old`: from before anybody looked, so when
+// on top, each session along a line of its own. todo.js reads the sessions and keeps the record in data/tern/todo-<space>-live.json,
+// live.js draws it. Nothing here is drawn or read from disk.
+// A session is {turns: [{at, till, old, ask, got, text, state, sum}]}, the latest turn last. `till`: when it ended, if that is known. `old`: from before anybody looked, so when
 // it was isn't known. `text`: the answer for the model that sums it up, until it did. `sum`: {ask, got}, what that one wrote.
 
-export const KEEP = 60, SHOWN = 40, FEW = 5, ONCE = 12; // turns kept of a session, shown at first, shown over other processes, summed up by one question
+export const KEEP = 60, SHOWN = 40, ONCE = 12, BRIEF = 14; // turns kept of a session, shown at first, summed up by one question; a request this short is its own title
 export const READS = 4, ASKS = 3; // how many sessions are read, and how many summed up, side by side
 export const LIMIT = 700_000; // Herdr reads files up to 1 MiB
-export const ROW = 42, DAY = 22, LANE = 12;
+export const DAY = 24, ROW = 62, LANE = 13, DOT = 14; // heights of a day and a turn, how far the lines are apart, and how far under its top a turn's dot is
 export const journalFile = (boardPath) => boardPath.replace(/\.md$/, "-live.json");
 
 const flat = (s) => String(s ?? "").replace(/\s+/g, " ").trim(), cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s), bare = (s) => String(s ?? "").replace(/\s+/g, "");
@@ -19,8 +19,9 @@ const turn = (at, ask, answer, state) => ({ at, ask: cut(flat(ask), 400), got: s
 
 /** What was done for it, counted: "Read 5 · Edit 2". */
 const counted = (groups) => (groups ?? []).filter((g) => g.kind !== "plan").map((g) => (g.count > 1 || !/\d$/.test(g.label) ? `${g.label.replace(/ \d+$/, "")} ${g.count}` : g.label)).join(" · ");
+const didOf = (t) => [t.subagents?.length ? `Agents ${t.subagents.length}` : "", counted(t.groups)].filter(Boolean).join(" · ");
 /** The turns of a chat or a session's log (execflow.js). */
-export const fromTurns = (turns) => turns.map((t) => ({ ...(counted(t.groups) ? { did: counted(t.groups) } : {}), ...turn(t.at || 0, t.fullPrompt || t.prompt, t.error || t.fullResult || t.result, t.status === "working" ? "working" : t.status === "error" ? "error" : "done") }));
+export const fromTurns = (turns) => turns.map((t) => ({ ...(didOf(t) ? { did: didOf(t) } : {}), ...(t.till > t.at && t.status !== "working" ? { till: t.till } : {}), ...turn(t.at || 0, t.fullPrompt || t.prompt, t.error || t.fullResult || t.result, t.status === "working" ? "working" : t.status === "error" ? "error" : "done") }));
 
 /** What stands on an agent's screen: [{ask, answer}], the latest last. The last mark is the field the person writes in. */
 export function talkIn(screen) {
@@ -37,9 +38,21 @@ export function talkIn(screen) {
   return out.slice(0, -1).filter((x) => x.ask);
 }
 
+/** A chat that is opened again tells its turns anew, with the time of now: those that are known already keep the times they had. */
+function replayed(had, now) {
+  if (now.some((t) => had.some((h) => h.at === t.at))) return now;
+  const same = (h, t) => h.ask === t.ask && (h.state === "working" || h.got === t.got);
+  for (let k = Math.max(0, had.length - now.length); k < had.length; k++) {
+    const known = had.slice(k); if (!known.every((h, i) => same(h, now[i]))) continue;
+    return now.map((t, i) => { const h = known[i]; if (!h) return t; const { till, ...rest } = t; return { ...rest, at: h.at, ...(h.till ? { till: h.till } : {}) }; });
+  }
+  return now;
+}
+
 /** A session's turns after its log was read again: what the log no longer shows stays, and so does what was summed up. */
 export function renew(had, now) {
   if (!now.length) return had;
+  now = replayed(had, now);
   const by = new Map(had.map((t) => [`${t.at} ${t.ask}`, t]));
   return [...had.filter((t) => t.at < now[0].at), ...now.map((t) => { const { sum } = by.get(`${t.at} ${t.ask}`) ?? {}, { text, ...rest } = t; return sum && t.state !== "working" ? { ...rest, sum } : t; })].slice(-KEEP);
 }
@@ -51,7 +64,7 @@ export function seen(had, talk, { working = false, now, began = now }) {
   let at = -1, best = 0;
   for (let i = 0; i < talk.length; i++) { let n = 0; while (n <= i && n < had.length && bare(cut(flat(talk[i - n].ask), 400)) === bare(had[had.length - 1 - n].ask)) n++; if (n > best && (n > i || n === had.length)) { best = n; at = i; } }
   const out = [...had], state = (i) => (i === talk.length - 1 && working ? "working" : "done");
-  if (at >= 0) { const was = had.at(-1), is = turn(was.at, was.ask, talk[at].answer, state(at)); if (is.state !== was.state || (!was.sum && is.got !== was.got)) out[out.length - 1] = { ...is, ...(was.old ? { old: true } : {}) }; }
+  if (at >= 0) { const was = had.at(-1), is = turn(was.at, was.ask, talk[at].answer, state(at)); if (is.state !== was.state || (!was.sum && is.got !== was.got)) out[out.length - 1] = { ...is, ...(was.old ? { old: true } : {}), ...(is.state === "working" ? {} : was.state === "working" && now > was.at ? { till: now } : was.till ? { till: was.till } : {}) }; }
   // Nothing of it is known: only the last one can be from now, but at the first look all are taken.
   else if (had.length) at = talk.length - 2;
   for (let i = at + 1; i < talk.length; i++) { const last = i === talk.length - 1, old = !had.length && !last; out.push({ ...turn(old ? began : Math.max(now, out.at(-1)?.at ?? 0), talk[i].ask, talk[i].answer, state(i)), ...(old ? { old: true } : {}) }); }
@@ -62,7 +75,7 @@ export function seen(had, talk, { working = false, now, began = now }) {
  *  asked side by side. What is short says itself. `busy`: the sessions that are being summed up. */
 export function pending(sessions, busy = new Set()) {
   const by = new Map();
-  for (const e of entries(sessions).slice(0, SHOWN)) { const t = e.turn; if (!busy.has(e.id) && t.state !== "working" && !t.sum && t.text && (t.ask.length > 40 || t.text.length > 70)) (by.get(e.id) ?? by.set(e.id, []).get(e.id)).push(e); }
+  for (const e of entries(sessions).slice(0, SHOWN)) { const t = e.turn; if (!busy.has(e.id) && t.state !== "working" && !t.sum && (t.ask.length > BRIEF || t.text?.length > 70)) (by.get(e.id) ?? by.set(e.id, []).get(e.id)).push(e); }
   return [...by.values()].map((list) => list.slice(0, ONCE));
 }
 /** Does `work` for each of the list, at most `n` at a time. */
@@ -79,6 +92,8 @@ export function told(sessions, asked, lines) {
   }
   return sessions;
 }
+/** `text` as it is being written: {text, more}, `ms` after it began. A long one is written faster, so that none takes long. */
+export function writing(text, ms) { const all = [...text], n = Math.floor(ms / Math.min(28, 1600 / Math.max(1, all.length))); return n >= all.length ? { text, more: false } : { text: `${all.slice(0, Math.max(0, n)).join("")}▏`, more: true }; }
 /** What a row says: in the model's words with `ai`, else by rule, the first line of each and what was done counted. */
 export const askOf = (t, ai) => (ai && t.sum?.ask) || t.ask, gotOf = (t, ai) => (ai && t.sum?.got) || [t.did, t.got].filter(Boolean).join("  ");
 
@@ -87,21 +102,44 @@ export function entries(sessions) {
   return Object.entries(sessions).flatMap(([id, s]) => s.turns.map((turn, n) => ({ id, turn, n }))).sort((a, b) => b.turn.at - a.turn.at || (a.id === b.id ? b.n - a.n : a.id < b.id ? -1 : 1)).map(({ id, turn }) => ({ id, turn }));
 }
 
-/** The record as rows from the top: {rows: [{id, turn, head, y, h} or {day, y, h}], lines: [{id, lane, hue, from, to}], lanes, height, more}.
- *  `head`: the latest of its session. A line goes from its session's latest row to its earliest; two that don't meet share a lane. */
-export function layout(sessions, dayOf, { most = SHOWN, shows = () => true } = {}) {
-  const all = entries(sessions).filter(shows), rows = [], at = new Map();
+const WIDE = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60]|\p{Extended_Pictographic}/u;
+/** `text` in lines of `cells` letters: {n, text}, at most `most` lines, with "…" where the rest is left out. A Korean, Chinese or Japanese
+ *  letter is two cells wide. A line ends between words; only a word longer than a line is broken. */
+export function folded(text, cells, most) {
+  const wide = (s) => [...s].reduce((n, c) => n + (WIDE.test(c) ? 2 : 1), 0), lines = [""];
+  const add = (p, gap) => { const now = lines.at(-1), next = now ? `${now}${gap}${p}` : p; if (wide(next) <= cells) lines[lines.length - 1] = next; else lines.push(p); };
+  for (const word of flat(text).split(" ")) if (wide(word) <= cells) add(word, " "); else [...word].forEach((c, n) => add(c, n ? "" : " "));
+  if (lines.length <= most) return { n: lines.length, text: lines.join("\n") };
+  let end = lines[most - 1]; while (wide(end) + 1 > cells) end = [...end].slice(0, -1).join("");
+  return { n: most, text: [...lines.slice(0, most - 1), `${end.trimEnd()}…`].join("\n") };
+}
+
+/** When a turn ended: one at work hasn't, and of one whose end nobody knows only its beginning counts. */
+const endOf = (t) => (t.old ? t.at : t.state === "working" ? Infinity : t.till ?? t.at);
+
+/** The record from the top down, as time goes, the latest turn last: {rows: [{day, y, h} or {id, turn, lead, last, hue, lane, y, h, down}],
+ *  lines: [{id, hue, lane, from, to}], lanes, height, more}. A turn's dot is DOT under its top. `down`: how far down it was at work, beside the turns
+ *  that came meanwhile. `lead`: another session's stands over it.
+ *  A session's line joins its dots; two that don't meet share a lane. `more`: how many earlier ones are left out. */
+export function layout(sessions, dayOf, { most = SHOWN, shows = () => true, high = () => ROW } = {}) {
+  const all = entries(sessions).filter(shows).reverse(), rows = [], own = new Map(), free = [], hues = new Map();
+  for (const { id } of all) if (!hues.has(id)) hues.set(id, hues.size); // of all, so that a session keeps its color when the first ones are left out
+  const turns = all.slice(Math.max(0, all.length - most)).map(({ id, turn }) => ({ id, turn, hue: hues.get(id), till: endOf(turn) }));
   let y = 0, day = null;
-  for (const { id, turn } of all.slice(0, most)) {
-    const now = turn.old ? "" : dayOf(turn.at);
+  for (const r of turns) {
+    const now = r.turn.old ? "" : dayOf(r.turn.at);
     if (now !== day) { day = now; rows.push({ day, y, h: DAY }); y += DAY; }
-    rows.push({ id, turn, head: !at.has(id), y, h: ROW });
-    const mid = y + ROW / 2, l = at.get(id); if (l) l.to = mid; else at.set(id, { id, from: mid, to: mid });
-    y += ROW;
+    r.lead = rows.at(-1)?.id !== r.id; r.y = y; r.h = high(r); rows.push(r); y += r.h;
   }
-  const lines = [...at.values()], free = [];
-  lines.forEach((l, n) => { let lane = free.findIndex((end) => end < l.from); if (lane < 0) lane = free.length; free[lane] = l.to; l.lane = lane; l.hue = n; });
-  return { rows, lines, lanes: free.length, height: y, more: Math.max(0, all.length - most) };
+  turns.forEach((r, i) => {
+    let k = i; while (k + 1 < turns.length && turns[k + 1].id !== r.id && turns[k + 1].turn.at < r.till) k++;
+    r.down = r.till > r.turn.at ? turns[k].y + turns[k].h - 8 : r.y + DOT;
+    const l = own.get(r.id); if (l) { l.end.last = false; l.to = r.down; l.end = r; } else own.set(r.id, { id: r.id, hue: r.hue, from: r.y + DOT, to: r.down, end: r });
+    r.last = true;
+  });
+  for (const l of own.values()) { let lane = free.findIndex((end) => end < l.from); if (lane < 0) lane = free.length; free[lane] = l.to; l.lane = lane; }
+  for (const r of turns) r.lane = own.get(r.id).lane;
+  return { rows, lines: [...own.values()].map(({ id, hue, lane, from, end }) => ({ id, hue, lane, from, to: end.y + DOT })), lanes: free.length, height: y, more: all.length - turns.length };
 }
 
 export function parse(text) {

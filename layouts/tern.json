@@ -85,6 +85,12 @@
         }
       }
     },
+    "widget_live": {
+      "kind": "switch",
+      "label": "Widget: Live ticker",
+      "description": "What the agents of the Space did last flows by at the foot.",
+      "default": false
+    },
     "widget_cpu": {
       "kind": "switch",
       "label": "Widget: CPU",
@@ -600,6 +606,16 @@
                             "mod": "tern",
                             "props": {
                               "view": "machines"
+                            }
+                          }
+                        },
+                        {
+                          "id": "live",
+                          "type": "block",
+                          "content": {
+                            "mod": "tern",
+                            "props": {
+                              "view": "live"
                             }
                           }
                         }

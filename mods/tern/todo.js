@@ -7,7 +7,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle, Input, TextareaState, Textarea } from "gpui-base";
 import { agents, appHome, checking, exec, focused, home, notify, panes, readTextFile, run, setShared, settings, shared, spaces, theme, window as win, writeTextFile } from "herdr";
-import { AGENTS, agentOf, api, here, newKey, openChats, place, roomOf } from "./api.js";
+import { AGENTS, agentOf, api, here, lookAgents, present, newKey, openChats, place, roomOf } from "./api.js";
 import { grill, interview } from "./bridge/plan.mjs";
 import { brief } from "./bridge/manage.mjs";
 import { agreed, nameCards, settle } from "./manager.js";
@@ -21,18 +21,18 @@ import * as doors from "./gates.js";
 import { ROUNDS, examine, verdictIn } from "./review.js";
 import { decisionIn, weigh } from "./judge.js";
 import { order, setup } from "./setup.js";
+import { usual } from "./present.js";
 import * as t9 from "./todos.js";
 import * as past from "./flowlog.js";
 import * as ef from "./execflow.js";
 import * as jr from "./journal.js";
 import { between, changed } from "./glide.js";
-import { argvOf, choices, isModel, labelOf, modelsOn, pickOf, readModels, split, whole } from "./models.js";
+import { argvOf, choices, isModel, labelOf, lightest, modelsOn, pickOf, readModels, split, whole } from "./models.js";
 
 const BLOCK = "tern-todo", PANES = "main", PREFS = "tern.board", BAR = 36, HEIGHT = 320, SHEET = 330, IDEAS = 236, SLIDE = 320, NARROW = 190; // under NARROW a block shows its name over the whole width, and of its buttons only the main one
-const LIGHT = "claude:haiku"; // who sums up in AI mode when none was picked
 const STAGES = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
-const prefs = () => ({ folded: false, zoomed: false, height: HEIGHT, hideDone: false, runner: "claude", ...(shared(PREFS) ?? {}) });
-const save = (v) => setShared(PREFS, { ...prefs(), ...v });
+export const prefs = () => ({ folded: false, zoomed: false, height: HEIGHT, hideDone: false, runner: "claude", ...(shared(PREFS) ?? {}) });
+export const save = (v) => setShared(PREFS, { ...prefs(), ...v });
 const today = () => t9.dayOf(new Date());
 const zoom = () => settings()?.zoom ?? 1;
 const read = (text) => t9.whole(t9.parse(text ?? t9.NEW));
@@ -40,10 +40,10 @@ const active = () => spaces().find((s) => s.active) ?? null;
 const OLD = () => t9.spaceFile(appHome(), null); // the one board there was before each Space had its own
 // The categories' colors, on a dark theme and on a light one: none that says something else on the board (the accent, a blue-green, is a button,
 // orange at work, green done, red needs you).
-const HUES = [["#a78bfa", "#6d28d9"], ["#6ea8fe", "#1d4ed8"], ["#f472b6", "#be185d"], ["#facc15", "#a16207"], ["#d9b99b", "#7c5a3a"], ["#e879f9", "#a21caf"]];
-const bright = (c) => { const n = parseInt(/^#([0-9a-f]{6})/i.exec(c ?? "")?.[1] ?? "0", 16); return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 128; };
+export const HUES = [["#a78bfa", "#6d28d9"], ["#6ea8fe", "#1d4ed8"], ["#f472b6", "#be185d"], ["#facc15", "#a16207"], ["#d9b99b", "#7c5a3a"], ["#e879f9", "#a21caf"]];
+export const bright = (c) => { const n = parseInt(/^#([0-9a-f]{6})/i.exec(c ?? "")?.[1] ?? "0", 16); return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 128; };
 const hue = (t, tag) => { const at = prefs().colors?.[tag.toLowerCase()]; return at == null ? t.muted : HUES[at % HUES.length][bright(t.background) ? 1 : 0]; };
-const plainOf = (c) => t9.meta(c.text).plain || "Untitled";
+export const plainOf = (c) => t9.meta(c.text).plain || "Untitled";
 
 // A block that got narrower has smaller letters too, down to 85 %: under that they can't be read. Set while a block is drawn.
 let scale = 1;
@@ -51,7 +51,8 @@ const size = (n) => Math.round(n * scale * 4) / 4;
 const scaleOf = (w) => 0.85 + 0.15 * Math.max(0, Math.min(1, (w - t9.LEAST) / (t9.NODE.w - t9.LEAST)));
 
 // How wide a chip is, about: letters are as wide as each other here, and Korean, Chinese and Japanese ones wider.
-const widths = new WeakMap(), textWide = (text, px) => [...String(text)].reduce((a, c) => a + (/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60]/.test(c) ? 1 : 0.61), 0) * px;
+const widths = new WeakMap();
+export const textWide = (text, px) => [...String(text)].reduce((a, c) => a + (/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60]/.test(c) ? 1 : 0.61), 0) * px;
 /** Notes how wide `el` is: its text, and `more` for what stands around it. */
 const wide_ = (el, text, more) => { widths.set(el, textWide(text, size(10)) + more); return el; };
 
@@ -88,7 +89,7 @@ function diamond(w, h, thin, edge) {
 }
 
 /** What an agent wrote, without the marks of its Markdown. */
-const plainly = (s) => String(s ?? "").replace(/\*\*|`+/g, "").replace(/^#+ /gm, "");
+export const plainly = (s) => String(s ?? "").replace(/\*\*|`+/g, "").replace(/^#+ /gm, "");
 
 /** The arrow at a line's end: an open tip, as thin as the line, a little before the card. */
 function arrow(points) {
@@ -97,6 +98,10 @@ function arrow(points) {
   if (!curves.has(id)) curves.set(id, PathBuilder.stroke(1.25).move_to(x - to * 5, y - 3.5).line_to(x, y).line_to(x - to * 5, y + 3.5).build());
   return curves.get(id);
 }
+
+let board = null;
+/** The board of the window. It follows the sessions and keeps their record also while it is folded or hidden; the Live panel (live.js) draws that. */
+export const theBoard = () => board;
 
 export class TodoView {
   constructor(_p, cx) {
@@ -118,8 +123,7 @@ export class TodoView {
     this.journal = null; // what was asked in this Space: {path, text, sessions} (journal.js)
     this.looked = new Map(); // a followed card's own id -> {key, at, again}: what its agent was at when its turns were last read
     this.summing = new Set(); // the followed cards that a model sums up now
-    this.most = null; // how many rows of the record show, once the person wanted more
-    this.above = 0; // how high the record over the flow is
+    this.asks = []; // what the Live panel wants done here
     this.wire = null; // {id, next, …}: a line being drawn from a block's dot
     this.cutting = null; // the line that was clicked
     this.heard = new Map(); // a card's own id -> when its agent's screen was last read while it worked
@@ -139,15 +143,20 @@ export class TodoView {
     this.turns = new Map(); // a card's own id -> its agent's `since` when its turns were last counted
     this.sent = new Map(); // card -> "copied" | "starting", for its buttons
     if (checking()) return;
+    board = this;
     if (prefs().zoomed) this.zoom(cx, false);
     cx.spawn((cx) => this.load(cx));
     cx.timer.every(300, (cx) => { const o = order(); if (o) this.begun(cx, o); this.turn(cx); const yes = !this.doing && agreed(this.boss()?.key); if (yes) this.carryOut(cx, yes); if (this.over && prefs().zoomed) { const now = this.where(); if (now && now !== this.over) this.zoom(cx, false); } });
     // While the blocks go to their new places the board is drawn for each step of the way: their lines go along.
     cx.timer.every(30, (cx) => { if (!this.moving || this.gliding) return; this.gliding = true; cx.spawn(async (cx) => { try { while (this.moving) { cx.notify(); await cx.sleep(16); } } finally { this.gliding = false; } }); });
+    cx.timer.every(60, (cx) => { for (const act of this.asks.splice(0)) act(cx); });
     cx.timer.every(1200, (cx) => {
-      if ((win()?.visible || this.board.lanes.some((l) => ["doing", "review"].includes(t9.kindOf(l)) && l.cards.some((c) => t9.link(c).run)) || this.going() || this.doors().some((g) => g.rs === "on")) && !this.busy && !this.looking) { this.looking = true; cx.spawn(async (cx) => { try { await this.load(cx); await this.look(cx); await this.follow(cx); await this.decisions(cx); this.spread(cx); this.rest(cx); await this.record(cx); await this.tidy(cx); await this.inform(cx); } finally { this.looking = false; } }); }
-      if (win()?.visible && !prefs().folded && !this.journaling && this.seen) { this.journaling = true; cx.spawn(async (cx) => { try { await this.journalize(cx); } catch {} finally { this.journaling = false; } }); } // the next look tries again
-      cx.spawn(async (cx) => { if (win()?.visible && await readModels(active()?.machine)) cx.notify(); });
+      // With AI mode on the record goes on whether anybody looks or not: with the window away, every few seconds.
+      const awake = win()?.visible || Boolean(this.summer() && this.tracking() && Date.now() - (this.lookedAt ?? 0) > 5000); if (awake) this.lookedAt = Date.now();
+      if ((awake || this.board.lanes.some((l) => ["doing", "review"].includes(t9.kindOf(l)) && l.cards.some((c) => t9.link(c).run)) || this.going() || this.doors().some((g) => g.rs === "on")) && !this.busy && !this.looking) { this.looking = true; cx.spawn(async (cx) => { try { await this.load(cx); await this.look(cx); await this.follow(cx); await this.decisions(cx); this.spread(cx); this.rest(cx); await this.record(cx); await this.tidy(cx); await this.inform(cx); } finally { this.looking = false; } }); }
+      if (awake && !this.journaling && this.seen) { this.journaling = true; cx.spawn(async (cx) => { try { await this.journalize(cx); } catch {} finally { this.journaling = false; } }); } // the next look tries again
+      cx.spawn(async (cx) => { if (win()?.visible && (await Promise.all([readModels(null), readModels(active()?.machine)])).some(Boolean)) cx.notify(); });
+      if (win()?.visible) { lookAgents(cx); if (active()?.machine) lookAgents(cx, active().machine); }
       this.fit(); const minute = Math.floor(Date.now() / 60_000); if (this.minute !== minute) { this.minute = minute; cx.notify(); } // the day, and how long things take
     });
   }
@@ -165,7 +174,7 @@ export class TodoView {
     const now = active()?.id ?? null;
     if (now === this.space || (now == null && spaces().length)) return;
     this.space = now;
-    this.text = null; this.seen = false; this.problem = null; this.board = read(null); this.old = []; this.archive = []; this.log = this.journal = this.most = null; this.looked.clear();
+    this.text = null; this.seen = false; this.problem = null; this.board = read(null); this.old = []; this.archive = []; this.log = this.journal = null; this.looked.clear();
     this.draft = this.menu = this.sure = this.wire = this.cutting = this.flow = null;
     this.close();
     cx.notify();
@@ -556,7 +565,9 @@ export class TodoView {
     for (const g of this.doors()) if (g.rs === "on") await this.answer(cx, g.id, at);
     if (this.going() && !this.many && !this.resuming) for (const g of t9.due(this.board, this.fates())) await this.letDecide(cx, g.id, at);
   }
-  decider(g, home) { const idea = t9.kindOf(this.board.lanes[t9.find(this.board, home.id)?.lane]) === "idea" ? home : t9.ideaOf(this.board, home); return split(g.pick ?? (idea ? t9.link(idea).pick : null), prefs().runner); }
+  /** Who does what nobody was picked for: the one an idea got last, or another where that one isn't installed. */
+  runner() { return usual(AGENTS, prefs().runner, active()?.machine); }
+  decider(g, home) { const idea = t9.kindOf(this.board.lanes[t9.find(this.board, home.id)?.lane]) === "idea" ? home : t9.ideaOf(this.board, home); return split(g.pick ?? (idea ? t9.link(idea).pick : null), this.runner()); }
   async letDecide(cx, id, at = this.at()) {
     const key = `gate:${id}`, now = () => doors.gateAt(this.board, id), had = now();
     if (!had || this.judging.has(key) || this.space !== at.space) return;
@@ -608,13 +619,13 @@ export class TodoView {
   picked(card) {
     const all = modelsOn(active()?.machine), l = t9.link(card);
     if (this.picks?.board !== this.board) this.picks = { board: this.board, of: new Map(this.board.lanes.filter((x) => t9.kindOf(x) === "idea").flatMap((x) => x.cards.map((c) => [t9.link(c).id, t9.link(c).pick]))) };
-    const p = { ...split(l.pick ?? this.picks.of.get(l.from), prefs().runner), own: Boolean(l.pick) };
+    const p = { ...split(l.pick ?? this.picks.of.get(l.from), this.runner()), own: Boolean(l.pick) };
     const is = whole(all, p), label = labelOf(all, p.agent, is.model, is.effort);
     return { ...p, label, name: [label.name, label.effort].filter(Boolean).join(" · ") };
   }
   /** On an idea it is also for its to-dos, and for the ideas that come: what stands on the board already keeps who it had. */
   setPick(cx, id, pick) {
-    const idea = t9.kindOf(this.board.lanes[t9.find(this.board, id)?.lane]) === "idea", was = prefs().runner, now = split(pick, was).agent;
+    const idea = t9.kindOf(this.board.lanes[t9.find(this.board, id)?.lane]) === "idea", was = this.runner(), now = split(pick, was).agent;
     this.edit(cx, id, (b, c) => {
       if (!c) return null;
       if (idea && now !== was) for (const x of t9.cardsOf(b)) { const l = t9.link(x); if (x !== c && !l.pick && !l.from) t9.setLink(x, { pick: `${was}:` }); }
@@ -1006,7 +1017,10 @@ export class TodoView {
 
   // ---- the record of the Space: what the person asked its agents and chats, by time (journal.js)
 
-  followed() { const idea = t9.liveIdea(this.board); return idea ? t9.partsOf(this.board, idea).filter((c) => t9.link(c).auto && t9.link(c).id) : []; }
+  /** Has `act(cx)` done by the board itself, so that it is the board that is drawn again. */
+  later(act) { this.asks.push(act); }
+
+  followed() { return t9.followed(this.board); }
 
   /** Reads the turns of those that came to something else since, and has a light model sum up what is new, when one is picked. */
   async journalize(cx) {
@@ -1046,7 +1060,7 @@ export class TodoView {
   }
 
   /** The model of AI mode: {agent, model}; null while it is off, and the rows are made by rule. */
-  summer() { const { ai, sum } = prefs(); return ai ? split(sum || LIGHT, "claude") : null; }
+  summer() { const { ai, sum } = prefs(); return ai ? split(sum || lightest(modelsOn(null)), "claude") : null; }
   setAi(cx, ai) { save({ ai }); this.sumFailed = null; this.sumAfter = 0; cx.notify(); }
   /** Each session is a question of its own, a few side by side; nothing on the board waits for them. */
   sumUp(cx, mine) {
@@ -1190,7 +1204,7 @@ export class TodoView {
         const r = had ? await api("plan", { key: had.key }).catch(() => null) : null;
         if (r?.agent && r.state !== "failed") return place("right", { view: "chat", agent: r.agent, cwd: r.cwd, key: had.key }, "Manager");
         // It runs on this computer, where the board is, also for a Space on another one.
-        const key = newKey(), agent = prefs().runner, cwd = space.machine ? home() : spot.cwd;
+        const key = newKey(), agent = this.runner(), cwd = space.machine ? home() : spot.cwd;
         save({ bosses: { ...prefs().bosses, [at.space]: { key, folder: spot.cwd } } });
         await this.inform(cx);
         await api("open", { key, agent, cwd, title: `Manager: ${space.name}` });
@@ -1529,7 +1543,7 @@ export class TodoView {
         .when(!and || Boolean(g.ai), (e) => e.child(label("The question")).child(well().child(Input.new(i.ask).w_full().text_size(11.5).text_color(t.foreground))))
         .child(label("Who decides")).child(h_flex().gap(4).child(tab("gate-ai", "An agent", Boolean(g.ai), edit((b) => doors.judge(b, g.id, { ai: true })))).child(tab("gate-me", and ? "Nobody: it only waits" : "Me", !g.ai, (cx) => { if (on) this.stopDecide(cx, g.id); edit((b) => doors.judge(b, g.id, { ai: false }))(cx); })))
         .when(Boolean(g.ai), (e) => e.child(label("What it should go by")).child(area(i.say))
-          .child(h_flex().flex_wrap().gap(4).children(AGENTS.map((a) => tab(`gate-agent-${a.id}`, a.short, who.agent === a.id, edit((b) => doors.judge(b, g.id, { pick: `${a.id}:` }))))))
+          .child(h_flex().flex_wrap().gap(4).children(present(AGENTS, active()?.machine, who.agent).map((a) => tab(`gate-agent-${a.id}`, a.short, who.agent === a.id, edit((b) => doors.judge(b, g.id, { pick: `${a.id}:` }))))))
           .when(loop, (x) => x.child(label("At most so many rounds, then it asks you")).child(h_flex().gap(4).children([3, 5, 10, 20].map((n) => tab(`gate-max-${n}`, String(n), (g.max ?? t9.ROUNDS) === n, edit((b) => doors.judge(b, g.id, { max: n })))))))
           .when(t9.mute(g), (x) => x.child(say("Write by what it should decide: without that it isn't asked.")))
           .when(turn && !on && !t9.mute(g), (x) => x.child(h_flex().child(button(t, "gate-decide", g.rs === "held" ? "Let it decide again" : best ? "Compare them now" : "Decide now", (cx) => { cx.spawn((cx) => this.letDecide(cx, g.id)); }, { primary: true, iconName: "play" }))))
@@ -1673,7 +1687,7 @@ export class TodoView {
       ["and", "check", doors.NAMES.and, "Waits for all before it", "What comes after it begins when all that leads to it is done. Draw lines to and from it", (cx) => this.door(cx, id ?? g.parts[0].id, "and")],
     ].filter(Boolean);
     const W = Math.min(270, this.width - 12), H = rows.length * 28 + 10, room = (this.height ?? HEIGHT) - BAR - 8, o = this.flowing.offset(), all = Math.max(this.placed.width, Math.min(920, Math.max(this.room(), 520)));
-    const left = this.ideasWide() + this.headWide(all) - g.x - o.x - W, top = BAR + 29 + this.above + g.y - o.y + t9.NODE.head;
+    const left = this.ideasWide() + this.headWide(all) - g.x - o.x - W, top = BAR + 29 + g.y - o.y + t9.NODE.head;
     return div().id("todo-add-back").absolute().left(0).right(0).top(BAR).bottom(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { this.menu = null; cx.notify(); })
       .child(div().absolute().left(Math.max(4, Math.min(left, this.width - W - 6))).top(Math.max(2, Math.min(top - BAR, room - H))).w(W).child(v_flex().id("todo-add").w_full().max_h(Math.max(60, room)).overflow_y_scrollbar().p(5).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg()
         .children(rows.map(([k, icon, name, text, tip, act]) => h_flex().id(`add-${k}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(tip).on_click((_e, cx) => { cx.stop_propagation(); this.menu = null; act(cx); cx.notify(); })
@@ -1756,7 +1770,7 @@ export class TodoView {
   maker(t, card, pick, idea = false) {
     const all = modelsOn(active()?.machine), id = card.id, now = this.picked(card), can = choices(all, now), row = (k, list) => h_flex().flex_wrap().gap(4).children(list.map((x, n) => pick(`${k}-${n}`, x.name, (cx) => this.setPick(cx, id, x.pick), x.on))), small = (text) => div().text_size(10).font_medium().text_color(t.dim).child(text);
     const agent = (k, a, on, text, tip, act) => h_flex().id(k).h(24).px(8).gap(5).flex_none().items_center().rounded(12).cursor_pointer().text_size(10).bg(on ? t.selected : tint(t.foreground, "14")).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).tooltip(tip).on_click((_e, cx) => act(cx)).child(mark(t, a, 11)).child(text);
-    return [h_flex().flex_wrap().gap(4).children([...AGENTS.map((a) => agent(`agent-${a.id}`, a, now.agent === a.id, a.short, idea ? `${a.name} asks about this idea, and does its to-dos` : `${a.name} for this block`, (cx) => { if (!now.own || now.agent !== a.id) this.setPick(cx, id, `${a.id}:`); }))]),
+    return [h_flex().flex_wrap().gap(4).children([...present(AGENTS, active()?.machine, now.agent).map((a) => agent(`agent-${a.id}`, a, now.agent === a.id, a.short, idea ? `${a.name} asks about this idea, and does its to-dos` : `${a.name} for this block`, (cx) => { if (!now.own || now.agent !== a.id) this.setPick(cx, id, `${a.id}:`); }))]),
       small("Model"), row("model", can.models),
       h_flex().w_full().h(28).px(8).items_center().rounded(8).bg(t.background).border_1().border_color(t.border).child(Input.new(this.fields.model).w_full().text_size(11).text_color(t.foreground)),
       ...(can.efforts.length ? [small("Effort"), row("effort", can.efforts)] : []),
@@ -1851,14 +1865,12 @@ export class TodoView {
   process(t) {
     const q = this.filter.value().trim().toLowerCase(), hide = prefs().hideDone, { h, head } = t9.NODE, hit = (c) => !q || c.text.toLowerCase().includes(q);
     const room = this.room(), key = `${hide}|${q}|${room}`, was = this.drawn, seen = was && this.glide(was.f);
-    if (this.drawn?.board !== this.board || this.drawn.key !== key) this.drawn = { board: this.board, key, f: t9.flow(this.board, (g) => !this.recorded(g) && !(hide && g.over) && (!q || (g.idea && hit(g.idea)) || g.parts.some(hit)), room) };
+    if (this.drawn?.board !== this.board || this.drawn.key !== key) this.drawn = { board: this.board, key, f: t9.flow(this.board, (g) => !(hide && g.over) && (!q || (g.idea && hit(g.idea)) || g.parts.some(hit)), room) };
     if (was && was !== this.drawn && changed(seen, this.drawn.f)) this.moving = { from: seen, since: Date.now() };
     const f = this.placed = this.glide(this.drawn.f), me = this.open ? t9.find(this.board, this.open)?.card : null, near = me ? t9.related(this.board, me) : [];
     const ink = { out: tint(t.foreground, "2c"), waiting: tint(t.foreground, "70"), done: tint(t.done, "b8"), active: tint(t.working, "c8") }, rank = ["out", "waiting", "done", "active"];
-    const record = this.record_(t, room, f.groups.length > 0, q);
-    this.above = record?.high ?? 0;
-    this.shown = [...(record ? [t9.liveIdea(this.board).id] : []), ...f.groups.map((g) => g.idea?.id ?? null)];
-    const count = (k) => this.board.lanes[t9.laneOf(this.board, k)].cards.length;
+    this.shown = f.groups.map((g) => g.idea?.id ?? null);
+    const count = (k) => this.board.lanes[t9.laneOf(this.board, k)].cards.filter((c) => !t9.link(c).auto).length; // the followed sessions stand in the Live panel
     const tight = room < 400, bare = room < 300; // the words go first, then the shapes
     const legend = h_flex().h(30).w_full().flex_none().px(tight ? 6 : 10).gap(tight ? 1 : 4).items_center().overflow_hidden().when(this.solo(), (e) => e.child(h_flex().id("ideas-on").h(20).px(7).gap(5).flex_none().items_center().rounded(10).cursor_pointer().text_size(10.5).bg(tint(t.accent, "1c")).text_color(t.accent).hover((s) => s.opacity(0.8)).tooltip("Show the ideas").on_click((_e, cx) => { this.listing = true; cx.notify(); }).child(this.sign(t, "idea", 10)).child(String(count("idea"))))).children(Object.keys(STAGES).map((k) => h_flex().id(`only-${k}`).h(20).px(tight ? 5 : 7).gap(5).flex_none().items_center().rounded(10).cursor_pointer().text_size(10.5).bg(this.only === k ? t.selected : "#00000000").text_color(this.only === k ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).tooltip(this.only === k ? "Show all alike again" : `${STAGES[k]}: click to look for these`)
       .on_click((_e, cx) => { this.only = this.only === k ? null : k; cx.notify(); }).child(this.sign(t, k, 10)).when(!tight, (e) => e.child(STAGES[k])).child(div().text_color(t.dim).child(String(count(k))))));
@@ -1894,61 +1906,11 @@ export class TodoView {
     if (this.wire) this.drawing(t, all, draw);
     all.on_window_mouse_move((e, cx) => { if (!this.wire) return; if (e.pressed_button !== "left") this.wire = null; else this.wire.to = this.aim(e); cx.notify(); })
       .on_window_mouse_up("left", (e, cx) => { if (this.wire) this.drop(cx, e); });
-    if (!f.groups.length && !record) all.w_full().child(div().absolute().left(16).top(12).right(16).text_size(11.5).text_color(t.dim).whitespace_normal().child(q ? "Nothing here has that in it" : "Plan an idea: its to-dos come here as a flow, with what comes after what and where you choose. Or make a block yourself"));
+    if (!f.groups.length) all.w_full().child(div().absolute().left(16).top(12).right(16).text_size(11.5).text_color(t.dim).whitespace_normal().child(q ? "Nothing here has that in it" : "Plan an idea: its to-dos come here as a flow, with what comes after what and where you choose. Or make a block yourself"));
     const scroll = div().id("todo-flow").flex_1().min_h(0).overflow_scroll().track_scroll(this.flowing);
     // where to scroll to
-    if (record) scroll.child(div().absolute().left(0).top(0).w(1).h(h));
-    for (const g of f.groups) scroll.child(div().absolute().left(0).top(this.above + g.y).w(1).h(Math.min(g.h, h)));
-    return v_flex().flex_1().min_w(0).min_h(0).child(legend).child(scroll.when(Boolean(record), (e) => e.child(record.el)).when(f.groups.length > 0 || !record, (e) => e.child(all)));
-  }
-
-  /** Is it the group of what is only followed? That one is drawn as a record. Blocks put into it by hand keep it in the flow too. */
-  recorded(g) { return Boolean(g.idea) && t9.link(g.idea).auto && g.parts.every((c) => t9.link(c).auto); }
-
-  /** The record over the flow: {el, high}, or null when nothing was followed yet. Over other processes only its latest rows show. */
-  record_(t, room, others, q) {
-    const idea = t9.liveIdea(this.board), cards = new Map(this.followed().map((c) => [t9.link(c).id, c])); if (!cards.size) return null;
-    const hide = prefs().hideDone, end = this.board.lanes[t9.doneLane(this.board)].cards, has = this.journal?.sessions ?? {};
-    // One whose turns nobody could read has at least its name.
-    const sessions = Object.fromEntries([...cards].filter(([, c]) => !(hide && end.includes(c))).map(([id, c]) => { const l = t9.link(c); return [id, has[id]?.turns.length ? has[id] : { turns: [{ at: l.at || l.on || 0, ask: plainOf(c), got: "", state: this.live.get(id) === "working" ? "working" : "done" }] }]; }));
-    const by = this.summer(), ai = Boolean(by), bad = ai && this.sumFailed;
-    const most = this.most ?? (others ? jr.FEW : jr.SHOWN), f = jr.layout(sessions, (ms) => t9.dayOf(new Date(ms)), { most, shows: ({ id, turn: x }) => !q || [x.ask, jr.askOf(x, ai), jr.gotOf(x, ai), plainOf(cards.get(id))].some((s) => s.toLowerCase().includes(q)) });
-    const HEAD = 30, MORE = 28, wide = Math.max(180, room - 8), TIME = 44, left = TIME + 8, text = left + f.lanes * jr.LANE + 8, dark = bright(t.background) ? 1 : 0, ink = new Map(f.lines.map((l) => [l.id, HUES[l.hue % HUES.length][dark]])), lane = new Map(f.lines.map((l) => [l.id, left + l.lane * jr.LANE + 4]));
-    const name = by && (labelOf(modelsOn(null), by.agent, by.model).name || agentOf(by.agent).short), on = this.menu === "live", mine = `wipe:${t9.nameOf(idea)}`;
-    const head = h_flex().h(HEAD).pl(10).pr(4).gap(4).items_center().text_size(11).child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.muted).child(plainOf(idea)))
-      .child(h_flex().id("live-ai").h(20).px(8).gap(5).flex_none().items_center().rounded(10).cursor_pointer().text_size(10).font_medium().bg(bad ? tint(t.blocked, "26") : ai ? tint(t.accent, "26") : tint(t.foreground, "0c")).text_color(bad ? t.blocked : ai ? t.accent : t.muted).hover((s) => s.opacity(0.8)).tooltip(bad ? `It couldn't be summed up: ${this.sumFailed}` : ai ? `${name} sums up what you asked. Click: by rule again, without a model` : "By rule now. Click: a light model sums up what you asked").on_click((_e, cx) => this.setAi(cx, !ai))
-        .when(this.summing.size > 0, (e) => e.child(spinner(t.accent, 9))).child(ai && room >= 300 ? `AI mode · ${name}` : "AI mode"))
-      .child(iconButton(t, "live-set", "settings", "Which model AI mode uses", (cx) => { this.menu = on ? null : "live"; cx.notify(); }, { on, color: t.muted }).size(20))
-      .child(iconButton(t, "live-wipe", "trash", "Delete this record. Its sessions don't come back", (cx) => { this.menu = this.menu === mine ? null : mine; cx.notify(); }, { on: this.menu === mine, color: t.dim }).size(20));
-    const body = div().relative().w(wide).h(f.height);
-    for (const l of f.lines) if (l.to > l.from) body.child(div().absolute().left(lane.get(l.id) - 1).top(l.from).w(2).h(l.to - l.from).rounded(1).bg(tint(ink.get(l.id), "66")));
-    for (const r of f.rows) {
-      if (!r.turn) { body.child(h_flex().absolute().left(text + 6).top(r.y).h(r.h).items_center().text_size(10).text_color(t.dim).child(r.day ? t9.dueLabel(r.day, today()).text : "Earlier")); continue; }
-      const c = cards.get(r.id), x = r.turn, works = x.state === "working", needs = works && this.live.get(r.id) === "needs", over = end.includes(c), ground = needs ? t.blocked : works ? t.working : ink.get(r.id), got = needs ? "Needs you" : works ? "Working" : jr.gotOf(x, ai), d = new Date(x.at), who = agentOf(t9.link(c).who);
-      body.child(h_flex().id(`turn-${r.id}-${r.y}`).absolute().left(4).top(r.y).w(wide - 4).h(r.h).pl(text - 4).pr(8).gap(8).items_center().rounded(8).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(`${plainOf(c)}\n${x.ask}`).on_click((_e, cx) => this.openFlow(cx, c, x.old ? null : x.at))
-        .child(v_flex().flex_1().min_w(0).gap(2).px(6).child(div().w_full().truncate().text_size(12).text_color(over ? t.muted : t.foreground).child(jr.askOf(x, ai)))
-          .when(Boolean(got), (e) => e.child(div().w_full().truncate().text_size(10.5).text_color(needs ? t.blocked : works ? t.working : x.state === "error" ? t.blocked : t.muted).child(plainly(got)))))
-        .when(r.head, (e) => e.child(h_flex().flex_none().max_w(170).gap(5).items_center().text_size(10).text_color(t.dim).when(room >= 520, (y) => y.child(div().min_w(0).truncate().child(plainOf(c)))).child(mark(t, who, 13, works && !needs ? "working" : null)))));
-      if (!x.old) body.child(h_flex().absolute().left(4).top(r.y).w(TIME - 4).h(r.h).items_center().justify_end().text_size(10).text_color(t.dim).child(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`));
-      const big = r.head ? 10 : 8;
-      body.child(div().absolute().left(lane.get(r.id) - big / 2).top(r.y + r.h / 2 - big / 2).size(big).rounded(big / 2).bg(r.head || works ? ground : t.background).border_2().border_color(ground));
-    }
-    const more = f.more > 0 && h_flex().id("live-more").h(MORE).pl(text + 6).items_center().cursor_pointer().text_size(10.5).text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.most = most + jr.SHOWN; cx.notify(); }).child(`${f.more} earlier`);
-    const el = v_flex().w(wide + 4).flex_none().child(head).child(body); if (more) el.child(more);
-    return { el, high: HEAD + f.height + (more ? MORE : 0) + (others ? 10 : 0) };
-  }
-
-  /** Under the record's button: by rule, or by which model. Of Claude's only the light ones. */
-  liveMenu(t) {
-    const all = modelsOn(null), ai = Boolean(prefs().ai), now = prefs().sum || LIGHT, bad = ai && this.sumFailed, close = (cx) => { this.menu = null; cx.notify(); };
-    const pill = (id, name, on, act) => h_flex().id(id).h(24).px(9).flex_none().items_center().rounded(12).cursor_pointer().text_size(11).bg(on ? tint(t.accent, "30") : tint(t.foreground, "14")).text_color(on ? t.accent : t.foreground).hover((s) => s.opacity(0.8)).on_click((_e, cx) => { cx.stop_propagation(); act(cx); }).child(name);
-    const pick = (sum) => (cx) => { save({ sum }); this.setAi(cx, true); };
-    const row = (agent, list) => list.length > 0 && h_flex().gap(8).items_start().child(h_flex().w(62).h(24).flex_none().gap(5).items_center().text_size(10.5).text_color(t.muted).child(mark(t, agentOf(agent), 11)).child(agentOf(agent).short)).child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).children(list.map(([id]) => pill(`sum-${agent}-${id}`, labelOf(all, agent, id).name, ai && now === pickOf(agent, id), pick(pickOf(agent, id))))));
-    return div().id("live-menu-back").absolute().left(0).right(0).top(BAR).bottom(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => close(cx))
-      .child(div().absolute().right(8).top(32).w(Math.min(320, this.width - 16)).child(v_flex().id("live-menu").w_full().max_h(Math.max(90, (this.height ?? HEIGHT) - BAR - 42)).overflow_y_scrollbar().p(10).gap(8).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg().on_click((_e, cx) => cx.stop_propagation())
-        .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).text_size(12).font_medium().child("AI mode")).child(pill("sum-off", "By rule", !ai, (cx) => this.setAi(cx, false))))
-        .children([row("claude", [...all.claude.list].filter(([id]) => /haiku|sonnet/.test(id)).sort(([a], [b]) => a.localeCompare(b))), row("codex", all.codex?.list ?? [])].filter(Boolean))
-        .child(div().whitespace_normal().text_size(10.5).text_color(bad ? t.blocked : t.dim).child(bad ? this.sumFailed : "With a model, what you asked and the end of the answer are sent to it once, for a line about each. It counts toward your plan. By rule nothing is sent."))));
+    for (const g of f.groups) scroll.child(div().absolute().left(0).top(g.y).w(1).h(Math.min(g.h, h)));
+    return v_flex().flex_1().min_w(0).min_h(0).child(legend).child(scroll.child(all));
   }
 
   into(cx, id) {
@@ -1963,7 +1925,7 @@ export class TodoView {
     if (!n) return null;
     const o = this.flowing.offset(), v = this.flowing.viewport_size(), from = [w.next ? n.x + n.w : n.x, n.y + n.h / 2];
     const x = w.x + (e.position.x - w.px) / zoom() + o.x - w.ox, y = w.y + (e.position.y - w.py) / zoom() + o.y - w.oy, on = t9.blockAt(this.placed, x, y);
-    const out = x < o.x || y + this.above < o.y || x > o.x + v.width || y + this.above > o.y + v.height, far = Math.hypot(x - from[0], y - from[1]) > 24;
+    const out = x < o.x || y < o.y || x > o.x + v.width || y > o.y + v.height, far = Math.hypot(x - from[0], y - from[1]) > 24;
     return { from, x, y, on: on && on !== n ? on : null, fresh: !on && !out && far };
   }
 
@@ -2241,11 +2203,6 @@ export class TodoView {
       .child(h_flex().flex_1().min_h(0).items_stretch().child(body).child(side));
   }
 
-  trackButton(t) {
-    const on = this.tracking();
-    return iconButton(t, "todo-track", "agents", on ? "The agents and chats of this Space come onto the board by themselves. Click: they don't" : "Agents and chats come onto the board only when you put them there. Click: those of this Space do by themselves", (cx) => { this.setTracking(!on); cx.notify(); }, { on });
-  }
-
   autoButton(t, short) {
     const on = this.going(), good = on ? [] : this.waiting().good, can = on ? [] : this.able(), names = (x) => x.map(plainOf).join(", ");
     const tip = on ? "It runs: what comes after a finished block starts by itself, up to one with Me. Click: nothing new starts" : [good.length && `Good, and done with this click: ${names(good)}`, can.length && `Starts now: ${names(can)}`, "Then it goes on by itself, and stops at a block with Me until you click again"].filter(Boolean).join("\n");
@@ -2254,10 +2211,10 @@ export class TodoView {
   }
 
   bar(t, folded) {
-    const lanes = this.board.lanes, count = (k) => lanes[t9.laneOf(this.board, k)]?.cards.length ?? 0, p = prefs(), wide = this.width >= 660, tiny = this.width < 430, hidden = !folded && this.covered(), space = active(), doneN = count("done");
+    const lanes = this.board.lanes, own = (k) => (lanes[t9.laneOf(this.board, k)]?.cards ?? []).filter((c) => !t9.link(c).auto), count = (k) => own(k).length, p = prefs(), wide = this.width >= 660, tiny = this.width < 430, hidden = !folded && this.covered(), space = active(), doneN = count("done");
     const line = ["todo", "doing", "review"].filter(count).map((k) => `${count(k)} ${{ todo: "to do", doing: "doing", review: "to review" }[k]}`).concat(doneN ? `${doneN} done` : []).join(" · ");
     // Folded, the bar tells what waits for the person and what is being done.
-    const next = folded ? ["review", "doing"].flatMap((k) => lanes[t9.laneOf(this.board, k)].cards.map((c) => [c, k])).slice(0, this.width >= 900 ? 3 : 2) : [];
+    const next = folded ? ["review", "doing"].flatMap((k) => own(k).map((c) => [c, k])).slice(0, this.width >= 900 ? 3 : 2) : [];
     return h_flex().id("todo-bar").h(BAR - 2).flex_none().pl(8).pr(6).gap(6).items_center()
       .on_mouse_down("left", (e, cx) => { if (e.click_count === 2) this.zoom(cx, !prefs().zoomed); })
       .child(h_flex().id("todo-fold").h(26).px(6).gap(7).min_w(0).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(folded ? "Show the board" : "Fold").on_click((_e, cx) => this.fold(cx, !folded))
@@ -2268,7 +2225,7 @@ export class TodoView {
       .when(!folded && (wide || Boolean(this.filter.value())), (e) => e.child(h_flex().h(24).w(wide ? 130 : 90).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(11).text_color(t.foreground))))
       .when(!folded, (e) => e.child(iconButton(t, "todo-hide", "eye-off", p.hideDone ? "Show what is done" : "Hide what is done", (cx) => { save({ hideDone: !p.hideDone }); cx.notify(); }, { on: p.hideDone }))
         .child(iconButton(t, "todo-archive", "history", "What was put away: finished and old", (cx) => this.openArchive(cx), { on: this.menu === "archive" }))
-        .when(lanes.some((l) => t9.kindOf(l) !== "idea" && l.cards.length), (x) => x.child(iconButton(t, "todo-wipe-all", "trash", "Delete all processes", (cx) => { this.menu = this.menu === "wipe:all" ? null : "wipe:all"; cx.notify(); }, { on: this.menu === "wipe:all" }))).child(this.trackButton(t)))
+        .when(lanes.some((l) => t9.kindOf(l) !== "idea" && l.cards.some((c) => !t9.link(c).auto)), (x) => x.child(iconButton(t, "todo-wipe-all", "trash", "Delete all processes", (cx) => { this.menu = this.menu === "wipe:all" ? null : "wipe:all"; cx.notify(); }, { on: this.menu === "wipe:all" }))))
       .child(this.autoButton(t, tiny))
       .child(h_flex().id("todo-boss").h(24).px(8).gap(5).flex_none().items_center().rounded(7).cursor_pointer().text_size(11).bg(tint(t.accent, this.boss() ? "26" : "14")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip("Ask about this board, or have it changed: a chat that knows every card and agent here")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.openBoss(cx)).child(this.hiring ? spinner(t.accent, 11) : glyph("bot", 13, t.accent)).when(this.width >= 760, (x) => x.child("Manager")))
@@ -2299,7 +2256,7 @@ export class TodoView {
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) return this.tall(cx, HEIGHT); this.edge = { y: e.position.y, from: this.height }; })
       .on_window_mouse_move((e, cx) => { const g = this.edge; if (!g) return; if (e.pressed_button !== "left") { this.edge = null; return cx.notify(); } this.tall(cx, g.from + (e.position.y - g.y) / zoom()); })
       .on_window_mouse_up("left", (_e, cx) => { if (this.edge) { this.edge = null; cx.notify(); } }));
-    const list = this.menu?.startsWith("add:") ? (full ? null : this.addMenu(t)) : this.menu?.startsWith("wipe:") ? this.wipeList(t) : this.menu === "live" ? this.liveMenu(t) : this.menu ? this.pickList(t) : null;
+    const list = this.menu?.startsWith("add:") ? (full ? null : this.addMenu(t)) : this.menu?.startsWith("wipe:") ? this.wipeList(t) : this.menu ? this.pickList(t) : null;
     if (list) root.child(list);
     return root;
   }
