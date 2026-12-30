@@ -7,6 +7,8 @@ import { AGENTS, MOD, agentOf, lookAgents, present, announce, api, arrived, base
 import { button, duration, glyph, iconButton, mark, mono, sideTheme, spinner } from "./ui.js";
 import { PALETTE } from "./palette.js";
 import { glance } from "./herd.js";
+import { Moves } from "./motion.js";
+import { asSide } from "./shell.js";
 import { WEEK, clock, cronOf, daily, heard, isDaily, isWeekdays, planOf, spoken, timeOf } from "./when.js";
 
 const CLEAR = "#00000000";
@@ -280,31 +282,35 @@ function botsHead(t) {
     .child(iconButton(t, "bot-new", "plus", "New bot", () => editBot()));
 }
 
-function botRows(t) {
+function botRows(t, cx, moves) {
   const folds = shared("tern.bots.open") ?? {}, here = focused()?.pane, open = new Map(openChats().map((c) => [c.key, c.pane]));
-  const rows = [];
+  const rows = [], places = [];
+  let y = 0;
+  const add = (key, high, el) => { places.push([key, y]); y += high + 1; rows.push(el); };
   for (const b of bots()) {
     const need = needsYou(b), list = [...b.chats].sort((x, y) => (y.home ? 1 : 0) - (x.home ? 1 : 0) || rank[x.state] - rank[y.state] || y.at - x.at), work = workersOf(b.id), many = folds[b.id] === true;
-    rows.push(h_flex().id(`bot-${b.id}`).h(34).flex_none().px(6).gap(9).items_center().rounded(8).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(status(b))
+    add(b.id, 34, h_flex().id(`bot-${b.id}`).h(34).flex_none().px(6).gap(9).items_center().rounded(8).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(status(b))
       .on_click(() => openBot(b.id)).on_mouse_down("right", () => openHome(b))
       .child(face(t, b, 26)).child(div().flex_1().min_w(0).truncate().child(b.name))
       .when(need > 0, (e) => e.child(div().size(7).flex_none().rounded(4).bg(t.blocked)))
       .child(iconButton(t, `bot-fold-${b.id}`, many ? "down" : "right", many ? "Collapse" : `Chats: ${list.length + work.length}`, () => setShared("tern.bots.open", { ...folds, [b.id]: !many }))));
     if (!many) continue;
-    for (const c of list.slice(0, 12)) rows.push(h_flex().id(`botchat-${c.key}`).h(26).flex_none().ml(17).pl(12).pr(8).gap(8).items_center().rounded(7).cursor_pointer().text_size(12)
+    for (const c of list.slice(0, 12)) add(`chat ${c.key}`, 26, h_flex().id(`botchat-${c.key}`).h(26).flex_none().ml(17).pl(12).pr(8).gap(8).items_center().rounded(7).cursor_pointer().text_size(12)
       .bg(open.has(c.key) && open.get(c.key) === here ? t.selected : CLEAR).text_color(open.has(c.key) ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).on_click(() => openBotChat(b, c))
       .child(dot(t, c)).child(div().flex_1().min_w(0).truncate().child(name(c))).when(Boolean(c.space), (e) => e.child(div().flex_none().max_w(80).truncate().text_size(11).text_color(t.dim).child(spaceName(b, c.space) ?? ""))).when(Boolean(c.automation), (e) => e.child(glyph("clock", 11, t.dim))));
-    for (const x of work) rows.push(h_flex().id(`worker-${x.address}`).h(26).flex_none().ml(17).pl(12).pr(8).gap(8).items_center().rounded(7).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover)).on_click(() => openWorker(x))
+    for (const x of work) add(`work ${x.address}`, 26, h_flex().id(`worker-${x.address}`).h(26).flex_none().ml(17).pl(12).pr(8).gap(8).items_center().rounded(7).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover)).on_click(() => openWorker(x))
       .child(dot(t, { state: x.status === "error" ? "failed" : x.status ?? "idle" })).child(div().flex_1().min_w(0).truncate().child(workerName(x))).child(glyph("branch", 11, t.dim)));
   }
-  if (failed || (data && !rows.length)) rows.push(div().id("bots-none").px(8).py(4).cursor_pointer().text_size(12).text_color(failed ? t.blocked : t.dim).whitespace_normal().on_click(() => editBot()).child(failed ?? "Make your first bot"));
-  return rows;
+  if (failed || (data && !rows.length)) add("none", 26, div().id("bots-none").px(8).py(4).cursor_pointer().text_size(12).text_color(failed ? t.blocked : t.dim).whitespace_normal().on_click(() => editBot()).child(failed ?? "Make your first bot"));
+  moves.look(cx, places);
+  return rows.map((el, n) => moves.row(places[n][0], el));
 }
 
 /** The sidebar's Bots block; folded to a rail it shows faces only. */
 export class BotList {
   constructor(_p, cx) {
     this.width = 268;
+    this.moves = new Moves("bot-row", { left: -12, top: 0 });
     if (checking()) return;
     cx.timer.every(1000, (cx) => follow(cx));
   }
@@ -314,19 +320,20 @@ export class BotList {
     return JSON.stringify([seen, failed, folds, Math.floor(Date.now() / 60_000), work.map((x) => [x.address, x.status, workerName(x)]), open && [focused()?.pane, openChats().map((c) => [c.key, c.pane]), spaces().map((s) => [s.id, s.name])]]);
   }
 
-  render() {
+  render(cx) {
     held = this.work ?? null;
-    try { return this.draw(); } finally { held = null; }
+    try { return this.draw(cx); } finally { held = null; }
   }
 
-  draw() {
+  draw(cx) {
     const t = sideTheme(), narrow = this.width < 130;
     const root = v_flex().id("tern-bots").size_full().px(8).py(6).gap(4).text_size(12.5).text_color(t.foreground)
       .on_size_change((s, cx) => { this.width = s.width / (settings()?.zoom ?? 1); cx.notify(); });
     if (narrow) return root.items_center().overflow_y_scrollbar().children(bots().map((b) => div().id(`bot-${b.id}`).flex_none().cursor_pointer().tooltip(`${b.name}\n${status(b)}`).on_click(() => openBot(b.id)).on_mouse_down("right", () => openHome(b)).child(face(t, b, 26))));
-    return root.child(botsHead(t)).child(v_flex().id("tern-bot-rows").flex_1().min_h(0).gap(1).overflow_y_scrollbar().children(botRows(t)));
+    return root.child(botsHead(t)).child(v_flex().id("tern-bot-rows").flex_1().min_h(0).gap(1).overflow_y_scrollbar().children(botRows(t, cx, this.moves)));
   }
 }
+asSide(BotList);
 
 // ---- a bot's page
 

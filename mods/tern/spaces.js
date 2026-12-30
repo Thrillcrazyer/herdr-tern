@@ -2,11 +2,14 @@
 // branch is from the remote one. A click shows it, a right click opens Herdr's own menu for it, a drag moves it.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, exec, layoutOptions, machines, openOverlay, panes, run, settings, shared, spaces, window as win } from "herdr";
+import { agents, checking, exec, layoutOptions, machines, openOverlay, panes, run, setShared, settings, shared, spaces, window as win } from "herdr";
 import { openChats } from "./api.js";
 import { READ } from "./gitdata.js";
+import { Ground, Moves } from "./motion.js";
+import { ASK, DRAG } from "./moving.js";
 import { lane, spaceInk, swatch } from "./palette.js";
-import { iconButton, sideTheme, spinner } from "./ui.js";
+import { asSide } from "./shell.js";
+import { iconButton, sideTheme, spinner, tint } from "./ui.js";
 
 const AGAIN = 60_000, AT_ONCE = 4, RAIL = 130;
 const RANK = { idle: 1, working: 2, done: 3, blocked: 4 };
@@ -27,6 +30,8 @@ export class SpacesView {
     this.width = 268;
     this.git = new Map(); // "machine\0folder" -> {branch, ahead, behind, repo, linked, at}
     this.scroll = ScrollHandle.new();
+    this.ground = new Ground("space-ground");
+    this.moves = new Moves("space-row", { left: -12, top: 0 });
     try { this.folded = new Set(JSON.parse(localStorage.getItem("spaces.folded") ?? "[]")); } catch { this.folded = new Set(); }
     if (checking()) return;
     cx.timer.every(1000, (cx) => { if (win()?.visible) this.look(cx); });
@@ -38,14 +43,15 @@ export class SpacesView {
     const tabOf = new Map(all.map((p) => [p.pane, p.tab]));
     const count = (id, status) => { if (!id) return; const a = agent.get(id) ?? { n: 0, status: "idle" }; a.n++; if (RANK[status] > RANK[a.status]) a.status = status; agent.set(id, a); };
     for (const p of all) { const s = home.get(p.tab); if (s && p.cwd && p.terminal && !folder.has(s)) folder.set(s, p.cwd); }
-    for (const a of agents()) count(a.space, a.status);
-    for (const c of openChats(all)) count(home.get(tabOf.get(c.pane)), CHAT[c.state] ?? "idle");
+    const judged = shared("tern.states") ?? {}; // the Agents list's (states.js)
+    for (const a of agents()) count(a.space, judged[a.address] ?? a.status);
+    for (const c of openChats(all)) count(home.get(tabOf.get(c.pane)), judged[c.key] ?? CHAT[c.state] ?? "idle");
     return list.map((s, i) => {
       const cwd = folder.get(s.id) || s.folder || null;
       return { id: s.id, i, name: s.name, machine: s.machine ?? null, active: s.active, cwd, key: `${s.machine ?? ""}\0${cwd}`, branch: s.branch, agents: agent.get(s.id) ?? null };
     });
   }
-  reads() { this.list = this.gather(); return JSON.stringify([this.list, machines(), shared("space.colors"), layoutOptions()?.space_marks]); }
+  reads() { this.list = this.gather(); return JSON.stringify([this.list, machines(), shared("space.colors"), layoutOptions()?.space_marks, shared(DRAG)]); }
 
   /** Asks git about the spaces that moved, whose branch changed or whose agents stopped, and about each now and then. */
   look(cx) {
@@ -103,12 +109,13 @@ export class SpacesView {
 
   row(t, s, rail) {
     const a = s.agents, loud = RANK[a?.status] > 1, target = this.over === s.id && this.held && this.held !== s.id;
+    const pane = shared(DRAG), takes = pane && (pane.machine ?? null) === s.machine; // a pane is dragged here by its header
     const tip = [s.name, s.cwd, s.branch, a && `${a.n} agent${a.n === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
     const row = h_flex().id(`space-${s.id}`).h(29).flex_none().items_center().rounded(7).cursor_pointer().tooltip(tip)
-      .when(s.active, (e) => e.bg(t.selected)).when(Boolean(target), (e) => e.bg(t.raised)).hover((x) => x.bg(t.hover)).when(this.held === s.id && Boolean(this.over), (e) => e.opacity(0.5))
-      .on_mouse_down("left", () => { this.held = s.id; })
+      .when(Boolean(target), (e) => e.bg(t.raised)).hover((x) => (takes ? x.bg(tint(t.accent, "30")) : x.bg(t.hover))).when((this.held === s.id && Boolean(this.over)) || Boolean(pane && !takes), (e) => e.opacity(0.5))
+      .on_mouse_down("left", () => { this.held = s.id; if (shared(DRAG)) setShared(DRAG, null); })
       .on_mouse_move((e, cx) => { if (e.pressed_button !== "left") { if (this.held) { this.held = this.over = null; cx.notify(); } } else if (this.held && this.over !== s.id && (this.over || this.held !== s.id)) { this.over = s.id; cx.notify(); } })
-      .on_mouse_up("left", (_e, cx) => { if (this.held) this.drop(s); cx.notify(); })
+      .on_mouse_up("left", (_e, cx) => { if (shared(DRAG)) setShared(ASK, { pane: shared(DRAG).pane, space: s.id, n: Date.now() }); else if (this.held) this.drop(s); cx.notify(); })
       .on_mouse_down("right", () => openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 260, props: { menu: "space", space: s.id } }));
     const sign = !loud ? null : a.status === "working" ? spinner(t.working, 11) : div().size(7).flex_none().rounded(4).bg(t[a.status]);
     if (rail) return row.justify_center().gap(3).child(this.mark(t, s, 16)).when(Boolean(sign), (e) => e.child(sign));
@@ -120,29 +127,33 @@ export class SpacesView {
       .when(Boolean(sign), (e) => e.child(sign));
   }
 
-  render() {
+  render(cx) {
     const t = sideTheme(), list = this.list ?? this.gather(), rail = this.width < RAIL, known = machines(), here = list.find((s) => s.active)?.machine ?? "";
     const names = [...new Set(["", ...known.map((m) => m.name ?? ""), ...list.map((s) => s.machine ?? "")])].sort(), rows = [];
-    let at = -1;
+    const places = [], add = (key, high, el) => { places.push([key, y]); y += high; rows.push([key, el]); };
+    let at = -1, y = 0, top = 0;
     for (const m of names) {
       const mine = list.filter((s) => (s.machine ?? "") === m), state = known.find((k) => (k.name ?? "") === m)?.layout, shut = this.folded.has(m);
       if (m && !mine.length && state !== "loading") continue;
-      if (names.length > 1) rows.push(h_flex().id(`machine-${m || "here"}`).h(26).mt(rows.length ? 4 : 0).px(rail ? 0 : 8).gap(7).flex_none().items_center().when(rail, (e) => e.justify_center()).rounded(7).cursor_pointer().text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover))
+      if (names.length > 1) add(`machine ${m}`, rows.length ? 30 : 26, h_flex().id(`machine-${m || "here"}`).h(26).mt(rows.length ? 4 : 0).px(rail ? 0 : 8).gap(7).flex_none().items_center().when(rail, (e) => e.justify_center()).rounded(7).cursor_pointer().text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover))
         .tooltip(`${m || "This computer"}${shut ? ` · ${mine.length} folded` : ""}`)
         .on_click((_e, cx) => { if (shut) this.folded.delete(m); else this.folded.add(m); localStorage.setItem("spaces.folded", JSON.stringify([...this.folded])); cx.notify(); })
         .child(svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(12).flex_none().text_color(t.dim))
         .when(!rail, (e) => e.child(div().flex_1().min_w(0).truncate().child(m || "This computer")).when(state === "loading", (x) => x.child(spinner(t.dim, 11))).when(state === "unavailable", (x) => x.child("Offline")).when(shut && mine.length > 0, (x) => x.child(String(mine.length)))
           .child(iconButton(t, `space-new-${m || "here"}`, "plus", `New space${m ? ` on ${m}` : ""}`, () => run("space.new", { machine: m })).size(20))));
-      if (!shut) for (const s of this.arranged(mine)) { if (s.active) at = rows.length; rows.push(this.row(t, s, rail)); }
+      if (!shut) for (const s of this.arranged(mine)) { if (s.active) { at = rows.length; top = y; } add(s.id, 29, this.row(t, s, rail)); }
     }
+    this.moves.look(cx, places, rail);
     // The shown space comes into view when it, or its place, is another.
     const place = `${list.find((s) => s.active)?.id} ${at}`;
-    if (at >= 0 && place !== this.place) this.scroll.scroll_to_item(at);
+    if (at >= 0 && place !== this.place) this.scroll.scroll_to_item(at + 1); // the ground is the first
     this.place = place;
     return v_flex().id("tern-spaces").size_full().min_h(0).text_size(13).text_color(t.foreground)
       .on_size_change((s, cx) => { const w = s.width / (settings()?.zoom ?? 1); if (Math.abs(w - this.width) > 1) { this.width = w; cx.notify(); } })
       .when(!rail, (e) => e.child(h_flex().h(30).mt(6).mx(8).pl(8).flex_none().items_center().text_size(11.5).font_medium().text_color(t.muted).child(div().flex_1().child("Spaces"))
         .when(names.length < 2, (x) => x.child(iconButton(t, "space-new", "plus", "New space", () => run("space.new", { machine: here }))))))
-      .child(v_flex().id("tern-spaces-list").flex_1().min_h(0).px(rail ? 4 : 8).pb(4).overflow_y_scrollbar().track_scroll(this.scroll).children(rows));
+      .child(v_flex().id("tern-spaces-list").flex_1().min_h(0).px(rail ? 4 : 8).pb(4).overflow_y_scrollbar().track_scroll(this.scroll)
+        .child(this.ground.draw(at >= 0 ? list.find((s) => s.active).id : null, top, 29, t.selected).left(rail ? 4 : 8).right(rail ? 4 : 8)).children(rows.map(([key, el]) => this.moves.row(key, el))));
   }
 }
+asSide(SpacesView);

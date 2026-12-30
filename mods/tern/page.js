@@ -56,7 +56,7 @@ export class PageView {
   present() {
     if (!this.pane || this.gone) return;
     const url = this.page?.url ?? "", file = decodeURIComponent(url.split(/[?#]/)[0].split("/").pop() || url).slice(0, 120);
-    announce("tern.pages", this.key, { pane: this.pane, from: this.from, title: this.page ? this.page.title || file : null, pdf: this.page?.kind === "pdf" });
+    announce("tern.pages", this.key, { pane: this.pane, from: this.from, url: this.source ?? null, cwd: this.cwd, machine: this.machine, title: this.page ? this.page.title || file : null, pdf: this.page?.kind === "pdf" });
   }
 
   /** How the file shown stands, as text; null for what isn't a file, or isn't there just now. */

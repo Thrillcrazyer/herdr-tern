@@ -233,6 +233,7 @@ node install.mjs --switch
 | `S` / `W` | 切换左右对比视图 / 切换完整文件视图 |
 | `Ctrl+Shift+L` | 切换 Herdr 布局 |
 | `tern.mode` | 命令面板动作：在终端与聊天面板间快速切换 *（可在 `keys.json` 中绑定，如 `ctrl-shift-m`）* |
+| `tern-tabs.detach` | 将标签页移到独立窗口，也可直接拖出标签栏；关闭该窗口后标签页会回到原处 *（可在 `keys.json` 中绑定）* |
 
 ---
 

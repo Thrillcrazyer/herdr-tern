@@ -1,8 +1,8 @@
-// Modified from Herdr's `menu` mod (Apache-2.0) for Tern: a terminal's right-click menu, with Chatting first. See NOTICE.
+// Modified from Herdr's `menu` mod (Apache-2.0) for Tern: a terminal's right-click menu, with Chatting first, and a tab's, with a window of its own. See NOTICE.
 // Opened as a popup with props { tab: "pane", target: { pane, terminal } }. Up and Down move, Enter runs, Esc closes.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, theme, keys, window, terminals, panes } from "herdr";
+import { run, setShared, props, closeOverlay, theme, keys, window, terminals, panes } from "herdr";
 import { agentIcon, agentIn, agentsFor, chatBeside, lookAgents } from "./chat.js";
 
 function items(p) {
@@ -40,6 +40,13 @@ function items(p) {
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
       ];
     }
+    case "tab":
+      return [
+        ["Rename", "tab.rename", { id: tg.id }],
+        ["New tab", "tab.new", { space: tg.space }],
+        ["Move to new window", "detach", { id: tg.id }],
+        ["Close", "tab.close", { id: tg.id }],
+      ];
     default:
       return [];
   }
@@ -47,6 +54,7 @@ function items(p) {
 
 function menuIcon(command, args) {
   if (command === "chat") return "mods/tern-pane/chat.svg";
+  if (command === "detach") return "mods/tabs/win-restore.svg";
   const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
@@ -119,6 +127,7 @@ export class Menu {
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "chat") chatBeside(it[2].pane, agent);
+    else if (it[1] === "detach") setShared("tern.detach", { tab: it[2].id, n: Date.now() }); // tern-tabs opens it
     else run(it[1], it[2]);
   }
 

@@ -109,7 +109,7 @@ export const folderHere = () => { const h = here(); return h.machine ? home() : 
 
 // ---- who is open: chats and pages say so in shared state, by key
 
-const entries = (name) => { const v = shared(name); return v && typeof v === "object" ? v : {}; };
+export const entries = (name) => { const v = shared(name); return v && typeof v === "object" ? v : {}; };
 /** `all`: the panes, by who has asked for them already. Each `panes()` copies the whole list. */
 export function openChats(all = panes()) { const at = new Set(all.map((p) => p.pane)); return Object.values(entries("tern.chats")).filter((c) => at.has(c.pane)); }
 
@@ -128,8 +128,11 @@ export function announce(name, key, value) {
 export function ownPane(clicked = false) {
   const all = panes(), saved = localStorage.getItem("pane");
   if (saved && all.some((p) => p.pane === saved)) return saved;
-  // One that was just asked for is the pane that wasn't there before.
   const key = localStorage.getItem("key");
+  // One that was moved is told its pane (moving.js).
+  const told = ["tern.chats", "tern.pages", "tern.files"].map((name) => entries(name)[key]?.pane).find((id) => id && all.some((p) => p.pane === id && p.mod === MOD));
+  if (told) { localStorage.setItem("pane", told); return told; }
+  // One that was just asked for is the pane that wasn't there before.
   const made = making && key === making.key ? all.find((p) => p.mod === MOD && !making.before.has(p.pane))?.pane : null;
   if (made) { localStorage.setItem("pane", made); return made; }
   if (making && !clicked) return null;
@@ -187,7 +190,7 @@ export async function pickPages(where = placeNow(), from = null) {
 }
 
 /** The pane to split in a tab, so that all stay about as large, and which way. */
-function roomiest(tab, but = null) {
+export function roomiest(tab, but = null) {
   const all = panes().filter((p) => p.tab === tab && p.pane !== but).map((p) => ({ pane: p.pane, ...roomOf(p) })).filter((r) => r.w).sort((a, b) => b.w * b.h - a.w * a.h);
   for (const r of all) {
     const wide = r.w > r.h * 1.15, right = r.w / 2 >= (r.cells ? 340 : LEAST.w), down = r.h / 2 >= LEAST.h;
@@ -201,7 +204,7 @@ function roomiest(tab, but = null) {
 const jobs = [];
 let making = null; // {key, at, before}
 
-/** `where`: one of PLACES, {pane, direction} to split that pane, or {bot: id} for the bots' own Space (below). */
+/** `where`: one of PLACES, {pane, direction} to split that pane, {space} for a new tab there, or {bot: id} for the bots' own Space (below). */
 export function place(where, props, name) {
   // A double click asks twice for a bot's page.
   if (where?.bot && props.view === "bot" && (jobs.some((j) => j.where?.bot === where.bot && j.props.view === "bot") || (making?.page === where.bot && Date.now() - making.at < 3000))) return;
@@ -217,6 +220,7 @@ export function more() {
   if (job.where?.bot) return inBots(job);
   making = { key: job.props.key, at: Date.now(), before: new Set(panes().map((p) => p.pane)) };
   const { where, props, name } = job, tab = focused()?.tab;
+  if (where?.space) return run("tab.new", { space: where.space, name, mod: MOD, props, focus: false });
   if (where?.pane) return run("pane.split", { pane: where.pane, direction: where.direction, mod: MOD, props });
   if (where === "right" || where === "down") return run("pane.split", { direction: where, mod: MOD, props });
   let spot = where === "grid" && tab ? roomiest(tab) : null;
@@ -285,12 +289,14 @@ export function openChat(agent, where = placeNow(), at = here(), past = {}) {
 // Closing a chat's panel ends the chat, as closing a terminal pane ends its terminal. The window looks for
 // that, so quitting or reloading Herdr, where nobody is left to look, leaves the chats running.
 const shown = new Map(); // key -> {pane, away: since when its pane is gone}
+const held = new Map(); // key -> until when it is on its way to another pane (moving.js)
+export const hold = (key) => held.set(key, Date.now() + 20_000);
 export function reap() {
   if (machines().find((m) => m.name == null)?.layout !== "ready" || !spaces().length) return;
   const at = new Set(panes().map((p) => p.pane)), known = Object.values(entries("tern.chats"));
   for (const c of known) if (at.has(c.pane)) shown.set(c.key, { pane: c.pane, lasting: c.lasting === true });
   for (const [key, s] of shown) {
-    if (at.has(s.pane) || making || jobs.length) { s.away = null; continue; }
+    if (at.has(s.pane) || making || jobs.length || held.get(key) > Date.now()) { s.away = null; continue; }
     s.away ??= Date.now();
     if (Date.now() - s.away < 3000) continue;
     shown.delete(key);

@@ -3,6 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { window as win, settings, openOverlay, checking } from "herdr";
 import { MOD, agentOf, api } from "./api.js";
+import { asSide } from "./shell.js";
 import { mark, sideTheme, spinner } from "./ui.js";
 import { brief, named, nearest, resets, worth } from "./limits.js";
 
@@ -60,6 +61,8 @@ export class UsageView {
     return (rail ? root.items_center().gap(5) : root.px(16)).children(this.agents.map((a) => this.row(t, a, rail)));
   }
 }
+
+asSide(UsageView);
 
 /** What a click on the block opens: whose plan each is, and all of its limits. */
 export class UsageCard {

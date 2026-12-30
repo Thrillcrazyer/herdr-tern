@@ -233,6 +233,7 @@ node install.mjs --switch
 | `S` / `W` | Toggle side-by-side view / toggle whole-file view |
 | `Ctrl+Shift+L` | Switch Herdr layouts |
 | `Ctrl+S` | Save the file open in a file pane |
+| `tern-tabs.detach` | Move the tab to a window of its own, as dragging it out of the row does; closing that window puts it back *(bindable in `keys.json`)* |
 | `tern.search` · `tern.back` · `tern.forward` | Search in files · previous / next tab you looked at *(bindable in `keys.json`)* |
 | `tern.mode` | Command palette action to toggle between terminal and chat *(bindable in `keys.json`, e.g. `ctrl-shift-m`)* |
 

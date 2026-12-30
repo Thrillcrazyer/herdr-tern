@@ -3,13 +3,34 @@
 // it reads is a view of its own: its last drawing is kept, and another is made only when that is different.
 // A face can have:
 //   reads()     what it shows of Herdr's, as text: the same text, the same drawing. Without it, it is always drawn.
-//   onScreen()  whether it shows: it fades in when it comes.
-//   topic()     what it is about (a Space, a computer): at another one it fades, and
+//   onScreen()  whether it shows: it comes in with a short move (motion.js), as each does when it is new.
+//   topic()     what it is about (a Space, a computer): at another one it comes in again, and
 //   wake(cx)    is called at once, so it needn't wait for its next look.
+//   aside       it stands in the sidebar (asSide): it comes from the left with it, and when that folds or unfolds.
 import { View, div } from "gpui-kit";
-import { checking, layout, settings, theme } from "herdr";
+import { checking, focused, layout, panes, settings, spaces, theme } from "herdr";
+import { move, start, wayTo } from "./motion.js";
 
-const FADE = { duration: 150, easing: "ease-out" }, FAINT = 0.25;
+const FAINT = 0.25;
+let tab = null, way = 0; // the tab that shows, and which way it was gone to
+let opened = 0, beside = null; // when the panel at the right was opened, and whether it is
+const seen = new Set(); // the shells whose face shows
+/** A face that doesn't know its pane yet is being made: it shows. */
+const shows = (f) => (f.onScreen?.() ?? true) || Boolean(f.inTab && !f.pane);
+function node(id, at = layout()) { return !at || typeof at !== "object" ? null : at.id === id ? at : (at.children ?? []).reduce((found, c) => found ?? node(id, c), null); }
+/** Every shell asks, as those on screen are rendered at any change. One that is hidden isn't rendered any more and can't tell that
+ *  it went, so the others see to that; and the way is known before a face in the new tab comes. */
+function follow(me) {
+  for (const s of seen) if (s !== me && !shows(s.face)) { s.shown = false; seen.delete(s); }
+  const panel = node("panel"), open = Boolean(panel && !panel.hidden);
+  if (open && beside === false) opened = Date.now();
+  beside = open;
+  const now = focused()?.tab ?? null;
+  if (!now || now === tab) return;
+  way = tab ? wayTo(tab, now, spaces()) : 0;
+  tab = now;
+}
+
 const born = new Map(); // number -> {Face, p, shell}: a nested view gets plain props only
 let count = 0;
 
@@ -33,7 +54,7 @@ export class Shell {
     const f = this.face;
     if (f) { if (this.body) this.compare(f, cx); this.watch(f, cx); }
     // Only this layer changes while it fades, natively.
-    return div().id("tern-shell").size_full().opacity(this.faint ? FAINT : 1).when(!this.faint, (e) => e.transition("opacity", FADE)).child(this.body ?? f.render(cx));
+    return div().size_full().overflow_hidden().child(move(div().id("tern-shell").size_full(), { ...this.from, faint: FAINT }, Boolean(this.from)).child(this.body ?? f.render(cx)));
   }
 
   compare(f, cx) {
@@ -46,21 +67,39 @@ export class Shell {
   }
 
   watch(f, cx) {
-    const shown = f.onScreen?.() ?? true, topic = f.topic?.() ?? null, other = this.topic !== undefined && this.topic !== topic;
-    const comes = shown && (other || (f.onScreen && !this.shown));
+    follow(this);
+    const shown = shows(f), topic = f.topic?.() ?? null, other = this.topic !== undefined && this.topic !== topic;
+    const first = !this.been, comes = shown && (other || !this.shown);
     this.shown = shown;
+    this.been ||= shown;
+    if (f.onScreen && shown) seen.add(this); else seen.delete(this);
     this.topic = topic;
     if (checking()) return;
     if (other && f.wake) cx.timer.after(0, (cx) => f.wake(cx));
     if (!comes) return;
-    this.faint = true;
-    cx.timer.after(0, (cx) => { this.faint = false; cx.notify(); });
+    this.from = start(this.side(f, first));
+    cx.timer.after(0, (cx) => { this.from = null; cx.notify(); });
   }
+
+  /** Where it comes from: a new pane from the right when it is beside others, one of another tab from that tab's side, the panel's from
+   *  the right as the panel opens, the sidebar's from the left; and else from below. */
+  side(f, first) {
+    if (f.aside) return -1;
+    if (f.inTab) { const here = focused()?.tab; return !first ? way : panes().filter((p) => p.tab === here).length > 1 ? 1 : 0; }
+    return f.onScreen && Date.now() - opened < 300 ? 1 : 0;
+  }
+}
+
+/** For a face of the sidebar: it shows with it, and is another as a rail. */
+export function asSide(Face) {
+  const shape = () => { const n = node("sidebar"); return !n ? "own" : n.hidden ? null : (n.size?.px ?? 268) < 160 ? "rail" : "full"; };
+  Object.assign(Face.prototype, { aside: true, onScreen: () => shape() !== null, topic: shape });
 }
 
 /** Whether the tab with `face.pane` is the one that shows. The panes are asked for only when another tab does. */
 export function inTab(face, focused, panes) {
   const tab = focused()?.tab;
+  face.inTab = true;
   if (tab !== face.tabNow || !face.tabMine) { face.tabNow = tab; face.tabMine = face.pane ? panes().find((p) => p.pane === face.pane)?.tab ?? null : null; }
   return Boolean(tab) && face.tabMine === tab;
 }
