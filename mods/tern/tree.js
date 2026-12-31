@@ -3,7 +3,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import * as fs from "fs/promises";
-import { checking, closeOverlay, exec, home, openOverlay, props, readTextFile, run, watchFolder, writeTextFile, window as win } from "herdr";
+import { checking, closeOverlay, exec, home, openOverlay, props, readTextFile, run, settings, watchFolder, writeTextFile, window as win } from "herdr";
 import { MOD, baseName, fileHere, here, openFile } from "./api.js";
 import { fileKind } from "./filekind.js";
 import { PER_FOLDER, badName, markOf, parseMarks, sorted, statusArgs } from "./filesdata.js";
@@ -15,20 +15,24 @@ import { glyph, icon, iconButton, sideTheme, spinner } from "./ui.js";
 
 const NEAR = 15_000, FAR = 30_000, ROWS = 1500;
 export const join = (root, path) => (path ? `${root.replace(/[\\/]+$/, "")}/${path}` : root);
-const windows = () => win()?.platform === "windows";
+const windows = () => win()?.platform === "windows" && !settings()?.wsl;
 const native = (path, on) => (!on && windows() ? path.replaceAll("/", "\\") : path);
 const shell = (script) => exec("powershell", ["-NoProfile", "-Command", `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $ErrorActionPreference = 'Stop'; ${script}`]);
 const quoted = (s) => `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`; // PowerShell takes curly ones for quotes too
 
 async function ok(promise, what) { const r = await promise; if (r.code !== 0) throw new Error((r.stderr || r.stdout || what).trim().split("\n")[0]); return r.stdout; }
 const LIST = 'cd "$1" || exit 1; for p in * .[!.]* ..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; if [ -d "$p" ]; then printf "d%s\\0" "$p"; else printf "f%s\\0" "$p"; fi; done';
+const NODE_LIST = 'const f=require("fs"),p=require("path"),d=process.argv[1];for(const e of f.readdirSync(d,{withFileTypes:true})){let k=e.isDirectory();if(!k&&e.isSymbolicLink())try{k=f.statSync(p.join(d,e.name)).isDirectory()}catch{}process.stdout.write((k?"d":"f")+e.name+"\\0")}';
+const parseList = (out) => out.split("\0").filter(Boolean).map((e) => ({ name: e.slice(1), dir: e[0] === "d" }));
 async function list(path, on) {
-  const all = on ? (await ok(exec("sh", ["-c", LIST, "tern", path], { on, timeout: 15_000 }), "This folder can't be read")).split("\0").filter(Boolean).map((e) => ({ name: e.slice(1), dir: e[0] === "d" }))
-    : (await fs.readdir(path, { withFileTypes: true })).map((e) => ({ name: e.name, dir: e.isDirectory() }));
+  let all;
+  if (!on && !settings()?.wsl) try { all = (await fs.readdir(path, { withFileTypes: true })).map((e) => ({ name: e.name, dir: e.isDirectory() })); }
+  catch (e) { if (!/granted read root|capabilities\.fs/i.test(String(e?.message ?? e))) throw e; }
+  if (!all) all = parseList(await ok(on || !windows() ? exec("sh", ["-c", LIST, "tern", path], { on, timeout: 15_000 }) : exec("node", ["-e", NODE_LIST, native(path)], { timeout: 15_000 }), "This folder can't be read"));
   return sorted(all.filter((e) => e.name !== ".git"));
 }
 
-export const trashable = (on) => !on && ["windows", "macos"].includes(win()?.platform);
+export const trashable = (on) => !on && (windows() || win()?.platform === "macos");
 const act = {
   async file(path, on) {
     if (on) return ok(exec("sh", ["-c", 'set -C; : > "$1"', "tern", path], { on }), "It couldn't be made");
@@ -36,15 +40,13 @@ const act = {
     await writeTextFile(path, "", null);
   },
   async folder(path, on) {
-    if (on) return ok(exec("mkdir", ["--", path], { on }), "It couldn't be made");
-    if (await fs.exists(path)) throw new Error("There is one with this name already");
-    await fs.mkdir(path);
+    if (!on && windows()) return ok(exec("node", ["-e", 'const f=require("fs"),p=process.argv[1];if(f.lstatSync(p,{throwIfNoEntry:false})){console.error("There is one with this name already");process.exit(1)}f.mkdirSync(p)', native(path)]), "It couldn't be made");
+    return ok(exec("sh", ["-c", 'if [ -e "$1" ] || [ -L "$1" ]; then echo "There is one with this name already"; exit 1; fi; mkdir -- "$1"', "tern", path], { on }), "It couldn't be made");
   },
   async rename(path, on, name) {
     const to = `${path.slice(0, path.lastIndexOf("/") + 1)}${name}`;
-    if (!on && to.toLowerCase() !== path.toLowerCase() && (await fs.exists(to))) throw new Error("There is one with this name already");
-    if (!on && windows()) return ok(shell(`Rename-Item -LiteralPath ${quoted(native(path))} -NewName ${quoted(name)}`), "It couldn't be renamed");
-    return ok(exec("sh", ["-c", 'if [ -e "$2" ] || [ -L "$2" ]; then echo "There is one with this name already"; exit 1; fi; mv -- "$1" "$2"', "tern", path, to], { on }), "It couldn't be renamed");
+    if (!on && windows()) return ok(exec("node", ["-e", 'const f=require("fs"),[a,b]=process.argv.slice(1);if(a.toLowerCase()!==b.toLowerCase()&&f.lstatSync(b,{throwIfNoEntry:false})){console.error("There is one with this name already");process.exit(1)}f.renameSync(a,b)', native(path), native(to)]), "It couldn't be renamed");
+    return ok(exec("sh", ["-c", 'if { [ -e "$2" ] || [ -L "$2" ]; } && ! [ "$1" -ef "$2" ]; then echo "There is one with this name already"; exit 1; fi; mv -- "$1" "$2"', "tern", path, to], { on }), "It couldn't be renamed");
   },
   async trash(path, on, dir) {
     if (!trashable(on)) return;

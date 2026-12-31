@@ -111,7 +111,9 @@ export class FileView {
       if (this.picture) try {
         await fs.mkdir(`${appHome()}/data/tern/shots`, { recursive: true });
         shot = `data/tern/shots/file-${this.key}-${turn}${/\.[^.]+$/.exec(path)[0]}`;
-        await fs.writeFile(`${appHome()}/${shot}`, await fs.readFile(path));
+        const dest = `${appHome()}/${shot}`;
+        try { await fs.writeFile(dest, await fs.readFile(path)); }
+        catch { const r = await exec("node", ["-e", 'require("fs").copyFileSync(process.argv[1],process.argv[2])', path, dest]); if (r.code !== 0) throw new Error(); }
       } catch { error = "This picture can't be read"; }
       else try {
         text = await readTextFile(path, { on });
