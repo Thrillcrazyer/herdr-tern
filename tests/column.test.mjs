@@ -9,6 +9,9 @@ test("the column is there for an unfolded shelf or an open panel", () => {
   assert.equal(columnDue(off, off, false), "show"); assert.equal(columnDue(on, off, false), null);
   assert.equal(columnDue(on, on, true), null); assert.equal(columnDue(on, on, false), null); assert.equal(columnDue(null, off, true), null); assert.equal(columnDue(on, null, true), null);
 });
+test("with the board there the shelf is beside it, so the column is only for a panel", () => {
+  assert.equal(columnDue(on, off, false, true), "hide"); assert.equal(columnDue(off, off, false, true), null); assert.equal(columnDue(on, on, false, true), null);
+});
 test("the folded shelf's bar stays in the tab row, however narrow that is", () => {
   assert.deepEqual([900, 448, 447, 148, 147, -200].map(formFor), ["wide", "wide", "bar", "bar", "small", "small"]);
 });

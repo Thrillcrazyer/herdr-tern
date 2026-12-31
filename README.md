@@ -102,7 +102,7 @@ Instead of replacing Herdr or forcing you into a separate app, **Tern** extends 
 
 - **Left Sidebar**: **Agent usage** (used % and reset time for Claude, Codex and Antigravity), a **Bots** list, your **Spaces** by machine (agents, commits to push or pull), and a unified **Agents Roster** (combining terminal agents, helpers, native chats, and open pages/PDFs).
 - **Main Stage**: Card-styled split panes with customizable gaps (4 / 8 / 12 px), a collapsible **TODO board** for each Space above the panes, and terminal headers/menus upgraded with instant **Chatting** buttons.
-- **Todo Shelf**: Your own to-dos at the top right, for all Spaces: over the side panel, folded to its bar and unfolded with a click (folded with no panel open, the panes get its room and the bar stands in the tab row), with days (`@fri`), tags (`#work`), and one click to hand one to the board for an agent.
+- **Todo Shelf**: Your own to-dos at the top right, for all Spaces: beside the board and as high as it, or over the side panel when one is open. A click on its bar folds and unfolds it; folded, it is a part of the board's bar. It takes days (`@fri`), tags (`#work`), and one click to hand one to the board for an agent.
 - **Right Side Panel**: Toggle between **Files + Git** (file tree with a built-in editor and a GitHub-style Markdown preview, commit graph, working tree, rich diff viewer), **Search** (words in every file, on any machine with git), **Resource** (multi-machine CPU/RAM/GPU/VRAM/network monitor) and **Live** (what you asked the agents of this Space, by time).
 - **Bottom Footer (32 px)**: Active folder/branch plus clickable live widgets for CPU, memory, GPU, disk, and clock, and **Back / Forward** through the tabs you looked at.
 

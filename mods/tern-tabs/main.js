@@ -15,6 +15,8 @@ const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").repla
 const TAB_HEIGHT = 35;
 const SHELF = "tern.shelf", SLID = 400; // what the Todo shelf keeps (tern/shelfview.js), and when it has surely slid to its place
 const shelfFolded = () => Boolean(shared(SHELF)?.folded);
+/** With the board over the panes there, the shelf stands beside it when no panel is open, never in the tab row. */
+const boardThere = (root) => { const b = findNode(root, "tern-todo"); return Boolean(b && !b.hidden); };
 const dayOf = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 const MOVE = { duration: 200, easing: "ease-out" }, SPRING = { response: 280, damping: 1 };
 
@@ -155,10 +157,10 @@ export default class Tabs extends View {
       run("layout.show", { id: "panel-body" });
       run("layout.show", { id: "panel" });
     } else {
-      // The Todo shelf over it stays where it is, unless only its bar is left.
+      // The Todo shelf over it goes beside the board. With that switched off it stays where it is, unless only its bar is left.
       const shelf = findNode(layout(), "tern-shelf");
       if (shelf) run("layout.hide", { id: "panel-body" });
-      if (!shelf || shelfFolded()) run("layout.hide", { id: "panel" });
+      if (!shelf || shelfFolded() || boardThere(layout())) run("layout.hide", { id: "panel" });
     }
   }
 
@@ -177,14 +179,14 @@ export default class Tabs extends View {
       if (shelf.hidden) run("layout.show", { id: "tern-shelf" });
       if (panel.hidden && !body.hidden) { run("layout.hide", { id: "panel-body" }); return; } // the layout's change comes back here
     }
-    const due = columnDue(panel, body, shelfFolded());
+    const due = columnDue(panel, body, shelfFolded(), boardThere(root));
     if (due === "show") run("layout.show", { id: "panel" });
     if (due !== "hide" || this.clears) return;
     // The shelf folds first; what was opened meanwhile stays.
     this.clears = cx.timer.after(SLID, () => {
       this.clears = null;
       const now = layout();
-      if (columnDue(findNode(now, "panel"), findNode(now, "panel-body"), shelfFolded()) === "hide") run("layout.hide", { id: "panel" });
+      if (columnDue(findNode(now, "panel"), findNode(now, "panel-body"), shelfFolded(), boardThere(now)) === "hide") run("layout.hide", { id: "panel" });
     });
   }
 
@@ -323,8 +325,8 @@ export default class Tabs extends View {
     // Keep room for the active tab before giving any of it to the panels.
     const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("search") ? 78 : 0) + (enabled.includes("resources") ? 92 : 0) + (enabled.includes("live") ? 64 : 0);
     const iconWidths = enabled.length * 32;
-    // Without its column the folded Todo shelf stands here, as its bar.
-    const shelfForm = findNode(root, "panel")?.hidden && findNode(root, "tern-shelf") ? formFor(allRoom - 110 - panelWidths) : null;
+    // With neither its column nor the board there, the folded Todo shelf stands here, as its bar.
+    const shelfForm = findNode(root, "panel")?.hidden && findNode(root, "tern-shelf") && !boardThere(root) ? formFor(allRoom - 110 - panelWidths) : null;
     const tabRoom = allRoom - roomFor(shelfForm);
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;

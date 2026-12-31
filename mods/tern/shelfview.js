@@ -1,5 +1,6 @@
-// The Todo shelf at the top right: the person's own to-dos (shelf.js), over whichever panel is open. Its bar is always there; a click
-// on it folds and unfolds the rest, as with the board over the panes, and so does the grip at its lower edge. It belongs to no Space; that board is what agents do.
+// The Todo shelf at the top right: the person's own to-dos (shelf.js), of no Space; the board over the panes is what agents do. It is as high as
+// that board and level with it. With no panel open it stands beside it, drawn by the board's own block (`side`), and folded it is a part of the
+// board's bar; with one open it is over that panel, in a block of its own. A click on its bar folds and unfolds it, and so does the grip at its lower edge.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import { appHome, checking, layout, notify, readTextFile, run, settings, setShared, shared, window as win, writeTextFile } from "herdr";
@@ -12,6 +13,7 @@ import * as t9 from "./todos.js";
 import { glyph, iconButton, sideTheme, tint } from "./ui.js";
 
 const BLOCK = "tern-shelf", KEY = "tern.shelf", HEIGHT = 320, LEAST = 150, ROLL = 90, GRIP = 14, AROUND = 74; // AROUND: the rows over and under the column; dragged under ROLL, it folds
+const WIDE = 340, SMALL = 118, ROOMY = 900; // beside the board: how wide it is, and its folded bar where the board has less than ROOMY
 const STAY = 650, UNDO = 6000, LINE = 18, SHOWN = 30;
 const { BAR } = sl;
 const zoom = () => settings()?.zoom ?? 1;
@@ -32,12 +34,14 @@ function arc(share, size, width) {
   return rings.get(id);
 }
 
-let shelf = null; // the one in the layout
+const views = new Set(); // the one over the panel and the one beside the board; one of them shows
 /** Folds it, or unfolds it: from a key or the palette, where there is no `cx`. */
-export function flipShelf() { if (shelf) { shelf.asks = true; shelf.stir?.(); } else setShared(KEY, { ...(shared(KEY) ?? {}), folded: !shared(KEY)?.folded }); } // not made yet while its column is hidden
+export function flipShelf() { const shelf = [...views].find((v) => v.onScreen()); if (shelf) { shelf.asks = true; shelf.stir?.(); } else setShared(KEY, { ...(shared(KEY) ?? {}), folded: !shared(KEY)?.folded }); } // not made yet while its column is hidden
 
 export class ShelfView {
-  constructor(_p, cx) {
+  /** `side`: the board it is drawn beside, by that board's view, whose `cx` it then has. */
+  constructor({ side = null } = {}, cx) {
+    this.side = side; this.brought = false; // brought: the board was folded and came with it, so it goes with it
     this.text = null; this.items = []; this.width = 368; this.stays = new Set(); this.shut = true;
     this.over = this.editing = this.gone = this.edge = null;
     this.scroll = ScrollHandle.new();
@@ -49,7 +53,7 @@ export class ShelfView {
       cx.timer.after(60, () => this.scroll.scroll_to_item(0));
     });
     if (checking()) return;
-    shelf = this;
+    views.add(this);
     // It is there: drawn as it stays, and what was asked on the way is done. With this face's own `cx`: another's would draw another face.
     cx.spawn(async (cx) => { for (;;) { await new Promise((go) => { this.stirs = go; }); this.fit(); cx.notify(); if (this.again) { this.again = false; this.fold(cx, !this.folded()); } } });
     cx.spawn(async (cx) => { for (;;) { if (!this.asks) await new Promise((go) => { this.stir = go; }); this.asks = false; this.fold(cx, !this.folded()); } });
@@ -57,12 +61,14 @@ export class ShelfView {
     cx.timer.every(4000, (cx) => { if (win()?.visible && !this.busy) cx.spawn((cx) => this.load(cx)); });
   }
 
-  close() { if (shelf === this) shelf = null; }
+  close() { views.delete(this); }
 
-  onScreen() { return onLayout("shelf"); }
-  /** Whether no panel is under it: then it has the whole height. */
+  onScreen() { return this.side ? onLayout("todo") && Boolean(node(BLOCK) && node("panel-body")?.hidden) : onLayout("shelf"); }
+  /** Whether no panel is under it. In a column of its own (the board is switched off) it then has the whole height. */
   alone() { return Boolean(node("panel-body")?.hidden); }
-  reads() { return JSON.stringify([this.alone(), today(), prefs().colors, node(BLOCK)?.size, shared(KEY)?.folded, shared(KEY)?.height]); }
+  /** Beside the board its lower edge is the board's. */
+  drags() { return this.side ? !prefs().zoomed : !this.alone(); }
+  reads() { return JSON.stringify([this.alone(), today(), prefs().colors, node(BLOCK)?.size, shared(KEY)?.folded, this.high()]); }
 
   async load(cx) {
     try { const text = await readTextFile(sh.fileOf(appHome())); if (!this.busy && (text !== this.text || this.day !== today() || this.problem || !this.read)) { this.problem = null; this.take(text); cx.notify(); } }
@@ -82,7 +88,7 @@ export class ShelfView {
         const was = await readTextFile(sh.fileOf(appHome())), text = how(was);
         if (text === was) return true;
         try { await writeTextFile(sh.fileOf(appHome()), text, was); } catch (e) { if (again < 2) continue; throw e; }
-        this.take(text);
+        for (const v of new Set([this, ...views])) { v.take(text); if (v !== this) v.stirs?.(); }
         return true;
       }
     }).catch((e) => { notify({ title: "The to-do wasn't saved", body: e.message, level: "error" }); return false; });
@@ -117,10 +123,11 @@ export class ShelfView {
   // ---- up and down
 
   folded() { return Boolean(shared(KEY)?.folded); }
-  /** Slides there (slide.js). Asked again on its way, it goes back once it is there. */
-  fold(cx, folded) {
+  /** Slides there (slide.js). Asked again on its way, it goes back once it is there. `both`: the board folds with it. */
+  fold(cx, folded, both = false) {
     if (sl.sliding()) { this.again = !this.again; return; }
     if (folded) this.editing = this.over = null;
+    if (this.side) return this.beside(cx, folded, both);
     const alone = this.alone(), high = alone ? Math.round(globalThis.window.viewport_size().height / zoom()) - AROUND : this.high();
     const last = folded === alone, mine = sl.begin(folded, high, alone, () => this.card(sideTheme(), cx, null, true), (cx) => this.there(cx, mine, last)); // `last`: the layout changes when it is there, else at once
     this.asked = null;
@@ -129,19 +136,45 @@ export class ShelfView {
     cx.notify();
     cx.timer.after(1500, (cx) => this.there(cx, mine, last)); // nobody drew it
   }
+  /** Beside the board there is no layout to change, but it can't be higher than the board: a folded one comes down with it. */
+  beside(cx, folded, both) {
+    const b = this.side;
+    if (!folded) { this.brought = prefs().folded; if (this.brought) b.fold(cx, false); }
+    const strip = folded ? both || this.brought : this.brought, mine = sl.begin(folded, this.high(), true, null, (cx) => over(cx));
+    const over = (cx) => {
+      if (sl.sliding() !== mine) return;
+      sl.end();
+      if (folded && strip) { this.brought = false; b.fold(cx, true); }
+      this.stirs?.(); cx.notify();
+    };
+    mine.strip = strip;
+    setShared(KEY, { ...(shared(KEY) ?? {}), folded });
+    cx.notify();
+    cx.timer.after(1500, over); // nobody drew it
+  }
   there(cx, mine, last) {
     if (sl.sliding() !== mine || mine.over) return;
     mine.over = true;
     if (last) this.size(this.folded());
     cx.timer.after(60, (cx) => { sl.end(); this.stirs?.(); cx.notify(); });
   }
-  high() { return shared(KEY)?.height ?? HEIGHT; }
-  tall(cx, px) { this.asked = null; setShared(KEY, { ...(shared(KEY) ?? {}), height: Math.round(Math.max(LEAST, px)) }); cx.notify(); }
+  /** The board on screen, whose height it has. */
+  board() { return this.side ?? (onLayout("todo") ? theBoard() : null); }
+  /** As high as the board, also over a panel; its own height is only for when the board is switched off. */
+  high() {
+    const b = this.board(), p = prefs();
+    return !b ? shared(KEY)?.height ?? HEIGHT : p.zoomed ? (this.side && b.height) || p.height : p.folded ? p.height : b.wanted();
+  }
+  tall(cx, px) {
+    const b = this.board(); this.asked = null;
+    if (b) { if (prefs().folded) save({ height: Math.round(Math.max(LEAST, px)) }); else if (!prefs().zoomed) b.tall(cx, px); return cx.notify(); }
+    setShared(KEY, { ...(shared(KEY) ?? {}), height: Math.round(Math.max(LEAST, px)) }); cx.notify(); }
   /** What the layout has to give it: its height and the room under it, or all when no panel is there. */
   wanted(folded) { return this.alone() && !folded ? { weight: 1 } : { px: (folded ? BAR : this.high()) + sl.gap() }; }
   size(folded) { run("layout.resize", { id: BLOCK, ...this.wanted(folded) }); }
   fit() {
     if (checking() || sl.sliding() || !this.onScreen()) return;
+    if (this.side) { if (!this.folded() && prefs().folded && !this.lifts) { this.lifts = this.brought = true; this.side.later((cx) => { this.lifts = false; if (this.onScreen() && !this.folded() && prefs().folded) this.side.fold(cx, false); }); } return; }
     const want = this.wanted(this.folded()), size = node(BLOCK)?.size, key = JSON.stringify(want);
     if (want.weight ? size?.weight === 1 : size?.px === want.px) { this.asked = null; return; }
     if (this.asked === key) return;
@@ -159,14 +192,14 @@ export class ShelfView {
       .when(share > 0 && !full, (e) => e.child(globalThis.window.paint_path(arc(share, size, 2.5), t.done).absolute().inset_0().size_full()));
   }
 
-  /** The bar, which is always there. Folded it says what comes first. */
-  head(t, folded) {
+  /** The bar, which is always there. Folded it says what comes first, unless it is `small`. */
+  head(t, folded, small = false) {
     const { done } = sh.progress(this.items, today()), left = this.items.filter((x) => !x.done), first = folded ? sh.groups(left, today())[0] : null, late = left.some((x) => x.due && x.due < today());
-    return h_flex().id("shelf-bar").h(BAR).flex_none().pl(8).pr(8).gap(6).items_center().cursor_pointer().tooltip(folded ? "Show your to-dos" : "Fold").on_click((_e, cx) => this.fold(cx, !folded))
+    return h_flex().id("shelf-bar").h(this.side ? BAR - 2 : BAR).flex_none().pl(8).pr(8).gap(6).items_center().cursor_pointer().tooltip(folded ? "Show your to-dos" : "Fold").on_click((_e, cx) => this.fold(cx, !folded))
       .child(h_flex().h(26).px(6).gap(8).flex_none().items_center().rounded(7).hover((s) => s.bg(t.hover)).child(glyph(folded ? "right" : "down", 9, t.dim)).child(this.ring(t)).child(div().text_size(12.5).font_semibold().child("Todo")))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(first?.id === "late" ? t.blocked : first ? t.muted : t.dim).child(first ? first.items[0].plain : dayName(new Date())))
-      .child(div().flex_none().text_size(11).text_color(late ? t.blocked : t.muted).child(left.length ? `${left.length} left` : done ? "All done" : ""))
-      .when(folded, (e) => e.child(iconButton(t, "shelf-new", "plus", "Write a to-do", (cx) => { this.fold(cx, false); cx.timer.after(80, () => this.field.focus()); }).size(24)));
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(first?.id === "late" ? t.blocked : first ? t.muted : t.dim).child(small ? "" : first ? first.items[0].plain : dayName(new Date())))
+      .child(div().flex_none().text_size(11).text_color(late ? t.blocked : t.muted).child(small ? String(left.length || "") : left.length ? `${left.length} left` : done ? "All done" : ""))
+      .when(folded && !small, (e) => e.child(iconButton(t, "shelf-new", "plus", "Write a to-do", (cx) => { this.fold(cx, false); cx.timer.after(80, () => this.field.focus()); }).size(24)));
   }
 
   entry(t, ghost = false) {
@@ -221,17 +254,17 @@ export class ShelfView {
   }
 
   grip(t) {
-    return div().id("shelf-grip").w_full().h(GRIP).flex_none().flex().items_center().justify_center().tooltip("Click: fold. Drag: its height").when(!this.alone(), (e) => e.cursor_row_resize()).when(this.alone(), (e) => e.cursor_pointer())
-      .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.edge = { y: e.position.y, from: this.height ?? HEIGHT, moved: false }; cx.notify(); })
+    return div().id("shelf-grip").w_full().h(GRIP).flex_none().flex().items_center().justify_center().tooltip("Click: fold. Drag: its height").when(this.drags(), (e) => e.cursor_row_resize()).when(!this.drags(), (e) => e.cursor_pointer())
+      .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.edge = { y: e.position.y, from: this.side ? this.high() : this.height ?? HEIGHT, moved: false }; cx.notify(); })
       .on_window_mouse_move((e, cx) => {
         const g = this.edge; if (!g) return;
         if (e.pressed_button !== "left") { this.edge = null; return cx.notify(); }
         const by = (e.position.y - g.y) / zoom(); if (Math.abs(by) > 3) g.moved = true;
-        g.to = g.from + by; if (g.moved && !this.alone()) this.tall(cx, g.to);
+        g.to = g.from + by; if (g.moved && this.drags()) this.tall(cx, g.to);
       })
       .on_window_mouse_up("left", (_e, cx) => {
         const g = this.edge; if (!g) return; this.edge = null;
-        if (!g.moved || g.to < ROLL) { if (g.moved && !this.alone()) this.tall(cx, g.from); this.fold(cx, true); }
+        if (!g.moved || g.to < ROLL) { if (g.moved && this.drags()) this.tall(cx, g.from); this.fold(cx, true); }
         cx.notify();
       })
       .child(div().w(34).h(4).rounded(2).bg(this.edge ? t.accent : tint(t.foreground, "30")));
@@ -239,17 +272,30 @@ export class ShelfView {
 
   /** The shelf, as high as its block, or on its `way` (slide.js). `ghost`: its lower part, as the panel's block draws it: only to look at. */
   card(t, cx, way = null, ghost = false) {
-    const folded = this.folded(), s = sl.sliding(), moves = Boolean(way) || ghost, high = s?.high, room = this.alone() ? 0 : sl.gap();
+    const folded = this.folded(), s = sl.sliding(), moves = Boolean(way) || ghost, high = s?.high, room = this.alone() ? 0 : sl.gap(), top = this.side ? BAR + 1 : BAR; // beside the board it has the board's border and line
     const root = v_flex().id(ghost ? "shelf-ghost" : "tern-shelf").absolute().left(0).right(0).overflow_hidden().rounded(12).bg(t.background).text_color(t.foreground)
       .top(ghost ? -(BAR + room) : 0).when(way === null, (e) => e.bottom(room)).when(way !== null, (e) => e.h(way.at)).child(this.head(t, folded));
+    if (this.side) root.border_1().border_color(t.border).child(div().h(1).w_full().flex_none().bg(t.border));
     if (folded && !sl.sliding()) return root;
     // Its rest is as high as it will be from the start, so nothing in it moves while its edge does.
-    return root.child(v_flex().id("shelf-body").when(!moves, (e) => e.flex_1().min_h(0)).when(moves, (e) => e.h(high - BAR - GRIP).flex_none()).child(this.entry(t, ghost))
+    return root.child(v_flex().id("shelf-body").when(!moves, (e) => e.flex_1().min_h(0).pt(this.side ? 6 : 0)).when(moves, (e) => e.h(high - top - GRIP).flex_none().pt(this.side ? 6 : 0)).child(this.entry(t, ghost))
       .when(Boolean(this.problem), (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.blocked).child(this.problem)))
       .child(this.body(t, cx, ghost))).child(!moves ? this.grip(t) : div().absolute().left(0).right(0).bottom(0).h(GRIP).flex().items_center().justify_center().bg(t.background).child(div().w(34).h(4).rounded(2).bg(tint(t.foreground, "30"))))
       .when(Boolean(this.gone) && !moves, (e) => e.child(h_flex().absolute().left(12).right(12).bottom(18).h(32).pl(12).pr(6).gap(8).items_center().rounded(9).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(11.5)
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`Deleted: ${this.gone.x.plain}`))
         .child(div().id("shelf-undo").px(8).py(3).rounded(6).cursor_pointer().font_medium().text_color(t.accent).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.undo(cx)).child("Undo"))));
+  }
+
+  /** How the board shares its block, `wide` as a whole: {take: what the shelf takes of its width, chip: what the shelf's bar takes of its bar, at: how
+   *  high both are on their way, or null, put(root): adds the shelf}, or null when the shelf isn't here. */
+  share(cx, wide) {
+    if (!this.side || !this.onScreen()) return null;
+    this.fit();
+    const t = sideTheme(), s = sl.sliding(), out = !this.folded() || Boolean(s), w = Math.round(Math.min(WIDE, wide * 0.45));
+    if (!out) { const small = wide < ROOMY, chip = small ? SMALL : WIDE; return { take: 0, chip, at: null, put: (e) => e.child(div().id("shelf-chip").absolute().top(1).right(1).w(chip).h(BAR - 2).overflow_hidden().rounded_tr(11).border_l_1().border_color(t.border).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(this.head(t, true, small))) }; }
+    this.width = w;
+    const go = s ? sl.step(this, cx, null) : null;
+    return { take: w + sl.gap(), chip: 0, at: s?.strip ? { px: go.at, high: s.high } : null, put: (e) => e.child(div().id("shelf-side").absolute().top(0).bottom(0).right(0).w(w).overflow_hidden().child(this.card(t, cx, go))) };
   }
 
   render(cx) {

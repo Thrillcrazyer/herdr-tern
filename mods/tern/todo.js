@@ -28,6 +28,7 @@ import * as ef from "./execflow.js";
 import * as jr from "./journal.js";
 import { changed, nameOf } from "./glide.js";
 import { Moves, SPRING } from "./motion.js";
+import { ShelfView } from "./shelfview.js";
 import { argvOf, choices, isModel, labelOf, lightest, modelsOn, pickOf, readModels, split, whole } from "./models.js";
 
 const BLOCK = "tern-todo", PANES = "main", PREFS = "tern.board", BAR = 36, HEIGHT = 320, SHEET = 330, IDEAS = 236, NARROW = 190; // under NARROW a block shows its name over the whole width, and of its buttons only the main one
@@ -106,7 +107,7 @@ export const theBoard = () => board;
 
 export class TodoView {
   constructor(_p, cx) {
-    this.width = 900;
+    this.width = this.whole = 900; // whole: with the Todo shelf beside it
     this.space = active()?.id ?? null;
     this.text = null; // the file as last read; null: not there yet
     this.board = read(null);
@@ -145,6 +146,7 @@ export class TodoView {
     this.archive = []; // what was put away: [{id, title, n, done}], the latest first
     this.turns = new Map(); // a card's own id -> its agent's `since` when its turns were last counted
     this.sent = new Map(); // card -> "copied" | "starting", for its buttons
+    this.shelf = new ShelfView({ side: this }, cx); this.chip = 0; // chip: what the folded shelf takes of the bar
     if (checking()) return;
     board = this;
     if (prefs().zoomed) this.zoom(cx, false);
@@ -2213,15 +2215,16 @@ export class TodoView {
   }
 
   bar(t, folded) {
-    const lanes = this.board.lanes, own = (k) => (lanes[t9.laneOf(this.board, k)]?.cards ?? []).filter((c) => !t9.link(c).auto), count = (k) => own(k).length, p = prefs(), wide = this.width >= 660, tiny = this.width < 430, hidden = !folded && this.covered(), space = active(), doneN = count("done");
+    const width = this.width - this.chip;
+    const lanes = this.board.lanes, own = (k) => (lanes[t9.laneOf(this.board, k)]?.cards ?? []).filter((c) => !t9.link(c).auto), count = (k) => own(k).length, p = prefs(), wide = width >= 660, tiny = width < 430, hidden = !folded && this.covered(), space = active(), doneN = count("done");
     const line = ["todo", "doing", "review"].filter(count).map((k) => `${count(k)} ${{ todo: "to do", doing: "doing", review: "to review" }[k]}`).concat(doneN ? `${doneN} done` : []).join(" · ");
     // Folded, the bar tells what waits for the person and what is being done.
-    const next = folded ? ["review", "doing"].flatMap((k) => own(k).map((c) => [c, k])).slice(0, this.width >= 900 ? 3 : 2) : [];
-    return h_flex().id("todo-bar").h(BAR - 2).flex_none().pl(8).pr(6).gap(6).items_center()
+    const next = folded ? ["review", "doing"].flatMap((k) => own(k).map((c) => [c, k])).slice(0, width >= 900 ? 3 : 2) : [];
+    return h_flex().id("todo-bar").h(BAR - 2).flex_none().pl(8).pr(6 + this.chip).gap(6).items_center()
       .on_mouse_down("left", (e, cx) => { if (e.click_count === 2) this.zoom(cx, !prefs().zoomed); })
-      .child(h_flex().id("todo-fold").h(26).px(6).gap(7).min_w(0).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(folded ? "Show the board" : "Fold").on_click((_e, cx) => this.fold(cx, !folded))
+      .child(h_flex().id("todo-fold").h(26).px(6).gap(7).min_w(0).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(folded ? "Show the board" : "Fold").on_click((_e, cx) => { if (!folded && !p.zoomed && this.shelf.onScreen() && !this.shelf.folded()) this.shelf.fold(cx, true, true); else this.fold(cx, !folded); })
         .child(glyph(folded ? "right" : "down", 9, t.dim)).child(glyph("kanban", 14, t.muted)).child(div().min_w(0).max_w(220).truncate().font_semibold().child(space?.name ?? "TODO")).when(Boolean(space?.machine), (e) => e.child(h_flex().gap(3).flex_none().items_center().text_size(10).text_color(t.dim).child(glyph("server", 10, t.dim)).child(space.machine))))
-      .when(folded && this.width >= 520, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(line)))
+      .when(folded && width >= 520, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(line)))
       .child(h_flex().flex_1().min_w(0).gap(6).overflow_hidden().children(next.map(([c, k]) => h_flex().id(`next-${c.id}`).h(24).min_w(0).max_w(300).px(8).gap(6).items_center().rounded(7).cursor_pointer().bg(tint(t.foreground, "0c")).hover((s) => s.bg(t.hover)).text_size(11)
         .on_click((_e, cx) => { this.fold(cx, false); if (this.open !== c.id) this.show(cx, c); }).child(this.sign(t, k, 10)).child(div().min_w(0).truncate().child(plainOf(c))).children(this.news(t, c, k).slice(0, 1)))))
       .when(!folded && (wide || Boolean(this.filter.value())), (e) => e.child(h_flex().h(24).w(wide ? 130 : 90).flex_none().px(8).gap(5).items_center().rounded(7).bg(t.background).border_1().border_color(this.filter.value() ? t.accent : t.border).child(glyph("search", 11, t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(11).text_color(t.foreground))))
@@ -2230,7 +2233,7 @@ export class TodoView {
         .when(lanes.some((l) => t9.kindOf(l) !== "idea" && l.cards.some((c) => !t9.link(c).auto)), (x) => x.child(iconButton(t, "todo-wipe-all", "trash", "Delete all processes", (cx) => { this.menu = this.menu === "wipe:all" ? null : "wipe:all"; cx.notify(); }, { on: this.menu === "wipe:all" }))))
       .child(this.autoButton(t, tiny))
       .child(h_flex().id("todo-boss").h(24).px(8).gap(5).flex_none().items_center().rounded(7).cursor_pointer().text_size(11).bg(tint(t.accent, this.boss() ? "26" : "14")).text_color(t.accent).hover((x) => x.opacity(0.8)).tooltip("Ask about this board, or have it changed: a chat that knows every card and agent here")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.openBoss(cx)).child(this.hiring ? spinner(t.accent, 11) : glyph("bot", 13, t.accent)).when(this.width >= 760, (x) => x.child("Manager")))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.openBoss(cx)).child(this.hiring ? spinner(t.accent, 11) : glyph("bot", 13, t.accent)).when(width >= 760, (x) => x.child("Manager")))
       .when(folded || hidden, (e) => e.child(iconButton(t, "todo-new", "plus", "Write an idea", (cx) => this.start(cx)))) // else it is over the ideas
       .child(iconButton(t, "todo-zoom", p.zoomed ? "shrink" : "expand", p.zoomed ? "Back to its size" : "Fill the main area", (cx) => this.zoom(cx, !p.zoomed), { on: p.zoomed }));
   }
@@ -2245,7 +2248,16 @@ export class TodoView {
   /** Do the open details stand over the whole board? */
   covered() { return Boolean(this.open || this.gate || this.late) && this.width < SHEET + 420; }
 
+  /** The board, and beside it the Todo shelf (shelfview.js), as high as it: one block, so that the board has the whole width once the shelf is folded. */
   render(cx) {
+    const s = this.shelf.share(cx, this.whole); this.chip = s?.chip ?? 0;
+    const own = div().id("todo-own").absolute().left(0).right(s?.take ?? 0).top(0).overflow_hidden().when(!s?.at, (e) => e.bottom(0)).when(Boolean(s?.at), (e) => e.h(s.at.px).rounded_b(12))
+      .child(s?.at ? div().w_full().h(s.at.high).child(this.own(cx)) : this.own(cx));
+    const all = div().id("todo-all").relative().size_full().overflow_hidden().on_size_change((z, cx) => { const w = z.width / zoom(); if (Math.abs(w - this.whole) > 1) { this.whole = w; cx.notify(); } }).child(own);
+    return s ? s.put(all) : all;
+  }
+
+  own(cx) {
     const t = theme(), p = prefs(), folded = p.folded, flowCard = this.flowAt(), found = !flowCard && this.open ? t9.find(this.board, this.open) : null, door = !flowCard && !found && this.gate ? doors.gateAt(this.board, this.gate.id) : null, full = Boolean(found || door || this.late) && this.width < SHEET + 420;
     const root = v_flex().id("tern-todo").relative().size_full().overflow_hidden().rounded(12).bg(t.background).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground).on_size_change((s, cx) => this.resized(s, cx)).child(this.bar(t, folded));
     const side = { left: 18, top: 0 };

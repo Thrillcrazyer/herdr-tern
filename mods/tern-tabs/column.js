@@ -1,10 +1,10 @@
-// Whether the column at the right is there. It holds the Todo shelf over the panel: with the shelf folded and no panel open there
-// is nothing in it to see, so it goes and the panes get its room. Nothing here asks Herdr.
+// Whether the column at the right is there. It holds the Todo shelf over the panel. With no panel open the shelf stands beside the board over
+// the panes (tern/shelfview.js) and the column goes; with that board switched off, only while the shelf is folded. Nothing here asks Herdr.
 
-/** What the layout has to do with the column now: "show", "hide" or null. `panel`: the column, `body`: the panel in it, `folded`: the shelf is only its bar. */
-export function columnDue(panel, body, folded) {
+/** What the layout has to do with the column now: "show", "hide" or null. `panel`: the column, `body`: the panel in it, `folded`: the shelf is only its bar, `board`: the board is there. */
+export function columnDue(panel, body, folded, board = false) {
   if (!panel || !body) return null;
-  const empty = Boolean(body.hidden) && folded;
+  const empty = Boolean(body.hidden) && (folded || board);
   if (empty) return panel.hidden ? null : "hide";
   return panel.hidden && body.hidden ? "show" : null; // with a panel in it, whoever opens that one shows the column too
 }
