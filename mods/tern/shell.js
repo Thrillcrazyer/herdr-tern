@@ -8,8 +8,10 @@
 //   wake(cx)    is called at once, so it needn't wait for its next look.
 //   aside       it stands in the sidebar (asSide): it comes from the left with it, and when that folds or unfolds.
 import { View, div } from "gpui-kit";
+import { v_flex } from "gpui-base";
 import { checking, focused, layout, panes, settings, spaces, theme } from "herdr";
 import { move, start, wayTo } from "./motion.js";
+import { BAR, sliding, step } from "./slide.js";
 
 const FAINT = 0.25;
 let tab = null, way = 0; // the tab that shows, and which way it was gone to
@@ -22,7 +24,7 @@ function node(id, at = layout()) { return !at || typeof at !== "object" ? null :
  *  it went, so the others see to that; and the way is known before a face in the new tab comes. */
 function follow(me) {
   for (const s of seen) if (s !== me && !shows(s.face)) { s.shown = false; seen.delete(s); }
-  const panel = node("panel"), open = Boolean(panel && !panel.hidden);
+  const panel = node("panel"), open = Boolean(panel && !panel.hidden && !node("panel-body")?.hidden);
   if (open && beside === false) opened = Date.now();
   beside = open;
   const now = focused()?.tab ?? null;
@@ -45,6 +47,8 @@ const look = () => { const s = settings() ?? {}; return JSON.stringify([theme(),
 export class Shell {
   constructor(Face, p, cx) {
     this.face = this.body = null;
+    this.view = p?.view;
+    this.card = ["live", "search", "machines", "files"].includes(p?.view) ? "top" : p?.view === "git" && p.at === "files" ? "foot" : null; // a part of the panel at the right
     if (!Face.prototype.reads) { this.face = new Face(p, cx); return; }
     born.set(++count, { Face, p, shell: this });
     this.body = cx.new(Body, { n: count });
@@ -54,11 +58,21 @@ export class Shell {
     const f = this.face;
     if (f) { if (this.body) this.compare(f, cx); this.watch(f, cx); }
     // Only this layer changes while it fades, natively.
-    return div().size_full().overflow_hidden().child(move(div().id("tern-shell").size_full(), { ...this.from, faint: FAINT }, Boolean(this.from)).child(this.body ?? f.render(cx)));
+    const drawn = move(div().id("tern-shell").size_full(), { ...this.from, faint: FAINT }, Boolean(this.from)).child(this.body ?? f.render(cx));
+    return this.card ? this.inPanel(drawn, cx) : div().size_full().overflow_hidden().child(drawn);
+  }
+
+  /** The panel's ground, and the Todo shelf on its way over it (slide.js). Under Files is Git, the lower part of the same card, which stays. */
+  inPanel(drawn, cx) {
+    const t = theme(), top = this.card === "top", whole = top && (this.view !== "files" || node("files-git")?.hidden !== false), way = top ? step(this, cx, node("tern-shelf")?.size?.px ?? null) : null;
+    // The room the shelf takes, with the shelf in it, and under it the card: one height moves both.
+    return v_flex().size_full().overflow_hidden()
+      .when(Boolean(way), (e) => e.child(div().id("shelf-room").relative().w_full().flex_none().h(way.at - BAR).child(way.s.ghost())))
+      .child(div().id("panel-card").w_full().flex_1().min_h(0).overflow_hidden().bg(t.background).when(top, (e) => e.rounded_t(12)).when(whole || !top, (e) => e.rounded_b(12)).child(drawn));
   }
 
   compare(f, cx) {
-    const now = look() + f.reads();
+    const now = look() + f.reads() + (this.card ? sliding()?.n ?? "" : "");
     if (now === this.was) return;
     this.was = now;
     if (this.due) return;

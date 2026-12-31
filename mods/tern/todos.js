@@ -1107,9 +1107,12 @@ export const sessionTitle = (text, fallback = "Live session") => {
   const s = String(text ?? "").replace(/\s+/g, " ").trim().replace(/^\[ . \] Action Required\b[\s|:-]*/, "").replace(/^#+\s*/, "").slice(0, 90);
   return s && !PLACEHOLDER_TITLE.test(s) ? s : fallback;
 };
+/** A terminal without a title is called by its address ("t4n", "home/t4g"): that says nothing to a person. */
+const isAddress = (title, run) => Boolean(run && title) && [run, run.split("/").at(-1)].includes(title.trim());
 /** Syncs one live session into the board. Returns the created/updated card, or null if skipped. */
 export function syncSession(board, s, now = Date.now()) {
   if (!s?.sk) return null;
+  if (isAddress(s.title, s.run)) s = { ...s, title: "" };
   const existing = ownerOf(board, s);
   if (existing) {
     const l = link(existing);
@@ -1121,8 +1124,8 @@ export function syncSession(board, s, now = Date.now()) {
     const nextRun = s.run || l.run || null;
     const nextChat = s.chat || l.chat || null;
     if (nextRun !== l.run || nextChat !== l.chat || (s.agent && s.agent !== l.who)) { setLink(existing, { run: nextRun, chat: nextChat, who: s.agent ?? l.who, on: now }); touched = true; }
-    const cur = meta(existing.text).plain, nextTitle = s.title ? sessionTitle(s.title, "") : "";
-    if (nextTitle && (!cur || PLACEHOLDER_TITLE.test(cur) || cur === "Live session" || cur === `${l.who} session`)) { existing.text = compose({ ...meta(existing.text), plain: nextTitle }); touched = true; }
+    const cur = meta(existing.text).plain, bare = isAddress(cur, nextRun), nextTitle = (s.title ? sessionTitle(s.title, "") : "") || (bare ? `${s.agent ?? l.who ?? "Live"} session` : "");
+    if (nextTitle && (!cur || bare || PLACEHOLDER_TITLE.test(cur) || cur === "Live session" || cur === `${l.who} session`)) { existing.text = compose({ ...meta(existing.text), plain: nextTitle }); touched = true; }
     const active = s.state === "working" || s.state === "needs";
     if (active && kind !== "doing" && f) { move(board, existing.id, laneOf(board, "doing"), 0); touched = true; }
     else if (!active && kind === "doing" && f) { move(board, existing.id, laneOf(board, "review"), 0); touched = true; }

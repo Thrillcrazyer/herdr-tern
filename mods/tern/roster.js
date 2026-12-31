@@ -10,6 +10,7 @@ import { gather as readMeters } from "./meters.js";
 import { grown, herd, herdy } from "./herd.js";
 import { Ground, Moves, shiver } from "./motion.js";
 import { moves } from "./moving.js";
+import { flipShelf } from "./shelfview.js";
 import { openSearch } from "./search.js";
 import { asSide } from "./shell.js";
 import { hue } from "./spaces.js";
@@ -62,7 +63,7 @@ export class RosterView {
     cx.timer.every(40, () => refocus());
     cx.timer.every(100, (cx) => moves(cx));
     cx.timer.every(2000, () => readMeters()); // the Resource panel's graphs go on while it is closed
-    cx.spawn(async () => { for (;;) { const c = await nextCommand(); if (c === "mode") otherMode(); else if (c === "bots") openBot(); else if (c === "search") openSearch(); else if (c === "back") go(-1); else if (c === "forward") go(1); } });
+    cx.spawn(async () => { for (;;) { const c = await nextCommand(); if (c === "mode") otherMode(); else if (c === "bots") openBot(); else if (c === "search") openSearch(); else if (c === "todo") flipShelf(); else if (c === "back") go(-1); else if (c === "forward") go(1); } });
   }
 
   /** Idle agents marked unread are drawn as done until they're looked at again. A terminal's mark is the

@@ -92,14 +92,6 @@ export function told(sessions, asked, lines) {
   }
   return sessions;
 }
-/** How the lines of `text` are written out, one after the other: {lines: [{text, delay}], take, end} in ms. `take`: for a line as wide as the
- *  room, `cells` letters; a shorter one is there sooner. A long text is written faster, so that none takes long. */
-export function writing(text, cells) {
-  const all = text.split("\n"), wide = all.map(cellsOf), sum = wide.reduce((a, b) => a + b, 0), each = Math.min(20, 1600 / Math.max(1, sum)), take = Math.round(Math.max(cells, ...wide) * each);
-  let at = 0;
-  const lines = all.map((x, i) => { const delay = Math.round(at * each); at += wide[i]; return { text: x, delay }; });
-  return { lines, take, end: lines.at(-1).delay + take };
-}
 /** What a row says: in the model's words with `ai`, else by rule, the first line of each and what was done counted. */
 export const askOf = (t, ai) => (ai && t.sum?.ask) || t.ask, gotOf = (t, ai) => (ai && t.sum?.got) || [t.did, t.got].filter(Boolean).join("  ");
 

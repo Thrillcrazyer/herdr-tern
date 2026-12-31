@@ -41,6 +41,12 @@
       "words": "find grep files 검색 찾기"
     },
     {
+      "title": "Tern: Fold / Unfold Todo",
+      "command": "tern.todo",
+      "group": "View",
+      "words": "todo to-do shelf list 할 일 투두 접기 펼치기"
+    },
+    {
       "title": "Tern: Back",
       "command": "tern.back",
       "group": "Tabs",

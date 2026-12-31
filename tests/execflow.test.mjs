@@ -177,3 +177,16 @@ test("read-flow: a terminal's own log, or none", async () => {
     put("3.jsonl", join(dir, "one")); assert.equal(codexLog(join(dir, "one"), 0, root), null); // which of the two can't be told
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("auto-track: a terminal's address is never a session's title", () => {
+  for (const run of ["t4n", "home/t4g"]) {
+    const b = t9.parse(t9.NEW), s = { sk: `term:${run}`, run, agent: "claude", title: run, state: "working", active: true }, name = () => t9.meta(t9.cardsOf(b)[0].text).plain;
+    t9.syncSession(b, s, 1); assert.equal(name(), "claude session");
+    t9.cardsOf(b)[0].text = run; // written before
+    t9.syncSession(b, s, 2); assert.equal(name(), "claude session");
+    assert.equal(t9.syncSession(b, s, 3), null);
+    t9.cardsOf(b)[0].text = run;
+    t9.syncSession(b, { ...s, title: "Fix login" }, 4); assert.equal(name(), "Fix login");
+    t9.syncSession(b, s, 5); assert.equal(name(), "Fix login");
+  }
+});

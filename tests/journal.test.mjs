@@ -81,11 +81,7 @@ test("only what is done and long is summed up, once", () => {
   const u = { a: { turns: [T(2, long, { text: "Fixed", got: "Fixed" })] } }; j.told(u, j.pending(u)[0], []); assert.equal(j.askOf(u.a.turns[0], true), long); assert.equal(j.gotOf(u.a.turns[0], true), "Fixed"); assert.equal(j.pending(u).length, 0);
 });
 
-test("a request is written out, and one of a few words needs no title", () => {
-  assert.deepEqual(j.writing("한글 ok", 10), { lines: [{ text: "한글 ok", delay: 0 }], take: 200, end: 200 });
-  assert.deepEqual(j.writing("한글\nab", 10).lines, [{ text: "한글", delay: 0 }, { text: "ab", delay: 80 }]); // a line begins when the one before it is there
-  { const long = j.writing(["x".repeat(100), "x".repeat(100), "x".repeat(100), "x".repeat(100)].join("\n"), 100); assert.equal(long.end, 1600); assert.equal(long.take, 400); }
-  assert.deepEqual(j.writing("", 10).lines, [{ text: "", delay: 0 }]);
+test("a request of a few words needs no title", () => {
   const s = { a: { turns: [T(1, "Go on", { text: "Fine" }), T(2, "Show it from left to right", { text: "Fine" }), T(3, "Show it from left to right")] } };
   assert.deepEqual(j.pending(s)[0].map((x) => x.turn.at), [3, 2]);
 });
@@ -101,6 +97,7 @@ test("the model is asked without tools, and its answer is read", async () => {
   assert.deepEqual(linesIn('Here:\n```json\n[{"id":1,"ask":" A\\n b","got":"c"},{"id":"x"}]\n```'), [{ id: 1, ask: "A b", got: "c" }]);
   assert.throws(() => linesIn("Not logged in"), /Not logged in/); assert.throws(() => linesIn(""), /said nothing/);
   const a = argsOf("claude", "haiku"); assert.equal(a[a.indexOf("--tools") + 1], ""); assert.ok(a.includes("--no-session-persistence"));
+  assert.equal(a[a.indexOf("--effort") + 1], "low"); assert.equal(ASKED.claude.env.MAX_THINKING_TOKENS, "0"); assert.ok(argsOf("codex", "g").includes("model_reasoning_effort=low")); // as little thinking as can be
   assert.throws(() => argsOf("claude", 'x" & del')); assert.throws(() => argsOf("claude", "--x")); assert.throws(() => argsOf("nope", "")); assert.throws(() => argsOf("toString", ""));
   assert.match(order([{ ask: "q", text: "r" }]), /"asked": "q"/); await assert.rejects(digest({ agent: "nope", items: [] }));
 });

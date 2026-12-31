@@ -18,9 +18,10 @@ const events = (said) => said.split("\n").flatMap((l) => { try { return [JSON.pa
 /** How each agent's command line is asked once, by the ids of AGENTS in api.js. A new agent needs an entry here, and its models in models.js.
  *  `args(m)`: the command, `m` names the model. What it is asked comes on its input, as `input` puts it.
  *  Where it doesn't just print the answer, `read` finds it in what was printed, or throws what went wrong. `files` are put into its folder.
+ *  Each thinks as little as it can: a label needs no more. `env`: what is set for that beside the arguments.
  *  `after`: the command that takes away what it kept of the question, or null. */
 export const ASKED = {
-  claude: { args: (m) => ["-p", ...m, "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt", "You label the entries of a work log."] },
+  claude: { args: (m) => ["-p", ...m, "--safe-mode", "--tools", "", "--no-session-persistence", "--effort", "low", "--system-prompt", "You label the entries of a work log."], env: { MAX_THINKING_TOKENS: "0" } },
   codex: { args: (m) => ["exec", ...m, "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-c", "model_reasoning_effort=low", "-"] },
   agy: {
     args: (m) => [...m, "--sandbox", "--disable-slash-commands", "--settings", QUIET, "--input-format", "stream-json", "--output-format", "stream-json"],
@@ -55,7 +56,7 @@ export async function digest({ agent, model, items }) {
   for (const [name, text] of Object.entries(how.files ?? {})) writeFileSync(join(cwd, name), text);
   let kept = "";
   const out = await new Promise((ok, no) => {
-    const p = spawn(shim ? [`"${file}"`, ...args.map((a) => (/^[\w.:/@=-]+$/.test(a) ? a : `"${a}"`))].join(" ") : file, shim ? [] : args, { cwd, shell: shim, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const p = spawn(shim ? [`"${file}"`, ...args.map((a) => (/^[\w.:/@=-]+$/.test(a) ? a : `"${a}"`))].join(" ") : file, shim ? [] : args, { cwd, shell: shim, windowsHide: true, env: { ...process.env, ...how.env }, stdio: ["pipe", "pipe", "pipe"] });
     let said = "", bad = "";
     const timer = setTimeout(() => { p.kill(); no(new Error("The model didn't answer")); }, LONG);
     p.on("error", (e) => { clearTimeout(timer); no(e); });

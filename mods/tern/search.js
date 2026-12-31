@@ -15,6 +15,7 @@ let view = null, wanted = null; // the one in the panel, and what to search befo
 /** Shows the Search panel with the keyboard in it. `place`: {root, on}, a folder to stay in. */
 export function openSearch(place = null) {
   run("layout.select", { stack: "panel-body", child: "search" });
+  run("layout.show", { id: "panel-body" }); // hidden while only the Todo shelf is there
   run("layout.show", { id: "panel" });
   wanted = { place };
   view?.come();

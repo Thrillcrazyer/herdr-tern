@@ -165,16 +165,9 @@
             }
           },
           "panel": {
-            "background": "background",
-            "corners": {
-              "radii": [
-                12,
-                12,
-                12,
-                12
-              ],
-              "outside": "chrome"
-            },
+            "background": "chrome",
+            "corners": null,
+            "gap": 0,
             "padding": 0
           }
         },
@@ -207,16 +200,9 @@
             }
           },
           "panel": {
-            "background": "background",
-            "corners": {
-              "radii": [
-                12,
-                12,
-                12,
-                12
-              ],
-              "outside": "chrome"
-            },
+            "background": "chrome",
+            "corners": null,
+            "gap": 0,
             "padding": 0
           }
         },
@@ -249,16 +235,9 @@
             }
           },
           "panel": {
-            "background": "background",
-            "corners": {
-              "radii": [
-                12,
-                12,
-                12,
-                12
-              ],
-              "outside": "chrome"
-            },
+            "background": "chrome",
+            "corners": null,
+            "gap": 0,
             "padding": 0
           }
         }
@@ -536,13 +515,26 @@
                 {
                   "id": "panel",
                   "type": "column",
-                  "hidden": true,
                   "size": {
                     "px": 368
                   },
                   "min": 280,
                   "max": 900,
                   "children": [
+                    {
+                      "id": "tern-shelf",
+                      "type": "block",
+                      "size": {
+                        "px": 328
+                      },
+                      "min": 34,
+                      "content": {
+                        "mod": "tern",
+                        "props": {
+                          "view": "shelf"
+                        }
+                      }
+                    },
                     {
                       "id": "panel-body",
                       "type": "stack",
@@ -619,20 +611,15 @@
                             }
                           }
                         }
-                      ]
+                      ],
+                      "background": "chrome",
+                      "hidden": true
                     }
                   ],
                   "padding": 0,
-                  "background": "background",
-                  "corners": {
-                    "radii": [
-                      12,
-                      12,
-                      12,
-                      12
-                    ],
-                    "outside": "chrome"
-                  }
+                  "background": "chrome",
+                  "gap": 0,
+                  "resizable": false
                 }
               ],
               "gap": 8

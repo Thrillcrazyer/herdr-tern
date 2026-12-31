@@ -6,11 +6,16 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarM
 import { grown, herd, herdy } from "./herd.js";
 import { Windows, pulled } from "./detach.js";
 import { OwnRow } from "./own.js";
+import { columnDue, formFor, roomFor } from "./column.js";
+import { shelfBar } from "./bar.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+const SHELF = "tern.shelf", SLID = 400; // what the Todo shelf keeps (tern/shelfview.js), and when it has surely slid to its place
+const shelfFolded = () => Boolean(shared(SHELF)?.folded);
+const dayOf = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 const MOVE = { duration: 200, easing: "ease-out" }, SPRING = { response: 280, damping: 1 };
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
@@ -43,7 +48,7 @@ function mix(background, foreground, weight) {
 }
 
 function shownPanel(panel, body) {
-  return panel && !panel.hidden ? body?.active ?? null : null;
+  return panel && !panel.hidden && !body?.hidden ? body?.active ?? null : null;
 }
 
 function savedPanels() {
@@ -147,15 +152,40 @@ export default class Tabs extends View {
     });
     if (value) {
       run("layout.select", { stack: "panel-body", child: value });
+      run("layout.show", { id: "panel-body" });
       run("layout.show", { id: "panel" });
     } else {
-      run("layout.hide", { id: "panel" });
+      // The Todo shelf over it stays where it is, unless only its bar is left.
+      const shelf = findNode(layout(), "tern-shelf");
+      if (shelf) run("layout.hide", { id: "panel-body" });
+      if (!shelf || shelfFolded()) run("layout.hide", { id: "panel" });
     }
   }
 
   choosePanel(space, value, cx) {
     if (space) this.savePanel(space.id, value);
     this.showPanel(value, cx);
+  }
+
+  /** The Todo shelf is over the panel or alone, and the column goes when there is nothing in it to see (column.js). A layout saved
+   *  before the shelf was is put right, once. */
+  keepShelf(root, panel, body, cx) {
+    const shelf = findNode(root, "tern-shelf");
+    if (checking() || !shelf || !panel || !body) return;
+    if (!this.shelved) {
+      this.shelved = true;
+      if (shelf.hidden) run("layout.show", { id: "tern-shelf" });
+      if (panel.hidden && !body.hidden) { run("layout.hide", { id: "panel-body" }); return; } // the layout's change comes back here
+    }
+    const due = columnDue(panel, body, shelfFolded());
+    if (due === "show") run("layout.show", { id: "panel" });
+    if (due !== "hide" || this.clears) return;
+    // The shelf folds first; what was opened meanwhile stays.
+    this.clears = cx.timer.after(SLID, () => {
+      this.clears = null;
+      const now = layout();
+      if (columnDue(findNode(now, "panel"), findNode(now, "panel-body"), shelfFolded()) === "hide") run("layout.hide", { id: "panel" });
+    });
   }
 
   syncSidebar(sidebar) {
@@ -289,10 +319,13 @@ export default class Tabs extends View {
     const left = Math.max(compact ? 4 : 11, lightsPadding);
     const right = compact ? 4 : 12;
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
-    const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
+    const allRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
     const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("search") ? 78 : 0) + (enabled.includes("resources") ? 92 : 0) + (enabled.includes("live") ? 64 : 0);
     const iconWidths = enabled.length * 32;
+    // Without its column the folded Todo shelf stands here, as its bar.
+    const shelfForm = findNode(root, "panel")?.hidden && findNode(root, "tern-shelf") ? formFor(allRoom - 110 - panelWidths) : null;
+    const tabRoom = allRoom - roomFor(shelfForm);
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -377,9 +410,10 @@ export default class Tabs extends View {
     const fade = side => div().absolute().top(0).h_full().w(36).when(side === "left", el => el.left(0)).when(side === "right", el => el.right(0))
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    this.keepShelf(root, panel, body, cx);
     this.syncPanel(space, panel, body, enabled, cx);
     const panelButton = (id, label, icon) => {
-      const on = panel && !panel.hidden && body?.active === id;
+      const on = shownPanel(panel, body) === id;
       return h_flex().id(`panel-${id}`).relative().h(28).px(9).gap(6).flex_none().items_center().rounded(7)
         .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
         .child(div().id(`panel-ground-${id}`).absolute().top(0).left(0).size_full().rounded(7).bg(t.selected).opacity(on ? 1 : 0).transition("opacity", MOVE))
@@ -432,6 +466,7 @@ export default class Tabs extends View {
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
+        .when(Boolean(shelfForm), el => el.child(shelfBar(t, shared(SHELF), dayOf(new Date()), shelfForm, () => setShared(SHELF, { ...(shared(SHELF) ?? {}), folded: false }))))
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("search"), el => el.child(panelButton("search", "Search", "mods/tern/icons/search.svg")))
         .when(panelIcons && enabled.includes("resources"), el => el.child(panelButton("resources", "Resource", "mods/tern-tabs/resource.svg")))
