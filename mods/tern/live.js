@@ -51,6 +51,9 @@ export class LiveView {
     this.width = 368;
     this.menu = null; // "models": the list of who sums up; "wipe": asks before the record goes
     this.most = null; // how many turns show, once the person wanted more
+    this.written = new Map(); // what stands for a turn: {ask, n, since, waits}, since when it is being written
+    this.count = 0; // of what was written out
+    this.drawn = null; // the Space that was drawn last
     this.frame = 0;
     this.along = ScrollHandle.new();
     this.latest = null; // the turn at the end when it was drawn last
@@ -94,6 +97,22 @@ export class LiveView {
   reads() { return this.onScreen() ? `${this.facts()}|${JSON.stringify(this.chosen())}|${this.menu}|${this.most}|${this.frame}|${this.width}|${this.menu ? JSON.stringify(modelsOn(null)) : ""}` : ""; }
 
   setAi(cx, ai) { const b = theBoard(); if (b) b.setAi(cx, ai); cx.notify(); }
+
+  /** What stands for a turn, in its lines. A new request is written out as it was put, and so is its title once it takes that one's place:
+   *  each line is uncovered from the left, by GPUI itself. Here it is drawn only twice for that: covered, and on its way. */
+  write(cx, key, ask, text, fresh, cells, room) {
+    let w = this.written.get(key);
+    if (w?.ask !== ask) {
+      const goes = Boolean(w || fresh);
+      this.written.set(key, w = { ask, n: ++this.count, since: goes ? Date.now() : 0, waits: goes });
+      if (goes) { const mine = w; cx.timer.after(0, (cx) => { mine.waits = false; mine.since = Date.now(); cx.notify(); }); }
+    }
+    if (!w.since) return text;
+    const { lines, take, end } = jr.writing(text, cells);
+    if (!w.waits && Date.now() - w.since > end + 100) { w.since = 0; return text; }
+    return v_flex().children(lines.map((l, i) => div().id(`ink-${w.n}-${i}`).h(LINE).flex_none().overflow_hidden().w(w.waits ? 0 : room)
+      .transition("width", w.waits ? { duration: 0 } : { duration: take, delay: l.delay, easing: "linear" }).child(div().w(room).whitespace_nowrap().child(l.text))));
+  }
 
   /** A turn's steps show over the board; without a board on screen its agent does. */
   look(card, at) {
@@ -150,12 +169,13 @@ export class LiveView {
           .when(r.lead, (e) => e.child(div().min_w(0).truncate().text_color(tint(own, "d8")).child(plainOf(c))))
           .child(div().flex_1())
           .when(Boolean(took), (e) => e.child(div().flex_none().when(s.works, (y) => y.font_medium().text_color(ground)).child(took))))
-        .child(div().w_full().flex_none().h(rowsOf(r) * LINE - 2).mb(2).overflow_hidden().whitespace_normal().text_size(12.5).line_height(LINE / 12.5).when(s.titled, (e) => e.font_medium()).text_color(over ? t.muted : t.foreground).child(askOf(r).text))
+        .child(div().w_full().flex_none().h(rowsOf(r) * LINE - 2).mb(2).overflow_hidden().whitespace_normal().text_size(12.5).line_height(LINE / 12.5).when(s.titled, (e) => e.font_medium()).text_color(over ? t.muted : t.foreground).child(this.write(cx, `${r.id}|${x.at}|${x.ask}`, s.ask, askOf(r).text, s.works && this.drawn === b.space, cells, room)))
         .when(Boolean(s.got), (e) => e.child(div().w_full().truncate().text_size(10.5).text_color(s.needs || x.state === "error" ? t.blocked : t.dim).child(plainly(s.got)))));
       // The dot, where the line comes to the words: full for a session's latest, and it breathes while that is at work.
       if (s.works) body.child(div().absolute().left(dotAt - 10).top(y - 10).size(20).rounded(10).bg(tint(ground, "50")).loop("opacity", { from: 1, to: 0.1, period: 2400 }));
       body.child(div().absolute().left(dotAt - DOT / 2).top(y - DOT / 2).size(DOT).rounded(DOT / 2).bg(r.last || s.works ? ground : t.background).border(3).border_color(ground));
     }
+    this.drawn = b.space;
     const last = f.rows.at(-1), latest = last ? `${b.space}|${last.id}|${last.turn.at}` : null;
     this.endAt = f.more > 0 ? 2 : 1;
     if (latest !== this.latest) this.pinned = true; // what is new is shown
