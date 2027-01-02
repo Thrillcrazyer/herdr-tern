@@ -78,11 +78,17 @@ export class SpacesView {
   async ask({ cwd, machine, key }) {
     const git = (...args) => exec("git", [...READ, ...args], { cwd, on: machine, timeout: 15_000 });
     try {
-      const at = await git("rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir");
-      if (at.code !== 0) return {};
-      const [repo, own] = at.stdout.trim().split("\n"), r = await git("rev-list", "--left-right", "--count", "HEAD...@{upstream}");
+      const count = () => git("rev-list", "--left-right", "--count", "HEAD...@{upstream}"), was = this.git.get(key);
+      // Which repository a folder is of stays: asked again only when git has no count to give.
+      let r = was?.repo ? await count() : null, { repo, linked } = was ?? {};
+      if (r?.code !== 0) {
+        const at = await git("rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir");
+        if (at.code !== 0) return {};
+        const [all, own] = at.stdout.trim().split("\n");
+        repo = `${machine ?? ""}\0${all}`; linked = all !== own; r ??= await count();
+      }
       const [ahead, behind] = r.code === 0 ? r.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      return { repo: `${machine ?? ""}\0${repo}`, linked: repo !== own, ahead, behind };
+      return { repo, linked, ahead, behind };
     } catch { return this.git.get(key) ?? {}; } // the computer is away: what it was
   }
 

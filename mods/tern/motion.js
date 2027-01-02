@@ -1,6 +1,7 @@
 // How things move when another one shows, comes or changes place. All of it is drawn by GPUI itself, in Rust: from here comes only where
 // something starts and where it belongs, in two drawings, and never a step between. Where the system's animations are off, it is there at once.
 import { div } from "gpui-kit";
+import { again } from "./herd.js";
 
 export const MOVE = { duration: 200, easing: "ease-out" };
 /** For what may be sent elsewhere while it still moves: it goes on from where it is, at the speed it has. */
@@ -62,10 +63,24 @@ export class Ground {
   }
 }
 
-/** `el`, `w` by `h` large, shivers for a moment every few seconds and rests between: it wants to be looked at. A loop can't rest by itself, so one
- *  swings all the time, but only as far as the box around it is wide, and another loop opens that box just for the moment. */
+const smooth = (v) => (v < 0.5 ? 2 * v * v : 1 - 2 * (1 - v) * (1 - v));
+/** What `loop` does with a property, for a swing of a pixel or two: its value now in whole `step`s, not under `least`, and the view is drawn
+ *  again just when that is another (herd.js: lively). The picture is the same as with a loop, which has the window drawn 30 times a second. */
+export function sway(from, to, period, step, least = -Infinity, now = Date.now()) {
+  const at = (t) => { const v = (t % period) / period * 2; return Math.round(Math.max(least, from + (to - from) * smooth(v > 1 ? 2 - v : v)) / step) * step; };
+  const is = at(now);
+  let ms = 20;
+  while (ms < period && at(now + ms) === is) ms += 20;
+  again(ms);
+  return is;
+}
+
+/** `el`, `w` by `h` large, shivers for a moment every few seconds and rests between: it wants to be looked at. It swings only for that
+ *  moment, and is drawn as it begins and ends (herd.js: lively). */
 export function shiver(el, w, h = w) {
-  const FAR = 4, TOP = 20, LONG = 800, EVERY = 3200; // px, px, ms, ms
-  return div().relative().w(w).h(h).flex_none().child(div().absolute().left(0).top(0).h(h).flex().items_start().min_w(0).max_w(FAR).loop("width", { from: TOP - (TOP * EVERY) / LONG, to: TOP, period: EVERY, easing: "linear" })
-    .child(div().flex_none().h(1).min_w(0).max_w_full().loop("width", { from: 0, to: FAR, period: 120, easing: "linear" })).child(div().w(w).h(h).flex().flex_col().flex_none().child(el)));
+  const FAR = 4, LONG = 800, EVERY = 3200, t = Date.now() % EVERY, on = t < LONG; // px, ms, ms
+  again(on ? LONG - t : EVERY - t);
+  const push = div().flex_none().h(1);
+  return div().relative().w(w).h(h).flex_none().child(div().absolute().left(0).top(0).h(h).flex().items_start()
+    .child(on ? push.loop("width", { from: 0, to: FAR, period: 120, easing: "linear" }) : push.w(0)).child(div().w(w).h(h).flex().flex_col().flex_none().child(el)));
 }

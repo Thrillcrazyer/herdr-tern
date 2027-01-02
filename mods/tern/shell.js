@@ -10,6 +10,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { checking, focused, layout, panes, settings, spaces, theme } from "herdr";
+import { lively } from "./herd.js";
 import { move, start, wayTo } from "./motion.js";
 import { BAR, sliding, step } from "./slide.js";
 
@@ -38,7 +39,7 @@ let count = 0;
 
 class Body extends View {
   init({ n }, cx) { const { Face, p, shell } = born.get(n); born.delete(n); this.face = shell.face = new Face(p, cx); }
-  render(cx) { return this.face.render(cx); }
+  render(cx) { return lively(this, cx, () => this.face.render(cx)); }
 }
 
 /** The colors and sizes every face goes by. */
@@ -58,7 +59,7 @@ export class Shell {
     const f = this.face;
     if (f) { if (this.body) this.compare(f, cx); this.watch(f, cx); }
     // Only this layer changes while it fades, natively.
-    const drawn = move(div().id("tern-shell").size_full(), { ...this.from, faint: FAINT }, Boolean(this.from)).child(this.body ?? f.render(cx));
+    const drawn = move(div().id("tern-shell").size_full(), { ...this.from, faint: FAINT }, Boolean(this.from)).child(this.body ?? lively(this, cx, () => f.render(cx)));
     return this.card ? this.inPanel(drawn, cx) : div().size_full().overflow_hidden().child(drawn);
   }
 

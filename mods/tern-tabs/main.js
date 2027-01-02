@@ -3,7 +3,7 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
-import { grown, herd, herdy } from "./herd.js";
+import { grown, herd, herdy, lively } from "./herd.js";
 import { Windows, pulled } from "./detach.js";
 import { OwnRow } from "./own.js";
 import { columnDue, formFor, roomFor } from "./column.js";
@@ -286,7 +286,9 @@ export default class Tabs extends View {
       }));
   }
 
-  render(cx) {
+  render(cx) { return lively(this, cx, () => this.draw(cx)); }
+
+  draw(cx) {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
     if (this.own) return this.own.render(cx);

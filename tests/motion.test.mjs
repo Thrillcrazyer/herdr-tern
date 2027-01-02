@@ -5,8 +5,8 @@ import { registerHooks } from "node:module";
 // An element that takes any call and keeps its id.
 const element = () => { const el = new Proxy({}, { get: (o, k) => (k === "name" ? o.name : (v) => { if (k === "id") o.name = v; return el; }) }); return el; };
 globalThis.fakeDiv = element;
-registerHooks({ resolve: (name, at, next) => (name === "gpui-kit" ? { url: "data:text/javascript,export const div = () => globalThis.fakeDiv();", shortCircuit: true } : next(name, at)) });
-const { Ground, Moves, start, wayTo } = await import("../mods/tern/motion.js");
+registerHooks({ resolve: (name, at, next) => (name === "gpui-kit" ? { url: "data:text/javascript,export const div = () => globalThis.fakeDiv(), image = div, svg = div;", shortCircuit: true } : name === "herdr" ? { url: "data:text/javascript,export const checking = () => true;", shortCircuit: true } : next(name, at)) });
+const { Ground, Moves, start, sway, wayTo } = await import("../mods/tern/motion.js");
 
 const spaces = [{ tabs: [{ id: "a" }, { id: "b" }, { id: "c" }] }, { tabs: [{ id: "d" }] }];
 
@@ -46,4 +46,14 @@ test("in a list what is new comes in, what moved goes there, and it takes two dr
   assert.equal(m.ways.size + due.length, 0, "another Space");
   m.look(cx, [["c", 900], ["d", 30], ["e", 60], ["f", 90]], "y");
   assert.equal(m.ways.get("c").faint, 0, "too far to go: it comes in anew");
+});
+
+test("a small swing goes where a loop would, in steps, and is drawn only at those", () => {
+  const at = (now, ...a) => sway(...a, now);
+  assert.equal(at(0, 0.5, -0.5, 2400, 0.25, undefined), 0.5); assert.equal(at(1200, 0.5, -0.5, 2400, 0.25, undefined), -0.5); assert.equal(at(600, 0.5, -0.5, 2400, 0.25, undefined) + 0, 0);
+  const all = Array.from({ length: 240 }, (_, i) => at(i * 10, 0.5, -0.5, 2400, 0.25, undefined));
+  assert.equal(all.filter((v, i) => i && v !== all[i - 1]).length, 8); // there and back over five places
+  // The lids: open nearly always, shut for a moment in the middle.
+  const lids = Array.from({ length: 400 }, (_, i) => at(i * 10, -90, 1, 4000, 0.25, 0)), shut = lids.filter((v) => v > 0).length * 10;
+  assert.equal(Math.max(...lids), 1); assert.equal(Math.min(...lids), 0); assert.ok(shut > 200 && shut < 320, String(shut));
 });

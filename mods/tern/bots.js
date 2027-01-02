@@ -6,8 +6,8 @@ import { theme, settings, window as win, run, exec, hc, openOverlay, closeOverla
 import { AGENTS, MOD, agentOf, lookAgents, present, announce, api, arrived, baseName, botPage, botSpace, newKey, openChats, ownPane, place, rooms } from "./api.js";
 import { button, duration, glyph, iconButton, mark, mono, sideTheme, spinner } from "./ui.js";
 import { PALETTE } from "./palette.js";
-import { glance } from "./herd.js";
-import { Moves } from "./motion.js";
+import { SMALL, glance } from "./herd.js";
+import { Moves, sway } from "./motion.js";
 import { asSide } from "./shell.js";
 import { WEEK, clock, cronOf, daily, heard, isDaily, isWeekdays, planOf, spoken, timeOf } from "./when.js";
 
@@ -177,15 +177,18 @@ function moodOf(bot) {
 const blinkEvery = (id) => 3400 + [...String(id ?? "")].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1700, 0) * 577 % 1700;
 
 const EYES = "#15171b";
+/** A pixel of the screen, which everything is put at whole ones of. Herdr doesn't tell how fine a screen is: a Mac's has two for one. */
+const pixel = () => 1 / ((settings()?.zoom ?? 1) * (win()?.platform === "macos" ? 2 : 1));
 /** A Border Collie, over the herd of agents: round, in the bot's color, with a white blaze, ears folded at the tip and two eyes, no more.
- *  It is never quite still. All of it is moved natively, without a render, and at a pace of the bot's own. */
+ *  It is never quite still. All of it moves at a pace of the bot's own; large, natively and without a render. */
 function face(t, bot, size, mood = moodOf(bot.chats ? bot : botOf(bot.id))) {
   const layer = (part, color) => div().absolute().top(0).left(0).child(glyph(`dog/${part}`, size, color)), group = () => div().absolute().top(0).left(0).size(size);
-  const coat = soft(bot.color), pace = blinkEvery(bot.id), up = (el, by, period) => el.loop("top", { from: size * by, to: -size * by, period: Math.round(period) });
+  const coat = soft(bot.color), pace = blinkEvery(bot.id), small = size <= SMALL && mood !== "work"; // small and calm it is drawn only when it looks different
+  const up = (el, by, period) => (small ? el.top(sway(size * by, -size * by, Math.round(period), pixel())) : el.loop("top", { from: size * by, to: -size * by, period: Math.round(period) }));
   const ears = group().child(layer("ears", coat)).child(layer("inner", "#0000003d")), eyes = group().child(layer(mood, EYES))
     // At work the cursor blinks. Otherwise the eyes shut for a moment now and then: far below 0 most of the way, the lids show only at the top of the swing.
     .when(mood === "work", (e) => e.child(layer("cursor", EYES).loop("opacity", { from: 1, to: 0.1, period: 1100 })))
-    .when(["idle", "ask", "done"].includes(mood), (e) => e.child(group().child(layer("lids", coat)).child(layer("shut", EYES)).loop("opacity", { from: -90, to: 1, period: pace })));
+    .when(["idle", "ask", "done"].includes(mood), (e) => { const lids = group().child(layer("lids", coat)).child(layer("shut", EYES)); return e.child(small ? lids.opacity(sway(-90, 1, pace, 0.25, 0)) : lids.loop("opacity", { from: -90, to: 1, period: pace })); });
   // Calm, it breathes, pricks its ears and looks about, its eyes going further than its muzzle, as a head that turns; at work it hops; with something new it bobs; asleep it only breathes.
   const [breath, every, prick, beat] = { work: [0.04, 900, 0.03, 450], done: [0.03, 1100, 0.025, 550], ask: [0.02, 1500, 0.03, 700], sleep: [0.012, 3600, 0, 0], fail: [0, 0, 0, 0] }[mood] ?? [0.018, pace * 0.6, 0.022, pace * 0.37];
   const turn = (el, by, high) => (["idle", "done", "ask"].includes(mood) ? glance(el, size, size * by, size * high, pace * 5) : el);

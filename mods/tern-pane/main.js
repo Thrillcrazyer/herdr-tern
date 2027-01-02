@@ -3,9 +3,10 @@
 import { View } from "gpui-kit";
 import { props } from "herdr";
 import { Header } from "./header.js";
+import { lively } from "./herd.js";
 import { Menu, Picker } from "./menu.js";
 
 export default class TernPane extends View {
   init(_props, cx) { const p = props() ?? {}; this.face = p.pick ? new Picker(cx) : p.target ? new Menu(cx) : new Header(); }
-  render(cx) { return this.face.render(cx); }
+  render(cx) { return lively(this, cx, () => this.face.render(cx)); }
 }
