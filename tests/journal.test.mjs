@@ -74,6 +74,29 @@ test("a screen: what was asked, what was answered, and what is new", () => {
   assert.deepEqual(j.seen(t, [], { now: 99 }), t);
 });
 
+test("a screen looked at again and again adds nothing, also when it differs from the record further up", () => {
+  const again = (t, s, more) => { for (let i = 0; i < 3; i++) t = j.seen(t, j.talkIn(s), { now: 100 + i, ...more }); return t; };
+  assert.deepEqual(asks(again([T(1, "a")], S(["x", "X"], ["y", "Y"]))), ["a", "y"]); // cleared, then read three times
+  assert.deepEqual(asks(again([T(1, "a"), T(2, "other"), T(3, "b"), T(4, "c")], S(["a", "A"], ["b", "B"], ["c", "C"], ["d", ""]), { working: true })), ["a", "other", "b", "c", "d"]);
+  assert.deepEqual(asks(again([T(1, "a"), T(2, "b"), T(3, "taken back")], S(["a", "A"], ["b", "B"]))), ["a", "b", "taken back"]);
+  const t = again([T(1, "a", { state: "working" })], S(["y", ""]), { working: true }); assert.deepEqual(t.map((x) => x.state), ["done", "working"]);
+});
+
+test("a screen: no spinner is an answer, and no picked answer a request", () => {
+  const s = (end) => `────\n> go\n\n? [1] Which one?\n> (Recommended) This\none\n? [2] And?\n> That\n\n○ Thought for 3s (Hm)\n${end}\n────\n>\n────\n`;
+  assert.deepEqual(j.talkIn(s("")).map((x) => x.ask), ["go"]);
+  const t = j.seen([], j.talkIn(s("⣾ Loading...\n└ Tip: Press ctrl+b")), { now: 5 }); assert.ok(!/Loading|Tip|Thought/.test(t[0].got)); assert.ok(!/Loading/.test(t[0].text));
+  const u = j.seen([T(5, "go", { sum: { ask: "Go", got: "" } })], j.talkIn(S(["go", "Done"])), { now: 9 }); assert.equal(u[0].got, "Done"); assert.equal(u[0].sum, undefined); // summed up too early
+});
+
+test("a record with a request written down many times is put right when it is read", () => {
+  const read = (turns) => j.parse(JSON.stringify({ sessions: { a: { turns } } })).a.turns, w = { state: "working" };
+  const t = read([T(1, "x", { got: "⣾ Loading..." }), T(1, "x", w), T(1, "x", w), T(1, "y", w), T(1, "y", w), T(7, "y", { got: "Y", sum: { ask: "s", got: "" } }), T(9, "y", { got: "Y" })]);
+  assert.deepEqual(t.map((x) => [x.at, x.ask, x.got, x.state, x.sum?.ask]), [[1, "x", "", "done", undefined], [1, "y", "Y", "done", "s"]]);
+  assert.deepEqual(read([T(1, "a b", { got: "○ Thought for 3s" }), T(5, "a  b", { got: "○ Thought for 3s" })]).map((x) => [x.at, x.got]), [[1, ""]]);
+  const own = [T(1, "go", { got: "A" }), T(2, "go", { got: "B" }), T(3, "z", w)]; assert.deepEqual(read(own), own); // asked twice, answered twice
+});
+
 test("only what is done and long is summed up, once", () => {
   const long = "Please look at why the login fails after the redirect", s = { a: { turns: [T(1, "ok", { text: "yes" }), T(2, long, { text: "Fixed", got: "Fixed" }), T(3, long, { state: "working" })] } };
   const [p] = j.pending(s); assert.deepEqual(p.map((x) => x.turn.at), [2]);

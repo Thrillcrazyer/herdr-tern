@@ -11,8 +11,10 @@ export const DAY = 24, ROW = 62, LANE = 13, DOT = 18; // heights of a day and a 
 export const journalFile = (boardPath) => boardPath.replace(/\.md$/, "-live.json");
 
 const flat = (s) => String(s ?? "").replace(/\s+/g, " ").trim(), cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s), bare = (s) => String(s ?? "").replace(/\s+/g, "");
+/** What an agent's screen shows while it works, and no part of its answer: "⣾ Loading...", and the tip under it. */
+const SPINS = /^\s*(?:[\u2801-\u28ff]\s|└ Tip:)/;
 /** An answer's first line that says something, without the marks of Markdown. */
-const first = (s) => cut(flat((String(s ?? "").split("\n").find((l) => /[\p{L}\p{N}]/u.test(l) && !/^\s*(?:[●⏺⎿▸✻│┃|]|```)/.test(l)) ?? "").replace(/\*\*|`+/g, "").replace(/^\s*(?:#+|[-*•]|\d+\.) +/, "")), 160);
+const first = (s) => cut(flat((String(s ?? "").split("\n").find((l) => /[\p{L}\p{N}]/u.test(l) && !/^\s*(?:[●○⏺⎿▸✻│┃|…└\u2801-\u28ff]|```)/.test(l)) ?? "").replace(/\*\*|`+/g, "").replace(/^\s*(?:#+|[-*•]|\d+\.) +/, "")), 160);
 /** Its beginning and its end: the end says what came of it. */
 const ends = (s) => { const x = flat(s); return x.length > 900 ? `${x.slice(0, 300)} … ${x.slice(-600)}` : x; };
 const turn = (at, ask, answer, state) => ({ at, ask: cut(flat(ask), 400), got: state === "working" ? "" : first(answer), ...(state !== "working" && flat(answer) ? { text: ends(answer) } : {}), state });
@@ -23,17 +25,19 @@ const didOf = (t) => [t.subagents?.length ? `Agents ${t.subagents.length}` : "",
 /** The turns of a chat or a session's log (execflow.js). */
 export const fromTurns = (turns) => turns.map((t) => ({ ...(didOf(t) ? { did: didOf(t) } : {}), ...(t.till > t.at && t.status !== "working" ? { till: t.till } : {}), ...turn(t.at || 0, t.fullPrompt || t.prompt, t.error || t.fullResult || t.result, t.status === "working" ? "working" : t.status === "error" ? "error" : "done") }));
 
-/** What stands on an agent's screen: [{ask, answer}], the latest last. The last mark is the field the person writes in. */
+/** What stands on an agent's screen: [{ask, answer}], the latest last. The last mark is the field the person writes in.
+ *  What was picked where the agent asked something ("? Which one", then "> This one") is no request. */
 export function talkIn(screen) {
   const out = [];
-  let asks = false;
+  let asks = false, picks = false;
   for (const raw of String(screen ?? "").split(/\r?\n/)) {
     const l = raw.replace(/\x1b?\[\?[\d;]*\$?[a-z]/gi, "").trimEnd(), m = /^ ?[❯›>](?: (.*))?$/.exec(l), last = out.at(-1);
-    if (m) { out.push({ ask: (m[1] ?? "").trim(), answer: "" }); asks = true; continue; }
-    if (!last) continue;
+    if (/^\? \S/.test(l)) picks = true; else if (!l.trim() || /^\s*[─━═_]{3,}\s*$/.test(l)) picks = false;
+    if (m && !picks) { out.push({ ask: (m[1] ?? "").trim(), answer: "" }); asks = true; continue; }
+    if (!last || picks) continue;
     if (asks && /^ {2,}\S/.test(l) && !/^\s*[●•⎿✻─]/.test(l)) { last.ask += ` ${l.trim()}`; continue; }
     asks = false;
-    if (!/^\s*[─━═_]{3,}\s*$/.test(l)) last.answer += `${l}\n`;
+    if (!/^\s*[─━═_]{3,}\s*$/.test(l) && !SPINS.test(l)) last.answer += `${l}\n`;
   }
   return out.slice(0, -1).filter((x) => x.ask);
 }
@@ -57,16 +61,23 @@ export function renew(had, now) {
   return [...had.filter((t) => t.at < now[0].at), ...now.map((t) => { const { sum } = by.get(`${t.at} ${t.ask}`) ?? {}, { text, ...rest } = t; return sum && t.state !== "working" ? { ...rest, sum } : t; })].slice(-KEEP);
 }
 
+/** Another request came after the latest of `turns`: that one is at work no more. */
+const ended = (turns) => { const t = turns.at(-1); if (t.state === "working") turns[turns.length - 1] = { ...t, state: "done" }; };
 /** The same for a screen, which says no times: what is new on it is from `now`. `began`: since when the session is known. */
 export function seen(had, talk, { working = false, now, began = now }) {
   if (!talk.length) return had;
-  // Where what is known ends on this screen: there as much as possible of what stands before is the same too.
-  let at = -1, best = 0;
-  for (let i = 0; i < talk.length; i++) { let n = 0; while (n <= i && n < had.length && bare(cut(flat(talk[i - n].ask), 400)) === bare(had[had.length - 1 - n].ask)) n++; if (n > best && (n > i || n === had.length)) { best = n; at = i; } }
+  // Where what is known ends on this screen: there as much as possible of what stands before is the same too. Best when that goes up to the top of
+  // the screen or of the record; but one that differs further up (a request taken back, a screen drawn anew) doesn't make all of it new.
+  const is = (i, k) => bare(cut(flat(talk[i].ask), 400)) === bare(had[k].ask);
+  const find = (end, least) => { let at = -1, best = least - 1, whole = false; for (let i = 0; i < talk.length; i++) { let n = 0; while (n <= i && n < end && is(i - n, end - 1 - n)) n++; const all = n > i || n === end; if (n > best || (n === best && at >= 0 && !whole)) { best = n; at = i; whole = all; } } return at; };
+  let at = find(had.length, 1), gone = 0;
+  // The latest known may be no longer on it: two in a row before it show the place as well.
+  while (at < 0 && ++gone <= 8 && had.length - gone >= 2) at = find(had.length - gone, 2);
   const out = [...had], state = (i) => (i === talk.length - 1 && working ? "working" : "done");
-  if (at >= 0) { const was = had.at(-1), is = turn(was.at, was.ask, talk[at].answer, state(at)); if (is.state !== was.state || (!was.sum && is.got !== was.got)) out[out.length - 1] = { ...is, ...(was.old ? { old: true } : {}), ...(is.state === "working" ? {} : was.state === "working" && now > was.at ? { till: now } : was.till ? { till: was.till } : {}) }; }
+  if (at >= 0 && gone) { if (at < talk.length - 1) ended(out); }
+  else if (at >= 0) { const was = had.at(-1), is = turn(was.at, was.ask, talk[at].answer, state(at)); if (is.state !== was.state || ((!was.sum || !was.got) && is.got !== was.got)) out[out.length - 1] = { ...is, ...(was.old ? { old: true } : {}), ...(is.state === "working" ? {} : was.state === "working" && now > was.at ? { till: now } : was.till ? { till: was.till } : {}) }; }
   // Nothing of it is known: only the last one can be from now, but at the first look all are taken.
-  else if (had.length) at = talk.length - 2;
+  else if (had.length) { at = talk.length - 2; ended(out); }
   for (let i = at + 1; i < talk.length; i++) { const last = i === talk.length - 1, old = !had.length && !last; out.push({ ...turn(old ? began : Math.max(now, out.at(-1)?.at ?? 0), talk[i].ask, talk[i].answer, state(i)), ...(old ? { old: true } : {}) }); }
   return out.slice(-KEEP);
 }
@@ -156,8 +167,20 @@ export function chosen(rows, links, at) {
   return at.chat ? of((l) => l.chat === at.chat) : at.terminal ? of((l) => l.run === at.terminal) ?? of((l) => l.run && l.run === at.tab) : null;
 }
 
+const NOISE = /^\s*[○▸└\u2801-\u28ff]\s/;
+/** Without what an earlier version wrote down again at each look at a screen: the same request, from the same time, with the same answer, or after itself still at work. */
+function once(turns) {
+  let had = ""; // the answer of the one before, as it was written down: "⣾ Loading..." when it was taken for done too early
+  const out = [];
+  for (const x of turns) {
+    const t = NOISE.test(x.got ?? "") ? { ...x, got: "" } : x, was = out.at(-1), before = had; had = x.got ?? "";
+    if (!was || bare(was.ask) !== bare(t.ask) || !(was.at === t.at || was.state === "working" || SPINS.test(before) || (had && before === had))) { out.push(t); continue; }
+    const sum = t.sum ?? was.sum; out[out.length - 1] = { ...t, at: was.at, ...(was.old ? { old: true } : {}), ...(sum && t.state !== "working" ? { sum } : {}) };
+  }
+  return out.map((t, i) => (t.state === "working" && i < out.length - 1 ? { ...t, state: "done" } : t));
+}
 export function parse(text) {
-  try { const v = JSON.parse(text ?? ""), out = {}; for (const [id, s] of Object.entries(v.sessions ?? {})) if (Array.isArray(s?.turns)) out[id] = { turns: s.turns.filter((t) => t && Number.isFinite(t.at) && typeof t.ask === "string") }; return out; } catch { return {}; }
+  try { const v = JSON.parse(text ?? ""), out = {}; for (const [id, s] of Object.entries(v.sessions ?? {})) if (Array.isArray(s?.turns)) out[id] = { turns: once(s.turns.filter((t) => t && Number.isFinite(t.at) && typeof t.ask === "string")) }; return out; } catch { return {}; }
 }
 /** As the file holds it: of the cards that are there, and when that is too long, without the oldest turns. */
 export function write(sessions, ids) {
